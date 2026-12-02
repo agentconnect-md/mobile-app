@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
+import '../../core/read_state.dart';
 import '../../core/webchat/attach_tray.dart';
 import '../../core/webchat/attachments.dart';
 import '../../core/webchat/chat_controller.dart';
@@ -203,6 +204,7 @@ class _ChatViewState extends State<ChatView> {
 
   @override
   void dispose() {
+    _reads?.hide(this);
     _quiet?.cancel();
     _chat?.removeListener(_onChat);
     _chat?.dispose();
@@ -275,8 +277,18 @@ class _ChatViewState extends State<ChatView> {
     return c;
   }
 
+  /// A new chat: its read state, once the chat has a conversation.
+  ReadState? _reads;
+
   void _onChat() {
     final c = _chat!;
+    // A chat started here has no session yet: it is read through its
+    // conversation, whose session the lists hold once the agent has it.
+    final conversation = c.conversationId;
+    if (widget.sessionId == null && conversation != null && conversation.isNotEmpty) {
+      _reads ??= AppScope.read(context).reads;
+      _reads?.showConversation(this, conversation);
+    }
     if (_wasBusy && !c.busy) widget.onTurnDone?.call();
     _wasBusy = c.busy;
     if (c.items.isEmpty) _liveMark = null;
@@ -593,8 +605,6 @@ class _ChatViewState extends State<ChatView> {
     // While a turn runs this steers it or waits in the queue (see [ChatController.send]).
     final (images, files) = hasFiles ? tray.take() : (const <ImageAttachment>[], const <UploadedFile>[]);
     chat.send(t, images: images, files: files);
-    // The Mac announces when a conversation the person wrote in finishes.
-    AppScope.read(context).desktop?.noteSent(widget.sessionId);
     if (text == null) _text.clear();
   }
 

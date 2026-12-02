@@ -8,7 +8,11 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
 - **Home**: org header (approvals badge, light/dark toggle, avatar → Settings), greeting, "Needs your approval"
   (first waiting request, "+N more waiting in Approvals"), "Ask <agent> anything…" box with agent picker
   (opens a new web chat with the message), Agents online / Running now / Daemons up, Recent sessions,
-  offline daemons card.
+  offline daemons card. Recent sessions has a **My chats | All** switch, as the console's Home: My chats (the
+  default) are the web chats the signed-in member started (`GET /sessions` with `platform=webchat` and
+  `triggeredBy=<member>`, tasks left out, the newest 50); All is the organization's recent conversations. The
+  choice is kept on the device (`shared_preferences`). Either way unread conversations come first within what was
+  loaded, with a dot (see **Read and unread**).
 - **Approvals** (shield in the header, "All" on Home): Pending · N / Decided. Cards show agent, age, a "Join"
   tag for join requests, the server's secret-masked request in a code box, the conversation link and the
   server's options as given (reject, always, once). "Always allow" asks for Face ID / passcode first.
@@ -21,7 +25,19 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   failed with its reason, expired, already decided, not confirmed) until **Dismiss**.
 - **Agents**: list (status dot, model · daemon, new-chat button) → detail (description, Chat with,
   Status / Model / Runtime / Daemon, Channels, Recent sessions). Configuration stays in the desktop console.
-- **Sessions**: All / Running / Web chat, last reply preview, new chat.
+- **Sessions**: All / Running / Web chat, last reply preview, new chat. Unread conversations carry a dot (the
+  list keeps its order); the Sessions tab shows how many of the member's own web chats are unread.
+- **Read and unread** (synced with the web console; `lib/core/read_state.dart`): session rows carry the
+  Control Plane's `unread` for the signed-in member, a web chat with activity (its own, or for a coordinator a task
+  it owns) after they last had it open on any device. The app marks a conversation read with
+  `PUT /sessions/read-state` (its sessions and the task sessions shown in it, up to 50 ids per call) when it comes
+  on screen, when new activity arrives while it is on screen with the app in front (a live event for one of its
+  sessions, or a list that still says unread; at most once per 2 s), and once more when it leaves the screen or the
+  app leaves the front, as the console does. A chat started here is marked through its session once the lists
+  hold it. Every call is best effort: until the server answers, the rows it covers read as read here, and a list
+  read after the answer is the server's word again. On the Mac the conversation counts as on screen while the
+  window is in front and shows it beside the list. The "New" divider stays device-local (below): the server keeps
+  a time, not a transcript position, and an absent `unread` also means "never opened", so it can't place it.
 - **Infra**: Cloud pool (members shown as one row) and self-hosted daemons with status, version,
   running sessions and CPU. Read-only. A daemon an owner hasn't approved shows Pending approval / Revoked instead
   of its health; tapping a self-hosted daemon shows its approval (source, when, by whom) and, for owners, an
@@ -138,11 +154,28 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   colors (`re_highlight`, the console's token palette; wrap toggle, copy), Markdown rendered with a Preview / Code
   switch (relative links and images open from the workspace), images (zoomable, size shown) and PDFs (`pdfrx`) from
   the raw download route (≤ 8 MiB), "Load more" for text over the 64 KiB slice, binary files named with their size.
-- **Settings** (avatar): organizations (switch, Add organization, Sign out), approval alerts, about.
+- **Settings** (avatar): organizations (switch, Add organization, Sign out), notifications, about.
+- **Notifications** (every platform; "Notify me when agents need me" in Settings, off by default; turning it on asks
+  the system for permission the first time: iOS, the Mac, Android 13 and later's `POST_NOTIFICATIONS`). One set of
+  rules (`AttentionWatcher`, `lib/core/desktop/attention.dart`, tested in `test/attention_test.dart`): one of the
+  member's own web chats (My chats) **turns unread** while it is not open in front (the agent replied or finished;
+  "<agent> replied"), a conversation starts waiting for the member, an approval request arrives, an agent goes
+  offline. Nothing for what was already there when watching started, nothing twice for one event, nothing for the
+  conversation open in front. One notification per conversation, a later one replaces it; when the conversation
+  turns read anywhere (opened here, or read on the web so a later list says `unread: false`) its notification is
+  removed. Tapping one opens that conversation. They carry the agent's name and the conversation's title, never
+  message text or what an agent asked to run. The app icon's badge is the member's unread web chats (of the 50
+  newest) plus the approval requests waiting (iOS and the Mac set it directly; Android launchers that show a count
+  take it from the latest notification). Code: `lib/core/desktop/presence.dart` (`Presence`), with the native side
+  in `ios/Runner/AppDelegate.swift` (`Notifier`), `MainActivity.kt` and `macos/Runner/Notifier.swift`. On a phone
+  they come only while the app runs: with notifications on, the live stream is kept for 3 minutes after the app
+  leaves the front (iOS usually suspends it sooner), then stops as before. There is no server push (see
+  API_NOTES, "Push notifications: what the server would need").
 
 Design decisions that replace the original task document: tabs are Home / Agents / Sessions / Infra (no Inbox
 or Settings tab; approvals live on Home and their own screen); Infra and the word "daemon" are shown as in the
-design; the "Only mine" filter is gone (All / Running / Web chat).
+design; the Sessions list's "Only mine" filter is gone (All / Running / Web chat); Home's My chats | All follows
+the console (2026-11).
 
 ## Platform look
 One codebase, two looks. iOS follows Apple's Human Interface Guidelines where they differ from Material; Android
@@ -172,7 +205,8 @@ shell of its own. Every Mac-only choice is behind `isMacOS` (`lib/ui/platform.da
 Build and run: `flutter build macos --debug`, then open `build/macos/Build/Products/Debug/AgentConnect.app`
 (or `flutter run -d macos`).
 
-- **Window**: a sidebar (Home with the count of approval requests waiting, Agents, Sessions, Infra; at the bottom
+- **Window**: a sidebar (Home with the count of approval requests waiting, Agents, Sessions with the count of
+  unread chats of yours, Infra; at the bottom
   notifications on/off, appearance, Settings) in place of the tab bar. Agents is a list with the chosen agent
   beside it. Sessions is laid out as the web console's session page: the whole list until a conversation is
   chosen, then the conversation on the left and a **side panel** on the right (`lib/features/desktop/session_panel.dart`)
@@ -204,7 +238,8 @@ Build and run: `flutter build macos --debug`, then open `build/macos/Build/Produ
   conversations waiting for something else), **Agents** (working first; online / paused / offline in words and a
   different glyph each), Open AgentConnect and Quit. Choosing a row brings the window forward on that conversation
   or agent. Dart pushes a small snapshot whenever the shared lists change (`lib/core/desktop/presence.dart`); the
-  menu makes no requests of its own. Six rows per section, then "N more…"; agents in use come first. macOS puts a
+  menu makes no requests of its own. Home's My chats | All and the unread dots are the phone's (the side panel's
+  Sessions tab is the same list). Six rows per section, then "N more…"; agents in use come first. macOS puts a
   new item at the far left of the status area, which on a MacBook with a notch and a full menu bar is behind the
   notch (seen on the development Mac: the item existed but could not be seen), so on first launch the app asks
   for a place among the visible items (`NSStatusItem Preferred Position`, the key AppKit itself writes when an
@@ -216,25 +251,16 @@ Build and run: `flutter build macos --debug`, then open `build/macos/Build/Produ
   organization with 64 agents, after the first minute: no window, 0.09 s of CPU in 120 s and a 150 MB memory
   footprint; window open and idle, 0.07 s of CPU in 90 s and 175 MB. The first minute after launch is busier
   (about 12 s of CPU while the lists load).
-- **Notifications** (`UNUserNotificationCenter`, `macos/Runner/Notifier.swift`), when "Notify me when agents need
-  me" is on (Settings, or the bell in the sidebar; off by default; the system's permission prompt appears the
-  first time it is turned on; asked while the app was not in front, macOS refused without a prompt, and the app
-  then says so): a conversation starts waiting for you, an approval request arrives, a running
-  conversation of yours finishes (you started it, by the session's `triggeredBy`, or sent a message in it from
-  this app during this run), an agent goes offline. Nothing for what was already there at launch, nothing twice for
-  one event (a waiting conversation and its approval request are one notification; "waiting" is held 3 s for the
-  request to show up), nothing for the conversation open in the front window. One notification per conversation:
-  a later one replaces it, and opening the conversation clears it. Clicking one opens that conversation (or
-  agent). They carry the agent's name and the conversation's title, never message text or what an agent asked to
-  run, and have no Approve / Deny buttons yet. The rules are `AttentionWatcher` in
-  `lib/core/desktop/attention.dart`, tested in `test/attention_test.dart`.
-  Observed 2026-11-20 on the Test organization (64 agents, review bots at work): with notifications on, macOS
-  counted 16 delivered in about half an hour while every finished conversation in the organization was
-  announced (taken at the time to be other people's and automated runs; not checked one by one). That is why
-  "finished" is now limited to the person's own conversations; the narrower rule is unit tested and has not
-  been watched against live events yet. A turn shorter than the list's refresh (a
-  one-line reply, about 3 s) is never seen as running, so it changes neither the menu bar item nor posts
-  "finished". No banner was seen on screen (a Focus was on); the count comes from the system.
+- **Notifications** (`UNUserNotificationCenter`, `macos/Runner/Notifier.swift`): the rules of every platform (see
+  "Notifications" under Screens), switched on in Settings or with the bell in the sidebar; they go on while the
+  window is closed. Asked while the app was not in front, macOS refused without a prompt, and the app then says
+  so. A waiting conversation and its approval request are one notification ("waiting" is held 3 s for the request
+  to show up). The Dock icon carries the badge. No Approve / Deny buttons yet.
+  History: until 2026-12 "your conversation finished" was the app's own guess (a running conversation of yours
+  went idle); observed 2026-11-20 on the Test organization, announcing every finished conversation gave 16
+  notifications in half an hour, and a turn shorter than the list's refresh (about 3 s) was never seen as
+  running. It now follows the server's `unread` for the member's own web chats, which also catches short turns
+  and coordinator tasks; that rule is unit tested and has not been watched against live events yet.
 - **Sign-in**: the same OAuth flow through `ASWebAuthenticationSession` (the default browser), completing on the
   URL scheme (`agentconnect-test://oauth/callback`). The https callback and console links that open the app need
   Associated Domains, which a Mac app only gets with a provisioning profile; this package has none.
@@ -433,20 +459,30 @@ only through `TokenProvider`. Personal API key sign-in was removed (out of scope
 
 ## Dependencies
 Geist and Geist Mono fonts (`assets/fonts`, SIL Open Font License, `OFL-Geist.txt`): the design's typefaces.
-flutter_secure_storage (Keychain), local_auth (Face ID), shared_preferences (non-secret prefs: current account, alert toggle, read positions),
-crypto (SHA-256 for PKCE). The sign-in sheet is a small native bridge in AppDelegate.swift (no plugin: it must also
+flutter_secure_storage (Keychain), local_auth (Face ID), shared_preferences (non-secret prefs: current account, alert toggle, read positions, Home's My chats | All),
+crypto (SHA-256 for PKCE). Notifications use the system APIs through the app's own native bridge
+(`UNUserNotificationCenter` on iOS and the Mac, `NotificationManagerCompat` on Android), not a plugin: the Mac already
+had its own, and one bridge keeps the rules in one place. The sign-in sheet is a small native bridge in AppDelegate.swift (no plugin: it must also
 finish the waiting sheet when the fallback scheme arrives), url_launcher (open a conversation in Slack/GitHub), flutter_localizations + intl (ARB strings).
 No analytics or crash SDKs.
 
 ## Privacy
-Message content and tool arguments are never logged, written to disk or put in notifications. The Mac's
-notifications and menu bar item show an agent's name and a conversation's title only.
-How far a conversation was read is kept on the device as a session id and a transcript seq, nothing else.
+Message content and tool arguments are never logged, written to disk or put in notifications. Notifications (every
+platform) and the Mac's menu bar item show an agent's name and a conversation's title only.
+How far a conversation was read is kept on the device as a session id and a transcript seq, nothing else; what
+the app sends the server about reading is session ids (`PUT /sessions/read-state`), which the Control Plane keeps
+as ids and a timestamp.
 
 ## Known limitations
-- Approval alerts (local notification and background refresh) are not implemented on iOS and Android; the toggle only
-  stores the preference there. The Mac app posts notifications while it runs (see "macOS app"); nothing arrives
-  after Quit (there is no push).
+- Notifications are local: a phone posts them only while the app runs (and up to 3 minutes after it leaves the
+  front, while the system lets it); the Mac while it runs, also with the window closed. Nothing arrives after
+  that: there is no server push (APNs / FCM needs Control Plane work, see API_NOTES) and no background refresh
+  (iOS would wake the app at times of its own choosing, minutes to hours apart, which is no help for replies).
+- Read state: unread rows float only within what was loaded (My chats: 50, All: 30), as the console's Home; the
+  badge counts the newest 50 of the member's web chats. A conversation being read is marked again when its
+  activity shows, so between the activity and the mark (a second or two) a list on another device can show it
+  unread. iOS and Android notification delivery, the permission prompts, the badge and tapping a notification
+  were built against the platform APIs and have not been run on a device or simulator yet.
 - Sign-in has not yet been run against the test environment (hosts and Team ID pending); see API_NOTES "Still to verify live".
 - The in-chat approval reply (`permission_choice`) is derived from the protocol sources and was not exercised live.
 - Approval decisions and the 409/503 paths were not exercised against live data (no pending request existed).

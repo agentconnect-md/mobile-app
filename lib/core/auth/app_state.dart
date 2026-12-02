@@ -10,6 +10,7 @@ import '../approvals_controller.dart';
 import '../desktop/presence.dart';
 import '../last_read_store.dart';
 import '../org_data.dart';
+import '../read_state.dart';
 import '../streaming/live_updates.dart';
 import 'account.dart';
 import 'account_store.dart';
@@ -86,8 +87,21 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   ApprovalsController? approvals;
   PreviewCache? previews;
 
-  /// macOS: the menu bar item and notifications. Null elsewhere.
-  DesktopPresence? desktop;
+  /// The member's read / unread state of web chats, shared with the console.
+  ReadState? reads;
+
+  /// Notifications and the app icon's badge (every platform), and on the Mac
+  /// the menu bar item.
+  Presence? presence;
+
+  /// Home's Recent sessions: My chats (the default, as the console's) or All.
+  RecentScope recentScope = RecentScope.mine;
+
+  /// A phone keeps listening for a while after it goes to the back, so a
+  /// reply that lands meanwhile can still be announced.
+  static const backgroundListening = Duration(minutes: 3);
+  Timer? _backgroundStop;
+  DateTime? _pausedAt;
 
   /// Light / dark / system, chosen with the header toggle.
   ThemeMode themeMode = ThemeMode.system;
@@ -156,9 +170,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> init() async {
     WidgetsBinding.instance.addObserver(this);
     await _initEnv();
-    if (isMacOS) desktop = DesktopPresence(alertsOn: () => alerts)..attach(null, null);
+    presence = Presence(alertsOn: () => alerts, menuBar: isMacOS)..attach(null, null);
+    // The Mac's window in front is what "in front" means there.
+    if (isMacOS) Native.windowFront.addListener(_windowFront);
     try {
       alerts = await store.alertsEnabled();
+      recentScope = await store.recentScope() == RecentScope.all.name ? RecentScope.all : RecentScope.mine;
       themeMode = ThemeMode.values.asNameMap()[await store.themeMode()] ?? ThemeMode.system;
       accounts = await store.load();
       final id = await store.currentId();
@@ -203,13 +220,18 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _disposeOrg() {
+    presence?.attach(null, null);
     orgData?.dispose();
     approvals?.dispose();
     previews?.dispose();
+    reads?.dispose();
     orgData = null;
     approvals = null;
     previews = null;
+    reads = null;
   }
+
+  void _windowFront() => reads?.front = Native.windowFront.value;
 
   void _activate() {
     _disposeOrg();
@@ -223,15 +245,31 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       // Tokens are gone from the Keychain: needs a new sign-in.
       signInEnded = true;
       _client = null;
-      desktop?.attach(null, null);
       return;
     }
-    _client = ApiClient(a.apiBase, session, onUnauthorized: _onUnauthorized);
-    _live = LiveUpdates(_client!, a.orgId)..start();
-    orgData = OrgData(_client!, a.orgId, _live)..refresh();
-    approvals = ApprovalsController(_client!, a.orgId, _live)..refresh();
-    previews = PreviewCache(_client!, a.orgId);
-    desktop?.attach(orgData, approvals, orgName: a.orgName, userId: a.userId);
+    final client = _client = ApiClient(a.apiBase, session, onUnauthorized: _onUnauthorized);
+    _live = LiveUpdates(client, a.orgId)..start();
+    final reads = this.reads = ReadState(
+      send: (ids) => client.markSessionsRead(a.orgId, ids),
+      events: _live!.events,
+    )..front = isMacOS ? Native.windowFront.value : _inFront;
+    final org = orgData = OrgData(client, a.orgId, _live, userId: a.userId, reads: reads);
+    reads.resolve = org.sessionsOfWebchat;
+    org.refresh();
+    approvals = ApprovalsController(client, a.orgId, _live)..refresh();
+    previews = PreviewCache(client, a.orgId);
+    presence?.attach(orgData, approvals, reads: reads, orgName: a.orgName);
+  }
+
+  /// A phone's app is in front (resumed).
+  bool _inFront = true;
+
+  /// Home's Recent sessions scope, remembered on this device.
+  Future<void> setRecentScope(RecentScope scope) async {
+    if (scope == recentScope) return;
+    recentScope = scope;
+    notifyListeners();
+    await store.setRecentScope(scope.name);
   }
 
   /// The header toggle: flips between light and dark (starting from the
@@ -246,7 +284,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (signInEnded) return;
     signInEnded = true;
     _live?.stop();
-    desktop?.attach(null, null);
+    presence?.attach(null, null);
     notifyListeners();
   }
 
@@ -255,11 +293,33 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     // The Mac app keeps watching while its window is hidden or closed: the
     // menu bar item and notifications live on this stream.
     if (isMacOS) return;
+    // Only in front is a conversation on screen being read.
+    _inFront = state == AppLifecycleState.resumed;
+    reads?.front = _inFront;
     if (_live == null || signInEnded) return;
     if (state == AppLifecycleState.resumed) {
+      final kept = _backgroundStop != null;
+      _backgroundStop?.cancel();
+      _backgroundStop = null;
+      final away = _pausedAt == null ? Duration.zero : DateTime.now().difference(_pausedAt!);
+      _pausedAt = null;
+      // Kept listening in the back, but long enough for the system to have
+      // suspended the app: connect afresh rather than wait on a dead socket.
+      if (kept && away > const Duration(seconds: 20)) _live!.stop();
       _live!.start();
     } else if (state == AppLifecycleState.paused) {
-      _live!.stop();
+      // With alerts on, a reply that lands soon after leaving is still
+      // announced (as long as the system lets the app run); then the stream
+      // stops, as before.
+      _backgroundStop?.cancel();
+      _pausedAt = DateTime.now();
+      if (alerts) {
+        final live = _live;
+        _backgroundStop = Timer(backgroundListening, () => live?.stop());
+      } else {
+        _backgroundStop = null;
+        _live!.stop();
+      }
     }
   }
 
@@ -380,7 +440,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       signInEnded = false;
       if (accounts.isEmpty) {
         current = null;
-        desktop?.attach(null, null);
         await store.setCurrentId(null);
         await LastReadStore.instance.clear();
       } else {
@@ -404,12 +463,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setAlerts(bool v) async {
     alerts = v;
     await store.setAlerts(v);
+    presence?.alertsChanged();
     notifyListeners();
   }
 
-  /// macOS: turns notifications on, asking the system for permission the
-  /// first time. False when the system doesn't allow them (the person said
-  /// no, now or earlier); the setting then stays off.
+  /// Turns notifications on, asking the system for permission the first
+  /// time (iOS, the Mac, Android 13 and later). False when the system doesn't
+  /// allow them (the person said no, now or earlier); the setting then stays off.
   Future<bool> turnOnAlerts() async {
     if (!await Native.requestNotifications()) return false;
     await setAlerts(true);
@@ -419,8 +479,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (isMacOS) Native.windowFront.removeListener(_windowFront);
+    _backgroundStop?.cancel();
     _disposeOrg();
-    desktop?.dispose();
+    presence?.dispose();
     _live?.dispose();
     _client?.close();
     super.dispose();

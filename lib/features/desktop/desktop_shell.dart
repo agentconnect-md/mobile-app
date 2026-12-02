@@ -73,6 +73,8 @@ class _DesktopShellState extends State<DesktopShell> {
     // Each organization starts fresh.
     if (_account != null && id != _account) nav.reset();
     _account = id;
+    // A new organization's read state starts with what the window shows.
+    app.reads?.desktopVisible = nav.reading;
   }
 
   @override
@@ -81,14 +83,15 @@ class _DesktopShellState extends State<DesktopShell> {
     _opens?.cancel();
     nav.removeListener(_onNav);
     if (DesktopNav.current == nav) DesktopNav.current = null;
-    _app?.desktop?.reading = const {};
+    _app?.reads?.desktopVisible = const {};
     nav.dispose();
     super.dispose();
   }
 
-  /// Notifications leave out the conversation being read.
+  /// The conversation shown is the one being read (marked read, and left out
+  /// of notifications) while the window is in front.
   void _onNav() {
-    if (mounted) AppScope.read(context).desktop?.reading = nav.reading;
+    if (mounted) AppScope.read(context).reads?.desktopVisible = nav.reading;
   }
 
   /// A console session link, or (debug builds) a `…://debug?…` command.
@@ -106,7 +109,7 @@ class _DesktopShellState extends State<DesktopShell> {
     final data = AppScope.read(context).orgData;
     switch (t.kind) {
       case 'conversation':
-        for (final c in data?.recent ?? const <Conversation>[]) {
+        for (final c in [...?data?.myChats, ...?data?.recent]) {
           if (c.sessions.any((s) => s.sessionId == t.id)) return nav.showConversation(c);
         }
         // Not among the recent ones: read it by its id.
@@ -172,7 +175,7 @@ class _DesktopShellState extends State<DesktopShell> {
           body: body,
           target: OpenTarget('conversation', c.primary.sessionId));
     }
-    if (q['status'] != null) app.desktop?.debugShow(_sampleStatus(q['status']!));
+    if (q['status'] != null) app.presence?.debugShow(_sampleStatus(q['status']!));
     return true;
   }
 
@@ -430,13 +433,19 @@ class DesktopSidebar extends StatelessWidget {
           compact: compact,
           onTap: () => nav.go(DesktopNav.agents),
         ),
-        SidebarItem(
-          icon: AppIcons.forumOutlined,
-          selectedIcon: AppIcons.forumSelected,
-          label: l.tabSessions,
-          selected: nav.tab == DesktopNav.sessions,
-          compact: compact,
-          onTap: () => nav.go(DesktopNav.sessions),
+        ListenableBuilder(
+          listenable: Listenable.merge([app.orgData, app.reads]),
+          builder: (context, _) => SidebarItem(
+            icon: AppIcons.forumOutlined,
+            selectedIcon: AppIcons.forumSelected,
+            label: l.tabSessions,
+            selected: nav.tab == DesktopNav.sessions,
+            // The member's own web chats with unread activity.
+            badge: app.orgData?.unreadMyChats ?? 0,
+            badgeColor: p.accent,
+            compact: compact,
+            onTap: () => nav.go(DesktopNav.sessions),
+          ),
         ),
         SidebarItem(
           icon: AppIcons.dnsOutlined,
@@ -480,9 +489,13 @@ class SidebarItem extends StatelessWidget {
     required this.label,
     this.selected = false,
     this.badge = 0,
+    this.badgeColor,
     required this.compact,
     required this.onTap,
   });
+
+  /// The count's color; approval requests' (paused) when null.
+  final Color? badgeColor;
   final IconData icon;
   final IconData? selectedIcon;
   final String label;
@@ -499,7 +512,7 @@ class SidebarItem extends StatelessWidget {
     final count = badge > 0
         ? Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-            decoration: BoxDecoration(color: p.paused, borderRadius: BorderRadius.circular(999)),
+            decoration: BoxDecoration(color: badgeColor ?? p.paused, borderRadius: BorderRadius.circular(999)),
             child: Text('$badge',
                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white)),
           )
@@ -522,7 +535,10 @@ class SidebarItem extends StatelessWidget {
               child: SizedBox(
                 height: 34,
                 child: compact
-                    ? Center(child: count == null ? glyph : Badge(label: Text('$badge'), child: glyph))
+                    ? Center(
+                        child: count == null
+                            ? glyph
+                            : Badge(label: Text('$badge'), backgroundColor: badgeColor, child: glyph))
                     : Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                         child: Row(children: [

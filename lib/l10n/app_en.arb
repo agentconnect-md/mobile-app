@@ -238,8 +238,10 @@
   "current": "Current",
   "remove": "Remove",
   "notifications": "Notifications",
-  "approvalAlerts": "Approval alerts",
-  "alertsFooter": "Alerts depend on iOS background refresh, so they may arrive late. Reliable alerts need push notifications, which aren't available yet.",
+  "alertsFooter": "A notification when an agent replies in a web chat you started, a conversation starts waiting for you, an approval request arrives, or an agent goes offline. They come while AgentConnect is open or for a few minutes after you leave it; nothing arrives after that (there is no push yet). The app icon counts your unread chats and the approval requests waiting. A notification names the agent and the conversation, never message text.",
+  "alertsDeniedTitle": "Notifications are turned off for AgentConnect",
+  "alertsDeniedBody": "Allow them in the system settings for AgentConnect, then turn this on again.",
+  "openSettings": "Open Settings",
   "about": "About",
   "version": "Version",
   "privacy": "Privacy",
@@ -352,6 +354,10 @@
   "runningNow": "Running now",
   "daemonsUp": "Daemons up",
   "recentSessions": "Recent sessions",
+  "recentMine": "My chats",
+  "recentAll": "All",
+  "noMyChats": "No web chats you started yet",
+  "unread": "Unread",
   "infraSection": "Infra",
   "details": "Details",
   "moreActions": "More",
@@ -1635,7 +1641,7 @@
       }
     }
   },
-  "noticeFinishedTitle": "{agent} finished",
+  "noticeFinishedTitle": "{agent} replied",
   "@noticeFinishedTitle": {
     "placeholders": {
       "agent": {
@@ -1655,7 +1661,7 @@
   "desktopSelectAgent": "Select an agent",
   "desktopSelectAgentBody": "Choose an agent to see its status, channels and recent sessions.",
   "macAlerts": "Notify me when agents need me",
-  "macAlertsFooter": "A notification when a conversation starts waiting for you, an approval request arrives, a conversation you started or wrote in finishes, or an agent goes offline. It names the agent and the conversation, never message text. AgentConnect keeps watching from the menu bar after you close the window.",
+  "macAlertsFooter": "A notification when an agent replies in a web chat you started (it turns unread), a conversation starts waiting for you, an approval request arrives, or an agent goes offline. It names the agent and the conversation, never message text. AgentConnect keeps watching from the menu bar after you close the window.",
   "macAlertsDeniedTitle": "Notifications are turned off for AgentConnect",
   "macAlertsDeniedBody": "Allow them in System Settings > Notifications > AgentConnect, then turn this on again.",
   "macOpenSystemSettings": "Open System Settings",

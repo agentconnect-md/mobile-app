@@ -5,6 +5,7 @@ import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/auth/native.dart';
 import '../../core/org_data.dart';
+import '../../core/read_state.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/format.dart';
 import '../../ui/theme.dart';
@@ -185,14 +186,20 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
       body: ListenableBuilder(
-        listenable: Listenable.merge([data, approvals]),
+        listenable: Listenable.merge([data, approvals, app.reads]),
         builder: (context, _) {
           final agents = chatAgents(data?.agents);
           final agent = _agent(agents);
           final pending = (approvals?.pending ?? const [])
               .where((a) => !(approvals?.dismissedOnHome.contains(a.id) ?? false))
               .toList();
-          final recent = (data?.recent ?? const <Conversation>[]).take(3).toList();
+          // My chats (the member's own web chats, as the console's Home) or
+          // All; unread first within what was loaded, as the console does.
+          final mine = app.recentScope == RecentScope.mine && acc.userId.isNotEmpty;
+          final source = mine ? data?.myChats : data?.recent;
+          final sourceError = mine ? data?.myChatsError : data?.recentError;
+          final unread = data?.unread ?? (Conversation c) => false;
+          final recent = unreadFirst(source ?? const <Conversation>[], unread).take(3).toList();
           final offline = data?.offlineMachines ?? const <Machine>[];
           return RefreshIndicator.adaptive(
             onRefresh: _refresh,
@@ -239,19 +246,39 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(height: 12),
                 _Stats(data: data),
                 SectionHeader(l.recentSessions, action: l.all, onAction: () => widget.onTab(2)),
-                if (data?.recent == null && data?.recentError == null)
+                if (acc.userId.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 280),
+                        child: Segmented<RecentScope>(
+                          items: [(RecentScope.mine, l.recentMine), (RecentScope.all, l.recentAll)],
+                          value: app.recentScope,
+                          onChanged: app.setRecentScope,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (source == null && sourceError == null)
                   const Padding(
                       padding: EdgeInsets.all(24), child: Center(child: Spinner()))
                 else if (recent.isEmpty)
                   AppCard(
                     child: Text(
-                        data?.recentError != null ? l.convErrorTitle : l.noRecentSessions,
+                        sourceError != null
+                            ? l.convErrorTitle
+                            : mine
+                                ? l.noMyChats
+                                : l.noRecentSessions,
                         style: TextStyle(color: p.secondary)),
                   )
                 else
                   GroupCard(children: [
                     for (final c in recent)
-                      SessionTile(conversation: c, onTap: () => openConversation(context, c)),
+                      SessionTile(
+                          conversation: c, unread: unread(c), onTap: () => openConversation(context, c)),
                   ]),
                 if (data?.degraded == true)
                   Padding(

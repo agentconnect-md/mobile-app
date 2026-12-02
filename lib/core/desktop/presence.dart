@@ -2,64 +2,59 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' show Locale, PlatformDispatcher;
 
+import 'package:flutter/foundation.dart' show setEquals;
+
 import '../../l10n/app_localizations.dart';
 import '../approvals_controller.dart';
 import '../auth/native.dart';
 import '../org_data.dart';
+import '../read_state.dart';
 import 'attention.dart';
 
-/// The Mac app outside its window: keeps the menu bar item current and posts
-/// a notification when something starts needing the person. It listens to
-/// the same [OrgData] and [ApprovalsController] the screens use (no requests
-/// of its own) and goes on while the window is closed.
-class DesktopPresence {
-  DesktopPresence({required this.alertsOn});
+/// The app outside its screens: notifications and the app icon's badge on
+/// every platform, and on the Mac the menu bar item. It listens to the same
+/// [OrgData], [ApprovalsController] and [ReadState] the screens use (no
+/// requests of its own). The Mac keeps it going while the window is closed;
+/// a phone only while the app runs (see `AppState`).
+class Presence {
+  Presence({required this.alertsOn, this.menuBar = false});
 
   /// The person's choice (Settings > Notifications): nothing is posted while off.
   final bool Function() alertsOn;
 
+  /// The Mac: draw the menu bar item.
+  final bool menuBar;
+
   OrgData? _org;
   ApprovalsController? _approvals;
+  ReadState? _reads;
   String? _orgName;
-  String? _userId;
-
-  /// Sessions the person sent a message in from this app, this run.
-  final Set<String> _touched = {};
   final _watcher = AttentionWatcher();
   Timer? _due;
   String? _pushed;
-
-  /// Session ids of the conversation open in the window; while the window is
-  /// in front nothing is announced for it. Set by the desktop shell.
-  Set<String> get reading => _reading;
+  int? _badge;
   Set<String> _reading = const {};
-  set reading(Set<String> ids) {
-    _reading = ids;
-    // What was announced about it has been seen now.
-    if (ids.isNotEmpty) Native.clearNotifications([for (final id in ids) 'conv:$id']);
-  }
 
-  /// The person sent a message in [sessionId] from this app: that
-  /// conversation is theirs for "finished" notifications.
-  void noteSent(String? sessionId) {
-    if (sessionId != null && sessionId.isNotEmpty) _touched.add(sessionId);
-  }
-
-  /// Follows [org] and [approvals] of the organization [orgName], signed in
-  /// as [userId]; all null when nobody is signed in.
-  void attach(OrgData? org, ApprovalsController? approvals, {String? orgName, String? userId}) {
+  /// Follows [org], [approvals] and [reads] of the organization [orgName];
+  /// all null when nobody is signed in.
+  void attach(OrgData? org, ApprovalsController? approvals, {ReadState? reads, String? orgName}) {
     _org?.removeListener(_changed);
     _approvals?.removeListener(_changed);
+    _reads?.removeListener(_changed);
     _org = org;
     _approvals = approvals;
+    _reads = reads;
     _orgName = orgName;
-    _userId = userId;
-    _touched.clear();
+    _reading = const {};
     _watcher.reset();
     _org?.addListener(_changed);
     _approvals?.addListener(_changed);
+    _reads?.addListener(_changed);
     _changed();
   }
+
+  /// The alerts setting changed: the badge follows it.
+  void alertsChanged() => _changed();
 
   /// Debug builds: draws the menu bar item from [sample] instead of the live
   /// lists (to look at a state that isn't there right now); null goes back
@@ -84,25 +79,38 @@ class DesktopPresence {
   void _changed() {
     final l = _strings();
     final org = _org;
-    final state =
-        org == null ? null : AttentionState.of(org, _approvals, userId: _userId, touched: _touched);
-    final snapshot = menuBarSnapshot(state, org: _orgName, text: menuBarText(l));
-    // The lists notify far more often than what the menu shows changes.
-    final encoded = jsonEncode(snapshot);
-    if (encoded != _pushed && !_sampleShown) {
-      _pushed = encoded;
-      Native.setStatusItem(snapshot);
+    final state = org == null ? null : AttentionState.of(org, _approvals);
+    if (menuBar) {
+      final snapshot = menuBarSnapshot(state, org: _orgName, text: menuBarText(l));
+      // The lists notify far more often than what the menu shows changes.
+      final encoded = jsonEncode(snapshot);
+      if (encoded != _pushed && !_sampleShown) {
+        _pushed = encoded;
+        Native.setStatusItem(snapshot);
+      }
     }
+    // What is read in front now: what was announced about it has been seen.
+    final reading = _reads?.reading ?? const <String>{};
+    if (!setEquals(reading, _reading)) {
+      final added = reading.difference(_reading);
+      if (added.isNotEmpty) Native.clearNotifications([for (final id in added) 'conv:$id']);
+      _reading = reading;
+    }
+    _setBadge(state == null || !alertsOn() ? 0 : state.badge);
     if (state == null) return;
-    final notices = _watcher.advance(
-      state,
-      now: DateTime.now(),
-      reading: Native.windowFront.value ? _reading : const {},
-    );
+    final notices = _watcher.advance(state, now: DateTime.now(), reading: reading);
     if (alertsOn()) {
       for (final n in notices) {
         _post(l, n);
       }
+    }
+    // Read here or on the web: its notification goes.
+    if (_watcher.cleared.isNotEmpty) {
+      final conversations = state.conversations ?? const <WatchedConversation>[];
+      Native.clearNotifications([
+        for (final id in _watcher.cleared)
+          for (final s in conversations.where((c) => c.sessionId == id).firstOrNull?.sessionIds ?? {id}) 'conv:$s',
+      ]);
     }
     // A "waiting" held back for its approval request comes due without any
     // list changing: look again then.
@@ -114,6 +122,12 @@ class DesktopPresence {
     }
   }
 
+  void _setBadge(int n) {
+    if (n == _badge) return;
+    _badge = n;
+    Native.setBadge(n);
+  }
+
   void _post(AppLocalizations l, Notice n) {
     final (title, body) = noticeText(l, n);
     Native.notify(
@@ -122,6 +136,7 @@ class DesktopPresence {
       body: body,
       target: n.sessionId != null ? OpenTarget('conversation', n.sessionId!) : OpenTarget('agent', n.agentId ?? ''),
       group: n.id,
+      badge: _badge ?? 0,
     );
   }
 
@@ -129,6 +144,7 @@ class DesktopPresence {
     _due?.cancel();
     _org?.removeListener(_changed);
     _approvals?.removeListener(_changed);
+    _reads?.removeListener(_changed);
   }
 }
 

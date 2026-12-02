@@ -179,3 +179,41 @@ From `packages/control-plane/src/http/routes/crons.ts` and the console's `lib/ap
 - Channel names for "Post to" come from `GET /orgs/{org}/integrations` (`[{id, agentId, channels[{channelId,
   name}]}]`); the channel id is shown when that fails.
 - Created / modified by are user ids. The app says "You" for its own; it has no member list to name anyone else.
+
+## My chats and read state (2026-12-02; from agentconnect PRs #4449 and #4451, not yet run live from the app)
+- **My chats** is no new endpoint: `GET /orgs/{org}/sessions?platform=webchat&triggeredBy=<userId>&tasks=exclude`
+  (both existing list filters), as the console's Home asks it. `userId` is `GET /me`'s, kept with the account.
+- **`unread`** on session rows (flat and grouped `GET /sessions`): `true` on a webchat session whose `lastActivityAt`
+  is after the caller's watermark; absent otherwise. A coordinator also counts its tasks' activity
+  (`taskParentSessionId`), though its own `lastActivityAt` does not move. A session the member never opened has
+  no watermark and reads as read, and channel sessions (Slack, …) never count. Watermarks are per user, not per
+  organization or device.
+- **`PUT /orgs/{org}/sessions/read-state`** `{ sessionIds: string[] }` (1–50 ids, strict body) → **204**. Moves the
+  caller's watermark to the Control Plane's clock for every listed session they may view; unknown and unviewable
+  ids are skipped silently; it never moves back. Stores ids and a timestamp only. Not `interactiveOnly`, so an
+  OAuth token should be accepted; as a non-GET it needs `mcp:write` (a read-only sign-in gets 403, which the app
+  ignores: read state then stays as the web leaves it).
+- Clock skew: `lastActivityAt` is the daemon's stamp, the watermark the Control Plane's, so activity within that
+  skew of the mark can be misjudged; the app marks again when a list still says unread for what is on screen.
+
+## Push notifications: what the server would need (not built)
+The app's notifications are local (see README, "Notifications"): nothing arrives once the app is suspended (iOS)
+or its stream stopped. Real push needs Control Plane work; the app side is small (register for remote
+notifications, send the token, open the conversation from the payload). What the server would need:
+1. **Device tokens**: `PUT /me/push-devices { platform: apns | fcm, token, appId (bundle id / package),
+   environment: sandbox | production, orgId }` and `DELETE /me/push-devices/{token}` (on sign-out, and when
+   APNs / FCM report the token invalid). Per user and organization; a user signed in to several organizations on
+   one phone registers once per org. Tokens are secrets of a sort: never logged.
+2. **Credentials**: an APNs key (`.p8`, team id, key id) for the bundle id, and an FCM service account for the
+   Android package, held by the Control Plane, per deployment (Test and Production are separate apps).
+3. **Which events** (the same rules the app applies locally, so both agree): a webchat session the user started
+   turns unread (activity after their watermark, coordinator tasks included), sent once per transition, not per
+   streamed chunk; an approval request for the user arrives; a conversation starts waiting for the user. Not for
+   a session the user has open (the watermark moved within the last few seconds), and not for agents going
+   offline unless asked.
+4. **Payload rules**: agent name and conversation title only, never message text, tool arguments or what an agent
+   asked to run (content stays on the org's machines). `thread-id` / collapse key = `conv:<sessionId>`, so a later
+   push replaces the earlier one, and `badge` = the user's unread My chats + pending approvals. Data keys
+   `kind: conversation`, `target: <sessionId>` (what the local notifications already carry).
+5. **Taking back**: when the watermark moves (read on any device), a silent push (`content-available` /
+   FCM data message) naming `conv:<sessionId>` and the new badge, so other devices remove the notification.

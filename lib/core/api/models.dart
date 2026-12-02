@@ -436,7 +436,13 @@ class SessionRow {
     this.tenantScope,
     this.canContinue = false,
     this.continuationAttachments = AttachPolicy.none,
+    this.unread = false,
   });
+
+  /// The server's read state for the signed-in member (`unread`): a web chat
+  /// with activity, its own or a task's it owns, after they last had it open on
+  /// any device. False when absent: read, never opened, or not a web chat.
+  final bool unread;
 
   /// The user who started the session (their user id), when a person did;
   /// null for hooks, schedules and rows that don't say.
@@ -536,6 +542,7 @@ class SessionRow {
       tenantScope: asStr(m['tenantScope']),
       canContinue: m['canContinue'] == true,
       continuationAttachments: AttachPolicy.fromWire(m['continuationAttachments']),
+      unread: m['unread'] == true,
     );
   }
 }
@@ -654,6 +661,10 @@ class SessionFilters {
   static const githubRepoPrefix = 'github-repo:';
 
   bool get active => agent != null || integration != null || channel != null || trigger != null || showTasks;
+
+  /// Home's "My chats", as the console's: web chats [userId] started
+  /// (`platform=webchat` and `triggeredBy`), tasks left out.
+  factory SessionFilters.myChats(String userId) => SessionFilters(channel: webchatChannel, trigger: userId);
 
   SessionFilters with_(SessionFacet facet, String? value) => SessionFilters(
         agent: facet == SessionFacet.agent ? value : agent,

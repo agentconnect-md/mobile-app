@@ -139,7 +139,8 @@ above holds here too: a Mac change leaves iOS and Android exactly as they were, 
   a key handler in a screen.
 - **Outside the window**: the menu bar item and notifications are drawn natively (`macos/Runner`) from what
   `lib/core/desktop/presence.dart` pushes. What is worth a notification is decided in
-  `lib/core/desktop/attention.dart` (pure, unit tested in `test/attention_test.dart`): change it there. A
+  `lib/core/desktop/attention.dart` (pure, unit tested in `test/attention_test.dart`): change it there. iOS and
+  Android post notifications from the same `Presence` and rules; only the menu bar item is Mac-only. A
   notification or menu row names the agent and the conversation only, never message text or what an agent
   asked to run.
 - **Native bridge**: `macos/Runner/NativeBridge.swift` answers the same method channel as the iOS bridge. A new

@@ -1,6 +1,7 @@
 import AuthenticationServices
 import Flutter
 import UIKit
+import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -8,6 +9,8 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // Before launching finishes, so a tap that launched the app is delivered too.
+    Notifier.shared.start()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -40,6 +43,9 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
   private var channel: FlutterMethodChannel?
   /// A console link the app was launched with, until Dart asks for it.
   private var initialLink: String?
+  /// A notification tapped before Dart was listening, until it asks for it.
+  private var initialOpen: [String: String]?
+  private var dartReady = false
   /// The bridge of the app's one engine, for the window's shake.
   private(set) static weak var shared: NativeBridge?
 
@@ -52,6 +58,18 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
     registrar.addMethodCallDelegate(instance, channel: channel)
     registrar.addApplicationDelegate(instance)
     registrar.addSceneDelegate(instance)
+    Notifier.shared.onOpen = { [weak instance] kind, id in instance?.open(kind: kind, id: id) }
+    if let early = Notifier.shared.takeEarly() { instance.open(kind: early.0, id: early.1) }
+  }
+
+  /// A notification was tapped: Dart opens that conversation.
+  private func open(kind: String, id: String) {
+    let target = ["kind": kind, "id": id]
+    if dartReady {
+      channel?.invokeMethod("open", arguments: target)
+    } else {
+      initialOpen = target
+    }
   }
 
   private static func plist(_ key: String) -> String {
@@ -95,6 +113,37 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
         url: url, host: host, path: path, scheme: args["scheme"] as? String, result: result)
     case "cancel":
       finish(nil, error: FlutterError(code: "CANCELED", message: nil, details: nil))
+      result(nil)
+    case "initialOpen":
+      dartReady = true
+      result(initialOpen)
+      initialOpen = nil
+    case "notifyStatus":
+      Notifier.shared.status(result)
+    case "notifyRequest":
+      Notifier.shared.request(result)
+    case "notify":
+      guard let args = call.arguments as? [String: Any], let id = args["id"] as? String,
+        let title = args["title"] as? String
+      else {
+        result(FlutterError(code: "FAILED", message: "bad arguments", details: nil))
+        return
+      }
+      Notifier.shared.post(
+        id: id, title: title, body: args["body"] as? String ?? "",
+        kind: args["kind"] as? String ?? "", target: args["target"] as? String ?? "",
+        group: args["group"] as? String)
+      result(nil)
+    case "notifyClear":
+      Notifier.shared.clear(call.arguments as? [String] ?? [])
+      result(nil)
+    case "notifyBadge":
+      Notifier.shared.setBadge((call.arguments as? NSNumber)?.intValue ?? 0)
+      result(nil)
+    case "notifySettings":
+      if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+        UIApplication.shared.open(url)
+      }
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
@@ -222,5 +271,96 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
     }
     if let s = scenes.first { return s.windows.first ?? ASPresentationAnchor(windowScene: s) }
     return ASPresentationAnchor()
+  }
+}
+
+/// Local notifications, as on the Mac (`macos/Runner/Notifier.swift`): Dart
+/// decides what is worth one (it compares successive states of the
+/// organization while the app runs) and posts it here; a tap comes back as
+/// (kind, target) and opens that conversation. They carry the agent's name and
+/// the conversation's title only. There is no push: nothing arrives once the
+/// app is suspended.
+final class Notifier: NSObject, UNUserNotificationCenterDelegate {
+  static let shared = Notifier()
+
+  /// A notification was tapped: (kind, target).
+  var onOpen: ((String, String) -> Void)?
+  /// A tap that came before the bridge was set up.
+  private var early: (String, String)?
+
+  private var center: UNUserNotificationCenter { .current() }
+
+  func start() {
+    center.delegate = self
+  }
+
+  /// "granted", "denied" or "undetermined" (never asked).
+  func status(_ result: @escaping FlutterResult) {
+    center.getNotificationSettings { settings in
+      let value: String =
+        switch settings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral: "granted"
+        case .denied: "denied"
+        default: "undetermined"
+        }
+      DispatchQueue.main.async { result(value) }
+    }
+  }
+
+  /// Shows the system's permission prompt when it was never answered.
+  func request(_ result: @escaping FlutterResult) {
+    center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+      DispatchQueue.main.async { result(granted) }
+    }
+  }
+
+  func post(id: String, title: String, body: String, kind: String, target: String, group: String?) {
+    let content = UNMutableNotificationContent()
+    content.title = title
+    content.body = body
+    content.sound = .default
+    content.userInfo = ["kind": kind, "target": target]
+    if let group { content.threadIdentifier = group }
+    center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { _ in }
+  }
+
+  func clear(_ ids: [String]) {
+    guard !ids.isEmpty else { return }
+    center.removeDeliveredNotifications(withIdentifiers: ids)
+  }
+
+  /// The number on the app icon; 0 removes it.
+  func setBadge(_ count: Int) {
+    center.setBadgeCount(max(0, count)) { _ in }
+  }
+
+  /// Also shown while the app is in front: Dart already leaves out the
+  /// conversation that is open there.
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    completionHandler([.banner, .list, .sound])
+  }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    let info = response.notification.request.content.userInfo
+    if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+      let kind = info["kind"] as? String, let target = info["target"] as? String
+    {
+      DispatchQueue.main.async {
+        if let onOpen = self.onOpen { onOpen(kind, target) } else { self.early = (kind, target) }
+      }
+    }
+    completionHandler()
+  }
+
+  /// A tap that came before [onOpen] was set, once.
+  func takeEarly() -> (String, String)? {
+    defer { early = nil }
+    return early
   }
 }

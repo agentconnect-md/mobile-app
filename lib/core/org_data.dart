@@ -5,13 +5,14 @@ import 'package:flutter/foundation.dart';
 import 'api/api_client.dart';
 import 'api/models.dart';
 import 'api/schedules.dart';
+import 'read_state.dart';
 import 'streaming/live_updates.dart';
 
 /// Org-wide lists shared by Home, Agents and Infra: agents, machines and the
 /// most recent conversations. Refreshed on every live event (debounced) and on
 /// every (re)connect of the stream.
 class OrgData extends ChangeNotifier {
-  OrgData(this.client, this.orgId, this.live) {
+  OrgData(this.client, this.orgId, this.live, {this.userId, this.reads}) {
     _sub = live?.events.listen((e) {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 800), () => refresh(silent: true));
@@ -20,6 +21,12 @@ class OrgData extends ChangeNotifier {
   final ApiClient client;
   final String orgId;
   final LiveUpdates? live;
+
+  /// The signed-in member: whose web chats "My chats" are. None: no such list.
+  final String? userId;
+
+  /// The member's read state, to tell which rows read as unread.
+  final ReadState? reads;
   StreamSubscription<LiveEvent>? _sub;
   Timer? _debounce;
   bool _disposed = false;
@@ -27,6 +34,15 @@ class OrgData extends ChangeNotifier {
   List<Agent>? agents;
   List<Machine>? machines;
   List<Conversation>? recent;
+
+  /// Home's "My chats": web chats the member started, newest first (the
+  /// console's filter, `platform=webchat` + `triggeredBy`); null until read.
+  List<Conversation>? myChats;
+  Object? myChatsError;
+
+  /// [ReadState.tick] when [recent] and [myChats] were requested.
+  int recentAsOf = 0;
+  int myChatsAsOf = 0;
 
   /// Scheduled runs this sign-in can see; null until first read.
   List<Schedule>? schedules;
@@ -50,6 +66,19 @@ class OrgData extends ChangeNotifier {
     return null;
   }
 
+  /// [c] reads as unread for the member ([recent] or [myChats] data).
+  bool unread(Conversation c) {
+    final r = reads;
+    if (r == null) return c.sessions.any((s) => s.unread);
+    final asOf = identical(c, _mine[c.key]) ? myChatsAsOf : recentAsOf;
+    return r.conversationUnread(c, asOf);
+  }
+
+  Map<String, Conversation> _mine = const {};
+
+  /// My chats that read as unread: the Sessions badge, and part of the app icon's.
+  int get unreadMyChats => (myChats ?? const <Conversation>[]).where(unread).length;
+
   int get agentsOnline => (agents ?? const []).where((a) => a.health == AgentHealth.online).length;
   /// What Infra lists: the cloud pool as one row, then self-hosted machines.
   List<Machine>? get fleet {
@@ -67,7 +96,7 @@ class OrgData extends ChangeNotifier {
       (machines ?? const []).where((m) => !m.cloud && m.state == AgentHealth.offline).toList();
 
   Future<void> refresh({bool silent = false}) async {
-    await Future.wait([_agents(), _machines(), _recent(), _lastSessions(), refreshSchedules()]);
+    await Future.wait([_agents(), _machines(), _recent(), _myChats(), _lastSessions(), refreshSchedules()]);
   }
 
   Schedule? schedule(String id) {
@@ -150,16 +179,50 @@ class OrgData extends ChangeNotifier {
   }
 
   Future<void> _recent() async {
+    final asOf = reads?.tick ?? 0;
     try {
       final page = await client.conversations(orgId, limit: 30, filters: const SessionFilters(showTasks: true));
       recent = page.conversations;
+      recentAsOf = asOf;
       degraded = page.degraded;
       recentError = null;
+      _listed(page.conversations, asOf);
     } catch (e) {
       recentError = e;
     }
     _notify();
   }
+
+  /// The member's own web chats, as many as the console's Home reads (50):
+  /// unread rows float to the top within them, and they hold the unread count.
+  Future<void> _myChats() async {
+    final user = userId;
+    if (user == null || user.isEmpty) return;
+    final asOf = reads?.tick ?? 0;
+    try {
+      final page = await client.conversations(orgId, limit: 50, filters: SessionFilters.myChats(user));
+      myChats = page.conversations;
+      _mine = {for (final c in page.conversations) c.key: c};
+      myChatsAsOf = asOf;
+      myChatsError = null;
+      _listed(page.conversations, asOf);
+    } catch (e) {
+      myChatsError = e;
+    }
+    _notify();
+  }
+
+  void _listed(List<Conversation> list, int asOf) {
+    if (_disposed) return;
+    reads?.listsChanged(rows: [for (final c in list) ...c.sessions], asOf: asOf);
+  }
+
+  /// The sessions of the web chat [conversationId] in the lists held here.
+  Set<String> sessionsOfWebchat(String conversationId) => {
+        for (final c in [...?myChats, ...?recent])
+          for (final s in c.sessions)
+            if (s.isWebchat && s.channelId == conversationId) s.sessionId,
+      };
 
   void _notify() {
     if (!_disposed) notifyListeners();

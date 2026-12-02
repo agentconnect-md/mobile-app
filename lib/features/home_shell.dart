@@ -7,6 +7,7 @@ import '../core/auth/native.dart';
 import '../core/auth/app_state.dart';
 import '../core/share_links.dart';
 import 'agents/agents_screen.dart';
+import 'nav.dart';
 import 'home/home_screen.dart';
 import 'infra/infra_screen.dart';
 import 'sessions/open_link.dart';
@@ -24,6 +25,7 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _tab = 0;
   StreamSubscription<String>? _links;
+  StreamSubscription<OpenTarget>? _opens;
 
   /// A console session link (universal link): open that session.
   void _onLink(String raw) {
@@ -32,9 +34,29 @@ class _HomeShellState extends State<HomeShell> {
     if (link != null) openConsoleLink(context, link);
   }
 
+  /// A tapped notification: open that conversation (or agent).
+  void _onOpen(OpenTarget t) {
+    if (!mounted) return;
+    final data = AppScope.read(context).orgData;
+    switch (t.kind) {
+      case 'conversation':
+        for (final c in [...?data?.myChats, ...?data?.recent]) {
+          if (c.sessions.any((s) => s.sessionId == t.id)) return openConversation(context, c);
+        }
+        // Not in the lists held here: read it by its id.
+        openConsoleLink(context, ConsoleLink(slug: '-', sessionId: t.id));
+      case 'agent':
+        final a = data?.agent(t.id);
+        a == null ? _go(1) : openAgent(context, a);
+      default:
+        _go(0);
+    }
+  }
+
   @override
   void dispose() {
     _links?.cancel();
+    _opens?.cancel();
     super.dispose();
   }
 
@@ -44,6 +66,10 @@ class _HomeShellState extends State<HomeShell> {
     _links = Native.links.listen(_onLink);
     Native.initialLink().then((l) {
       if (l != null) _onLink(l);
+    });
+    _opens = Native.opens.listen(_onOpen);
+    Native.initialOpen().then((t) {
+      if (t != null) _onOpen(t);
     });
     // Debug builds only: start on a tab (launch argument `-acDebugTab 2`)
     // for simulator screenshots.
@@ -73,9 +99,12 @@ class _HomeShellState extends State<HomeShell> {
         InfraScreen(key: ValueKey('i$account')),
       ]),
       bottomNavigationBar: ListenableBuilder(
-        listenable: approvals ?? ValueNotifier(0),
-        builder: (context, _) =>
-            AppTabBar(index: _tab, onSelected: _go, pendingApprovals: approvals?.pendingCount ?? 0),
+        listenable: Listenable.merge([approvals, app.orgData, app.reads]),
+        builder: (context, _) => AppTabBar(
+            index: _tab,
+            onSelected: _go,
+            pendingApprovals: approvals?.pendingCount ?? 0,
+            unreadChats: app.orgData?.unreadMyChats ?? 0),
       ),
     );
   }

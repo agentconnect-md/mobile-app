@@ -193,6 +193,9 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterAppLifecycleDelegate,
     case "notifyClear":
       Notifier.shared.clear(call.arguments as? [String] ?? [])
       result(nil)
+    case "notifyBadge":
+      Notifier.shared.setBadge((call.arguments as? NSNumber)?.intValue ?? 0)
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }

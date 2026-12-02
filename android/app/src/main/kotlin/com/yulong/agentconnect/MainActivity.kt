@@ -1,20 +1,31 @@
 package com.yulong.agentconnect
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 /**
  * Same "agentconnect/native" channel as iOS: build environment, the sign-in page
- * (Custom Tabs), the custom-scheme callback and console session links. Never logs
- * URLs: they carry the authorization code. FlutterFragmentActivity because
- * local_auth needs it.
+ * (Custom Tabs), the custom-scheme callback, console session links and local
+ * notifications. Never logs URLs: they carry the authorization code.
+ * FlutterFragmentActivity because local_auth needs it.
  */
 class MainActivity : FlutterFragmentActivity() {
     private var channel: MethodChannel? = null
@@ -23,6 +34,12 @@ class MainActivity : FlutterFragmentActivity() {
 
     /** The console link the app was launched with: kept until Dart asks for it. */
     private var initialLink: String? = null
+
+    /** The notification the app was opened from: kept until Dart asks for it. */
+    private var initialOpen: Map<String, String>? = null
+
+    /** Waiting for the answer to the notification permission prompt. */
+    private var permissionResult: MethodChannel.Result? = null
     private val main = Handler(Looper.getMainLooper())
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -58,9 +75,49 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 "debugTab" -> result.success(intent?.getStringExtra("acDebugTab"))
                 "debugOpen" -> result.success(intent?.getStringExtra("acDebugOpen"))
+                "initialOpen" -> {
+                    result.success(initialOpen)
+                    initialOpen = null
+                }
+                "notifyStatus" -> result.success(
+                    when {
+                        notificationsAllowed() -> "granted"
+                        Build.VERSION.SDK_INT >= 33 && !askedForNotifications() -> "undetermined"
+                        else -> "denied"
+                    }
+                )
+                "notifyRequest" -> requestNotifications(result)
+                "notify" -> {
+                    val id = call.argument<String>("id")
+                    val title = call.argument<String>("title")
+                    if (id == null || title == null) {
+                        result.error("FAILED", "bad arguments", null)
+                    } else {
+                        post(
+                            id, title, call.argument<String>("body") ?: "",
+                            call.argument<String>("kind") ?: "", call.argument<String>("target") ?: "",
+                            call.argument<Int>("badge") ?: 0,
+                        )
+                        result.success(null)
+                    }
+                }
+                "notifyClear" -> {
+                    val manager = NotificationManagerCompat.from(this)
+                    for (id in call.arguments as? List<*> ?: emptyList<Any>()) {
+                        if (id is String) manager.cancel(id, NOTIFICATION_ID)
+                    }
+                    result.success(null)
+                }
+                // No launcher API for a count: it rides on the next notification (setNumber).
+                "notifyBadge" -> result.success(null)
+                "notifySettings" -> {
+                    openNotificationSettings()
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
+        initialOpen = openTarget(intent)
         initialLink = consoleLink(intent)
         if (initialLink != null) intent.data = null
         handleCallback(intent)
@@ -91,6 +148,11 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val open = openTarget(intent)
+        if (open != null) {
+            channel?.invokeMethod("open", open)
+            return
+        }
         val link = consoleLink(intent)
         if (link != null) {
             intent.data = null
@@ -134,5 +196,109 @@ class MainActivity : FlutterFragmentActivity() {
         if (leftForBrowser && pending != null) {
             main.postDelayed({ if (pending != null && leftForBrowser) finish(null, "CANCELED") }, 800)
         }
+    }
+
+    // --- Notifications. Dart decides what is worth one (it compares successive
+    // states of the organization while the app runs) and posts it here. They carry
+    // the agent's name and the conversation's title only. There is no push.
+
+    private fun notificationsAllowed(): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return false
+        return NotificationManagerCompat.from(this).areNotificationsEnabled()
+    }
+
+    private fun askedForNotifications(): Boolean =
+        getPreferences(MODE_PRIVATE).getBoolean(ASKED_KEY, false)
+
+    /** Android 13+: the system prompt, unless already answered; earlier versions only say whether they're on. */
+    private fun requestNotifications(result: MethodChannel.Result) {
+        if (notificationsAllowed() || Build.VERSION.SDK_INT < 33) {
+            result.success(notificationsAllowed())
+            return
+        }
+        permissionResult?.success(false)
+        permissionResult = result
+        getPreferences(MODE_PRIVATE).edit().putBoolean(ASKED_KEY, true).apply()
+        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), PERMISSION_REQUEST)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != PERMISSION_REQUEST) return
+        val r = permissionResult ?: return
+        permissionResult = null
+        r.success(notificationsAllowed())
+    }
+
+    private fun post(id: String, title: String, body: String, kind: String, target: String, badge: Int) {
+        if (!notificationsAllowed()) return
+        val manager = NotificationManagerCompat.from(this)
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(
+                CHANNEL_ID, getString(R.string.ac_notification_channel), NotificationManager.IMPORTANCE_HIGH
+            )
+            manager.createNotificationChannel(channel)
+        }
+        val open = Intent(this, MainActivity::class.java).apply {
+            action = OPEN_ACTION
+            putExtra(EXTRA_KIND, kind)
+            putExtra(EXTRA_TARGET, target)
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val tap = PendingIntent.getActivity(
+            this, id.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setContentIntent(tap)
+            .setAutoCancel(true)
+            .setNumber(badge)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        try {
+            // One per conversation (the tag): a later one replaces it.
+            manager.notify(id, NOTIFICATION_ID, notification)
+        } catch (e: SecurityException) {
+            // The permission was taken back meanwhile.
+        }
+    }
+
+    private fun openNotificationSettings() {
+        val intent = if (Build.VERSION.SDK_INT >= 26) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        }
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            // Nothing to open on this device.
+        }
+    }
+
+    /** The conversation a tapped notification opens, as Dart's OpenTarget. */
+    private fun openTarget(intent: Intent?): Map<String, String>? {
+        if (intent?.action != OPEN_ACTION) return null
+        val kind = intent.getStringExtra(EXTRA_KIND) ?: return null
+        val target = intent.getStringExtra(EXTRA_TARGET) ?: return null
+        intent.action = null
+        return mapOf("kind" to kind, "id" to target)
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "conversations"
+        private const val NOTIFICATION_ID = 1
+        private const val PERMISSION_REQUEST = 4201
+        private const val ASKED_KEY = "notificationsAsked"
+        private const val OPEN_ACTION = "com.yulong.agentconnect.OPEN_NOTIFICATION"
+        private const val EXTRA_KIND = "acOpenKind"
+        private const val EXTRA_TARGET = "acOpenTarget"
     }
 }
