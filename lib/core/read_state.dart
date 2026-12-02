@@ -66,6 +66,11 @@ class ReadState extends ChangeNotifier {
   /// screen.
   Set<String>? _visible;
 
+  /// The Mac: the window shows a new chat beside the list. A chat registered
+  /// by its conversation ([showConversation]) counts only then. Ignored on
+  /// phones ([_visible] null).
+  bool _visibleNewChat = false;
+
   bool _front = true;
   Set<String> _reading = const {};
   final Map<String, _Mark> _marks = {};
@@ -92,9 +97,15 @@ class ReadState extends ChangeNotifier {
     _update();
   }
 
-  /// The Mac only, see [_visible].
-  set desktopVisible(Set<String>? ids) {
+  /// The Mac only, see [_visible]: what the window shows (no new chat).
+  set desktopVisible(Set<String>? ids) => desktopShows(ids);
+
+  /// The Mac only: the window shows the conversation of [ids], or a new chat
+  /// ([newChat]) beside the Sessions list; nothing while another destination
+  /// is on screen. Null: a phone.
+  void desktopShows(Set<String>? ids, {bool newChat = false}) {
     _visible = ids;
+    _visibleNewChat = newChat;
     _update();
   }
 
@@ -150,7 +161,8 @@ class ReadState extends ChangeNotifier {
       if (visible == null || ids.any(visible.contains)) out.addAll(ids);
     }
     final resolve = this.resolve;
-    if (resolve != null) {
+    // The Mac keeps a new chat's page alive under another destination.
+    if (resolve != null && (visible == null || _visibleNewChat)) {
       for (final conv in _shownConversations.values) {
         out.addAll(resolve(conv));
       }

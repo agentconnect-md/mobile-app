@@ -244,6 +244,26 @@ void main() {
       reads.dispose();
     });
 
+    test('the Mac: a new chat counts only while the window shows it', () {
+      final server = _Server();
+      final reads = ReadState(send: server.send)
+        ..resolve = ((conv) => conv == 'c1' ? {'s-new'} : {})
+        ..desktopShows({}, newChat: true);
+      reads.showConversation(Object(), 'c1');
+      expect(reads.reading, {'s-new'});
+      server.take();
+      // Home or Agents chosen: the chat's page stays alive, but is not read.
+      reads.desktopShows({});
+      expect(reads.reading, isEmpty);
+      expect(server.take(), [
+        ['s-new'],
+      ], reason: 'leaving marks once more, as the console does on hiding');
+      // Another conversation beside the list: not the new chat either.
+      reads.desktopShows({'other'});
+      expect(reads.reading, {'other'});
+      reads.dispose();
+    });
+
     test('a failed call is best effort: the server decides at the next list', () async {
       final reads = ReadState(send: (_) async => throw Exception('offline'));
       reads.markRead(['s1']);

@@ -74,7 +74,7 @@ class _DesktopShellState extends State<DesktopShell> {
     if (_account != null && id != _account) nav.reset();
     _account = id;
     // A new organization's read state starts with what the window shows.
-    app.reads?.desktopVisible = nav.reading;
+    app.reads?.desktopShows(nav.reading, newChat: nav.readingNewChat);
   }
 
   @override
@@ -83,7 +83,7 @@ class _DesktopShellState extends State<DesktopShell> {
     _opens?.cancel();
     nav.removeListener(_onNav);
     if (DesktopNav.current == nav) DesktopNav.current = null;
-    _app?.reads?.desktopVisible = const {};
+    _app?.reads?.desktopShows(const {});
     nav.dispose();
     super.dispose();
   }
@@ -91,7 +91,7 @@ class _DesktopShellState extends State<DesktopShell> {
   /// The conversation shown is the one being read (marked read, and left out
   /// of notifications) while the window is in front.
   void _onNav() {
-    if (mounted) AppScope.read(context).reads?.desktopVisible = nav.reading;
+    if (mounted) AppScope.read(context).reads?.desktopShows(nav.reading, newChat: nav.readingNewChat);
   }
 
   /// A console session link, or (debug builds) a `…://debug?…` command.
