@@ -1,3 +1,4 @@
+import 'device.dart';
 import 'http_fetch.dart';
 import 'native.dart';
 import 'oauth.dart';
@@ -35,11 +36,17 @@ class SignInException implements Exception {
 }
 
 /// Discovery → registration (cached per server, renewed when stale or
-/// rejected) → system sign-in sheet → code exchange.
+/// rejected) → system sign-in sheet → code exchange. With [installations]
+/// and a [device] to describe, it is a device sign-in (agentconnect
+/// `mobile-devices-qr-login.md` §5.3): the server's installation id, made at
+/// the first sign-in and renewed with every new client registration, and the
+/// device fields go with the code exchange.
 class SignInFlow {
   SignInFlow({
     required this.env,
     required this.clients,
+    this.installations,
+    this.device,
     Fetch? fetch,
     Authenticator? authenticator,
     DateTime Function()? now,
@@ -49,19 +56,32 @@ class SignInFlow {
 
   final AppEnv env;
   final ClientStore clients;
+  final InstallationIds? installations;
+  final Future<DeviceInfo?> Function()? device;
   final Fetch _fetch;
   final Authenticator _auth;
   final DateTime Function() _now;
 
-  Future<String> _clientId(AuthServer s, {bool fresh = false}) async {
+  /// The client id, and whether it was registered just now.
+  Future<(String, bool)> _clientId(AuthServer s, {bool fresh = false}) async {
     final redirect = env.redirectUri;
     if (!fresh) {
       final c = await clients.read(s.issuer, redirect);
-      if (c != null && !c.isStale(_now())) return c.clientId;
+      if (c != null && !c.isStale(_now())) return (c.clientId, false);
     }
     final c = await register(s, redirect, fetch: _fetch, now: _now);
     await clients.write(s.issuer, redirect, c);
-    return c.clientId;
+    return (c.clientId, true);
+  }
+
+  /// The device fields of the token request; empty when this is not a device sign-in.
+  Future<Map<String, String>> _deviceParams(String apiBase, {required bool newClient}) async {
+    final ids = installations, describe = device;
+    if (ids == null || describe == null) return const {};
+    final info = await describe();
+    if (info == null) return const {};
+    final id = newClient ? await ids.renew(apiBase) : await ids.ensure(apiBase);
+    return info.tokenParams(id);
   }
 
   Future<SignInGrant> run(String apiBase) async {
@@ -89,8 +109,9 @@ class SignInFlow {
     AuthServer server, {
     required bool retried,
   }) async {
-    final clientId = await _clientId(server, fresh: retried);
-    final req = buildAuthRequest(server, clientId, env.redirectUri);
+    final (clientId, newClient) = await _clientId(server, fresh: retried);
+    final device = await _deviceParams(apiBase, newClient: newClient);
+    final req = buildAuthRequest(server, clientId, env.redirectUri, device: device.isNotEmpty);
     try {
       // Unknown/expired client or an unregistered redirect: re-register first.
       await preflightAuthorize(req, fetch: _fetch);
@@ -108,6 +129,7 @@ class SignInFlow {
         clientId,
         req,
         code,
+        device: device,
         fetch: _fetch,
         now: _now,
       );

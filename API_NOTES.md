@@ -52,7 +52,7 @@ Read from the server source (`packages/control-plane/src/http/oauth/*`, `registr
 - `GET {api origin}/.well-known/oauth-protected-resource` (RFC 9728) → `{resource, authorization_servers[1], scopes_supported: [mcp:read, mcp:write], bearer_methods_supported: [header]}`. The same document is also served path-inserted at `/.well-known/oauth-protected-resource/v1/mcp`; the app tries the origin root first, then that one.
 - When the deployment has a dedicated MCP origin, `authorization_servers[0]` and `resource` are **that origin**, not the API host (the AS and API are on different hosts). The app never assumes they match.
 - `GET {issuer}/.well-known/oauth-authorization-server` (RFC 8414) → `issuer, authorization_endpoint (/oauth/authorize), token_endpoint (/oauth/token), registration_endpoint (/oauth/register), response_types_supported [code], grant_types_supported [authorization_code, refresh_token], code_challenge_methods_supported [S256], token_endpoint_auth_methods_supported [none], scopes_supported [mcp:read, mcp:write, ahp]`.
-- **No `revocation_endpoint`** (see gaps).
+- Older servers declare **no `revocation_endpoint`** (see "Sign-out / revocation").
 - `resource` from the PRM is sent as RFC 8707 `resource` on authorize and on the code exchange.
 
 ### Registration (RFC 7591)
@@ -69,20 +69,26 @@ Read from the server source (`packages/control-plane/src/http/oauth/*`, `registr
 - Authorize query: `response_type=code, client_id, redirect_uri, scope=mcp:read mcp:write, state, code_challenge, code_challenge_method=S256, resource`. The server 302s to the console's `/oauth/consent` (org picker + Authorize/Deny). Deny → `?error=access_denied&state=` (shown as "cancelled", no error).
 - Callback: `?code=&state=`. A callback whose `state` doesn't match the waiting attempt is discarded (also for errors).
 - Code: 60 s lifetime, single use.
-- Token response (code and refresh): `{access_token, token_type: Bearer, expires_in: 3600, refresh_token, scope}`. **No org id, no id_token.** The access token is opaque (an org-bound key behind the scenes), not a JWT.
+- Token response (code and refresh): `{access_token, token_type: Bearer, expires_in: 3600, refresh_token, scope}`, plus `org_id` and `org_name` from servers with agentconnect #4615 phase 1 (every grant type). No id_token. The access token is opaque (an org-bound key behind the scenes), not a JWT.
 - `scope` is what the user approved: the consent page can drop `mcp:write`, leaving `mcp:read`. A read-only token gets **403 "this token is limited to read-only access"** on every non-GET under `/orgs/{org}` (decisions, webchat token). The app stores the granted scope, shows "View only…" in Settings and on a failed decision.
 - Refresh: `grant_type=refresh_token` (+ `client_id`). Rotates every time; the previous refresh token stays valid for **one** more use (lost-response retry). Two refreshes racing with the same token → the loser gets `invalid_grant "refresh token superseded"` and the grant must be re-authorized, so the app keeps one in-flight refresh per account and writes the rotated token to the Keychain before using it. 30-day inactivity window, slid on each refresh.
 - Errors: `invalid_grant` (unknown / revoked / expired / superseded) → "You were signed out" screen with "Sign in again". 5xx → treated as a network problem (old token used while valid).
 - Scope `ahp` must not be mixed with MCP scopes (`invalid_scope`); an AHP-only token is refused on REST (403). The app never asks for it.
 
-### Which organization a sign-in is bound to (gap)
-- The grant is bound to the org picked on the consent page, but neither the token response nor `GET /me` says which. `GET /orgs` returns **every** org the user belongs to, and other orgs' subtrees answer **404 "organization not found"** for this token.
-- Workaround with public API only: after sign-in, `GET /orgs`, then `GET /orgs/{id}/agents` for each until one answers 200. Costs one call per membership.
-- **Server ask:** include the org (`org_id`, ideally name) in the token response, or add a `GET /me` field / endpoint for the token's bound org.
+### Which organization a sign-in is bound to
+- The grant is bound to the org picked on the consent page. Servers with the devices work (agentconnect design `mobile-devices-qr-login.md` §3.5) name it in the token response: `org_id`, `org_name`. The app takes the org from there and makes no further call (with `org_id` but no name it reads the name from `GET /orgs`). Not yet run live: the server side is being built.
+- Older servers name none, and `GET /me` doesn't either. `GET /orgs` returns **every** org the user belongs to, and other orgs' subtrees answer **404 "organization not found"** for this token, so the app falls back to `GET /orgs`, then `GET /orgs/{id}/agents` for each until one answers 200 (one call per membership).
 
-### Sign-out / revocation (gap)
-- No RFC 7009 endpoint. `DELETE /api/v1/oauth/grants/:id` exists but is `interactiveOnly` (403 for OAuth tokens), so the app can't revoke its own grant. Sign out deletes the tokens locally; the grant stays until the user removes it in the console Profile page or it ages out (30 days unused). The app calls `revocation_endpoint` automatically if the server ever advertises one.
-- **Server ask:** an RFC 7009 `revocation_endpoint` (public client, `token` + `client_id`), advertised in the AS metadata.
+### Devices (agentconnect #4615 phase 1; from the design, not yet run live)
+- **Installation id**: a UUID v4 per server (per API base), made at the first sign-in to it and kept in the Keychain / Keystore (`device.installation.v1.<base64url(apiBase)>`). A new client registration (expired or unknown client) makes a new one: the server binds a device to its client, so it is a new device. Push keeps its own per-account `installationId`.
+- **Browser sign-in asks for a device sign-in**: `agentconnect_device=1` on `/oauth/authorize`; the `authorization_code` token request adds `installation_id`, `device_name` (Android: the phone's name from Settings, else the model; iOS and the Mac: the model name, e.g. "iPhone 15 Pro"), `device_platform` (`ios` / `android` / `macos`), `device_model`, `os_version`, `app_id`, `app_version`. Names and models are cut to 64 UTF-16 units, versions to 32. The server makes a device grant only when the consent page approved a device sign-in; today's `/oauth/token` ignores unknown parameters, so the app works against older servers.
+- **Check-in**: `PUT {apiBase}/me/devices/current` `{appVersion, osVersion}` for each signed-in account at start and on resume at most every 4 hours, never waited on. 404 (older server; also a grant that is not a device's), 401, 403, 405 and network errors are ignored; a 401 does not show "You were signed out" unless the refresh it triggers is rejected.
+
+### Sign-out / revocation
+- **One of several organizations on a server**: RFC 7009 `POST {revocation_endpoint}` form `token=<refresh token>`, `token_type_hint=refresh_token`, `client_id`. The endpoint comes from the AS metadata at sign-in; an account signed in before the server declared one looks it up again at sign-out. No endpoint (older server): local sign-out only; the grant stays until removed in the console or 30 days unused.
+- **The last organization on a server**: `DELETE {apiBase}/me/devices/current` with that account's access token first (revokes every grant of the device server-side). When it fails (an older server's 404, a grant that is not a device's, no network) the app revokes the grant as above. Then the local tokens and that server's installation id are deleted; signing in again is a new device.
+- Every remote step has a 5 s limit and never blocks the local sign-out.
+- A 401 or `invalid_grant` for one account ends only that account: an account that is not open is marked ended quietly and shows "You were signed out" when opened; the open one is unaffected.
 
 ### Measured on the test environment (2026-11-04, curl, no user token)
 Hosts below as roles: API host, MCP host (dedicated MCP origin, also the AS), console host (callback page).

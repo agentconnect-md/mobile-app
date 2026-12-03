@@ -174,12 +174,16 @@ class OAuthSession implements TokenProvider {
   }
 
   /// Sign-out: revoke when the server offers it (best effort), then forget.
-  Future<void> signOut() async {
-    final rev = info.revocationEndpoint;
+  /// The endpoint is looked up again when the account was signed in before
+  /// the server declared one. [revokeGrant] false: already revoked another way.
+  Future<void> signOut({bool revokeGrant = true}) async {
     final rt = _tokens.refreshToken;
-    if (rev != null && rt != null) {
+    if (revokeGrant && rt != null) {
       try {
-        await revoke(rev, info.clientId, rt, fetch: _fetch);
+        await () async {
+          final rev = info.revocationEndpoint ?? await revocationEndpointOf(info.issuer, fetch: _fetch);
+          if (rev != null) await revoke(rev, info.clientId, rt, fetch: _fetch);
+        }().timeout(const Duration(seconds: 5));
       } catch (_) {}
     }
     ended = true;
