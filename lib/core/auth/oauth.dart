@@ -30,9 +30,12 @@ String randomUrlSafe([int bytes = 32, Random? rng]) {
 
 /// The server's OAuth error (`{"error": ...}`), or a protocol failure.
 class OAuthError implements Exception {
-  OAuthError(this.code, {this.status});
+  OAuthError(this.code, {this.status, this.description});
   final String code;
   final int? status;
+
+  /// `error_description`, read only to tell refusals apart; never shown.
+  final String? description;
   bool get invalidClient => code == 'invalid_client';
   bool get invalidGrant => code == 'invalid_grant';
   @override
@@ -53,8 +56,10 @@ Map<String, dynamic>? _json(String body) {
 
 String? _s(dynamic v) => v is String && v.isNotEmpty ? v : null;
 
-OAuthError _errorOf(FetchResult r, String fallback) =>
-    OAuthError(_s(_json(r.body)?['error']) ?? fallback, status: r.status);
+OAuthError _errorOf(FetchResult r, String fallback) {
+  final m = _json(r.body);
+  return OAuthError(_s(m?['error']) ?? fallback, status: r.status, description: _s(m?['error_description']));
+}
 
 // ---- Discovery ----
 
@@ -65,6 +70,7 @@ class AuthServer {
     required this.tokenEndpoint,
     required this.registrationEndpoint,
     this.revocationEndpoint,
+    this.deviceLinkEndpoint,
     this.resource,
     this.raw = const {},
   });
@@ -73,6 +79,10 @@ class AuthServer {
   final String tokenEndpoint;
   final String registrationEndpoint;
   final String? revocationEndpoint;
+
+  /// `agentconnect_device_link_endpoint`: QR sign-in's claim (agentconnect
+  /// `mobile-devices-qr-login.md` §3.4). Null on a server without QR sign-in.
+  final String? deviceLinkEndpoint;
 
   /// `resource` from the protected resource metadata, sent as RFC 8707 `resource`.
   final String? resource;
@@ -178,6 +188,7 @@ Future<AuthServer> discover(
     tokenEndpoint: token,
     registrationEndpoint: reg,
     revocationEndpoint: _s(meta['revocation_endpoint']),
+    deviceLinkEndpoint: _s(meta['agentconnect_device_link_endpoint']),
     resource: _s(prm['resource']),
     raw: {'protectedResource': prm, 'authorizationServer': meta},
   );

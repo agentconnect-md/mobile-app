@@ -4,8 +4,10 @@ import '../../core/auth/app_state.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/theme.dart';
 import '../../ui/adaptive.dart';
+import '../../ui/icons.dart';
 import '../../ui/platform.dart';
 import '../../ui/widgets.dart';
+import '../auth/qr_sign_in.dart';
 import '../developer/developer_menu.dart';
 
 /// Sign in, or add an organization (pushed from Settings when [asRoute]).
@@ -94,7 +96,7 @@ class _SignInScreenState extends State<SignInScreen> {
                         child: Spinner(strokeWidth: 2, onAccent: true),
                       ),
                     )
-                  : Text(l.signIn),
+                  : Text(l.signInWithBrowser),
             ),
             const SizedBox(height: 8),
             TextButton(
@@ -107,6 +109,15 @@ class _SignInScreenState extends State<SignInScreen> {
                 style: mono(context, color: p.secondary),
               ),
             ),
+            // The server of a QR sign-in comes from the code (design §8.2); the Mac has no scanner.
+            if (qrScanAvailable) ...[
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => openQrScanner(context),
+                icon: Icon(AppIcons.qrCodeScanner),
+                label: Text(l.signInWithQr),
+              ),
+            ],
           ],
         )),
       ),

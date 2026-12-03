@@ -48,6 +48,22 @@
                 <data android:scheme="https" android:host="${acCallbackHost}" android:pathPattern="/.*/sessions/.*"/>
                 <data android:scheme="https" android:host="${acAltCallbackHost}" android:pathPattern="/.*/sessions/.*"/>
             </intent-filter>
+            <!-- QR sign-in links (https://<console>/mobile/link#v=1&s=…&c=…) scanned with the
+                 system camera; verified once the console's assetlinks.json names this package. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https" android:host="${acCallbackHost}" android:path="/mobile/link"/>
+                <data android:scheme="https" android:host="${acAltCallbackHost}" android:path="/mobile/link"/>
+            </intent-filter>
+            <!-- The same link on the one custom scheme every build takes (the fallback page's button). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="agentconnect" android:host="link"/>
+            </intent-filter>
         </activity>
         <!-- Server push (Firebase Cloud Messaging; see Push.kt). Firebase is set up
              only when the build had a google-services.json; without it the service

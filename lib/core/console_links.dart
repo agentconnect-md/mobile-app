@@ -1,17 +1,21 @@
 import 'api/models.dart';
 import 'auth/app_state.dart';
 
-/// Links into the web console. The console serves the app's sign-in callback,
-/// so its origin is the callback host of the account's server. An account on
-/// a server the app no longer knows has no known console: null.
+/// Links into the web console: the console origin a QR sign-in recorded,
+/// else the callback host of the account's server (the console serves the
+/// sign-in callback). An account on a server the app no longer knows has no
+/// known console: null.
 Uri? consoleUri(AppState app, String slug, String path, {Map<String, String>? query, String? fragment}) {
   final a = app.current;
-  final env = a == null ? null : app.envOf(a);
-  if (env == null) return null;
+  if (a == null) return null;
+  final origin = a.consoleOrigin == null ? null : Uri.tryParse(a.consoleOrigin!);
+  final host = origin != null && origin.host.isNotEmpty ? origin.host : app.envOf(a)?.callbackHost;
+  if (host == null) return null;
   final segs = [slug, ...path.split('/').where((s) => s.isNotEmpty)];
   return Uri(
     scheme: 'https',
-    host: env.callbackHost,
+    host: host,
+    port: origin != null && origin.host.isNotEmpty && origin.hasPort ? origin.port : null,
     pathSegments: segs,
     queryParameters: query == null || query.isEmpty ? null : query,
     fragment: fragment,

@@ -9,6 +9,7 @@ import 'package:agentconnect/features/desktop/session_panel.dart';
 import 'package:agentconnect/features/sessions/session_header_bar.dart';
 import 'package:agentconnect/features/sessions/session_tile.dart';
 import 'package:agentconnect/features/sessions/workspace_sheet.dart';
+import 'package:agentconnect/features/signin/signin_screen.dart';
 import 'package:agentconnect/l10n/app_localizations.dart';
 import 'package:agentconnect/ui/adaptive.dart';
 import 'package:agentconnect/ui/desktop_keys.dart';
@@ -566,5 +567,37 @@ void main() {
   on('Android: a conversation row has no selection mark', TargetPlatform.android, (tester) async {
     await tile(tester, selected: false);
     expect(find.ancestor(of: find.text('Deploy'), matching: find.byType(DecoratedBox)), findsNothing);
+  });
+
+  // --- QR sign-in: phones scan; the Mac has no scanner (it still takes `agentconnect://link` links).
+
+  Future<void> signIn(WidgetTester tester) async {
+    final state = AppState(secrets: MemoryStore(), build: const BuildConfig(env: AppEnv.placeholder));
+    await tester.pumpWidget(AppScope(
+      state: state,
+      child: MaterialApp(
+        theme: buildTheme(Brightness.light),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const SignInScreen(),
+      ),
+    ));
+  }
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    on('${platform.name}: Sign in with QR code below Sign in with browser', platform, (tester) async {
+      await signIn(tester);
+      expect(find.text('Sign in with browser'), findsOneWidget);
+      expect(find.text('Sign in with QR code'), findsOneWidget);
+      expect(tester.getTopLeft(find.text('Sign in with QR code')).dy,
+          greaterThan(tester.getTopLeft(find.text('Sign in with browser')).dy));
+      expect(find.byIcon(AppIcons.qrCodeScanner), findsOneWidget);
+    });
+  }
+
+  on('macOS: no QR code button', TargetPlatform.macOS, (tester) async {
+    await signIn(tester);
+    expect(find.text('Sign in with browser'), findsOneWidget);
+    expect(find.text('Sign in with QR code'), findsNothing);
   });
 }

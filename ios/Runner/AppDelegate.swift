@@ -145,6 +145,12 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
         UIApplication.shared.open(url)
       }
       result(nil)
+    case "appSettings":
+      // This app's page in Settings, where camera access is switched back on.
+      if let url = URL(string: UIApplication.openSettingsURLString) {
+        UIApplication.shared.open(url)
+      }
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -211,6 +217,10 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
   /// `<scheme>://oauth/callback?...` from the callback page's "Return to AgentConnect"
   /// button. Hands it to the waiting sign-in (state is checked in Dart).
   private func openCustomScheme(_ url: URL) -> Bool {
+    if Self.isQrSchemeLink(url) {
+      channel?.invokeMethod("link", arguments: url.absoluteString)
+      return true
+    }
     let scheme = Self.plist("ACURLScheme")
     guard !scheme.isEmpty, url.scheme?.lowercased() == scheme.lowercased() else { return false }
     if url.host == "oauth", url.path == "/callback" {
@@ -225,12 +235,19 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
     return true
   }
 
-  /// A console session page (`https://<console>/<org>/sessions/<id>…`) opened as a universal
-  /// link. Other console pages (the sign-in callback among them) are left alone.
+  /// `agentconnect://link#…`: a QR sign-in link from the console's fallback page. Every
+  /// build takes it on the `agentconnect` scheme, whatever its own callback scheme is.
+  private static func isQrSchemeLink(_ url: URL) -> Bool {
+    url.scheme?.lowercased() == "agentconnect" && url.host == "link"
+  }
+
+  /// A console session page (`https://<console>/<org>/sessions/<id>…`) or a QR sign-in link
+  /// (`/mobile/link#…`) opened as a universal link. Other console pages (the sign-in callback
+  /// among them) are left alone.
   private static func consoleLink(_ activity: NSUserActivity) -> String? {
     guard activity.activityType == NSUserActivityTypeBrowsingWeb, let url = activity.webpageURL,
       url.scheme == "https", url.host?.lowercased() == plist("ACCallbackHost").lowercased(),
-      url.path.contains("/sessions/")
+      url.path.contains("/sessions/") || url.path == "/mobile/link"
     else { return nil }
     return url.absoluteString
   }
@@ -242,6 +259,9 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
     // Launched from a link: kept until Dart is ready to ask for it.
     for a in connectionOptions?.userActivities ?? [] {
       if let link = Self.consoleLink(a) { initialLink = link }
+    }
+    for c in connectionOptions?.urlContexts ?? [] where Self.isQrSchemeLink(c.url) {
+      initialLink = c.url.absoluteString
     }
     return false
   }

@@ -19,9 +19,11 @@ import 'account.dart';
 import 'account_store.dart';
 import 'biometrics.dart';
 import 'device.dart';
+import 'device_link.dart';
 import 'native.dart';
 import 'oauth.dart';
 import 'oauth_session.dart';
+import 'qr_link.dart';
 import 'sign_in_flow.dart';
 import 'token_store.dart';
 
@@ -43,11 +45,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     AppEnv? env,
     BuildConfig? build,
     SignInFlow Function(AppEnv env, ClientStore clients)? flow,
+    QrSignInFlow Function(String redirectUri, ClientStore clients, Devices devices)? qrFlow,
     Future<DeviceInfo?> Function()? deviceInfo,
   }) : secrets = secrets ?? KeychainStore(),
        biometrics = biometrics ?? Biometrics(),
        _buildOverride = build ?? (env == null ? null : BuildConfig(env: env)),
-       _flowFactory = flow {
+       _flowFactory = flow,
+       _qrFlowFactory = qrFlow {
     this.store = store ?? AccountStore(this.secrets);
     tokens = TokenStore(this.secrets);
     clients = ClientStore(this.secrets);
@@ -64,6 +68,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final Biometrics biometrics;
   final BuildConfig? _buildOverride;
   final SignInFlow Function(AppEnv env, ClientStore clients)? _flowFactory;
+  final QrSignInFlow Function(String redirectUri, ClientStore clients, Devices devices)? _qrFlowFactory;
   final Map<String, OAuthSession> _sessions = {};
 
   /// The server the next sign-in uses: the package's own, unless another was
@@ -79,6 +84,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The custom server last typed in (sign-in page or developer menu).
   AppEnv? customEnv;
+
+  /// Servers first reached with a QR code (agentconnect
+  /// `mobile-devices-qr-login.md` §4.2 step 5), offered at sign-in after the others.
+  List<AppEnv> qrEnvs = [];
   bool ready = false;
   List<Account> accounts = [];
   Account? current;
@@ -133,7 +142,21 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool get canWrite => _sessions[current?.id]?.canWrite ?? true;
 
   /// The servers on offer at sign-in, the package's own first.
-  List<AppEnv> get environments => [buildEnv, ?_altEnv, ?customEnv];
+  List<AppEnv> get environments {
+    final l = [buildEnv, ?_altEnv, ?customEnv];
+    for (final q in qrEnvs) {
+      if (!l.any((e) => _sameServer(e, q.apiBase))) l.add(q);
+    }
+    return l;
+  }
+
+  static bool _sameServer(AppEnv e, String apiBase) =>
+      (normalizeApiBase(e.apiBase) ?? e.apiBase) == (normalizeApiBase(apiBase) ?? apiBase);
+
+  /// Servers a QR code may name without a confirmation (§4.2 step 2): the
+  /// package's own, its second built-in one and those accounts here use.
+  bool isKnownServer(String apiBase) =>
+      isKnownQrServer(apiBase, [buildEnv.apiBase, ?_altEnv?.apiBase, for (final a in accounts) a.apiBase]);
 
   /// The server [a] is signed in to, when it is one the app knows: its console
   /// host is what links are built from and matched against.
@@ -174,6 +197,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     env = build.env;
     debugMenu = build.debugMenu;
     _altEnv = build.alt;
+    try {
+      qrEnvs = await store.qrServers();
+    } catch (_) {}
     try {
       customEnv = await store.developerCustomEnv();
       final chosen = await store.developerEnv();
@@ -522,8 +548,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     AuthInfo info,
     OAuthSession session,
     Me me,
-    Org org,
-  ) async {
+    Org org, {
+    String? consoleOrigin,
+  }) async {
     // Same server + org: replace (a fresh sign-in for that org).
     for (final a in accounts.where((a) => a.sameOrg(base, org.id))) {
       _sessions.remove(a.id);
@@ -538,6 +565,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       orgName: org.name,
       userId: me.userId,
       userName: me.name,
+      consoleOrigin: consoleOrigin,
     );
     await session.persist();
     _sessions[id] = session;
@@ -545,6 +573,86 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await store.save(accounts);
     await select(acc);
     if (alerts) unawaited(_registerPush([acc]));
+  }
+
+  /// The server a QR code names, as a sign-in choice: a known one, else
+  /// one built from the code's console (every build's scheme is `agentconnect`).
+  AppEnv qrEnv(String apiBase, String? consoleOrigin) {
+    for (final e in environments) {
+      if (_sameServer(e, apiBase)) return e;
+    }
+    final host = consoleOrigin == null ? null : Uri.tryParse(consoleOrigin)?.host;
+    final api = Uri.parse(apiBase).host;
+    return AppEnv(
+      name: host ?? api,
+      apiBase: normalizeApiBase(apiBase) ?? apiBase,
+      callbackHost: host ?? api,
+      callbackPath: buildEnv.callbackPath,
+      urlScheme: qrLinkScheme,
+    );
+  }
+
+  /// QR sign-in (agentconnect `mobile-devices-qr-login.md` §3.3): claims the
+  /// code, waits for the console's approval and reads who signed in. The
+  /// account is not stored until [openQrAccount]; [discardQrAccount] takes it
+  /// back. Throws [QrSignInException].
+  Future<QrPending> qrSignIn(QrLink link, {void Function()? onClaimed, QrCancel? cancel}) async {
+    final stop = cancel ?? QrCancel();
+    final redirect = qrEnv(link.apiBase, link.consoleOrigin).redirectUri;
+    final flow = _qrFlowFactory?.call(redirect, clients, devices) ??
+        QrSignInFlow(clients: clients, redirectUri: redirect, installations: devices.ids, device: devices.info);
+    final result = await flow.run(link, onClaimed: onClaimed, cancel: stop);
+    final grant = result.grant;
+    final id = '${DateTime.now().microsecondsSinceEpoch}';
+    final info = AuthInfo(
+      issuer: grant.server.issuer,
+      tokenEndpoint: grant.server.tokenEndpoint,
+      clientId: grant.clientId,
+      revocationEndpoint: grant.server.revocationEndpoint,
+      resource: grant.server.resource,
+    );
+    final pending = QrPending._(grant.apiBase, id, info, _session(id, info, grant.tokens), result.consoleOrigin);
+    if (stop.cancelled) {
+      await discardQrAccount(pending);
+      throw QrSignInException(QrSignInError.cancelled);
+    }
+    final c = ApiClient(grant.apiBase, pending.session);
+    try {
+      pending.me = await c.me();
+      pending.org = await boundOrg(c, grant.tokens);
+    } on NetworkException {
+      await discardQrAccount(pending);
+      throw QrSignInException(QrSignInError.network);
+    } catch (_) {
+      await discardQrAccount(pending);
+      throw QrSignInException(QrSignInError.failed, 'me');
+    } finally {
+      c.close();
+    }
+    if (pending.org == null) {
+      await discardQrAccount(pending);
+      throw QrSignInException(QrSignInError.failed, 'org');
+    }
+    return pending;
+  }
+
+  /// Stores and opens a QR sign-in the member confirmed, and offers its
+  /// server at sign-in from now on (§4.2 step 5).
+  Future<void> openQrAccount(QrPending p) async {
+    if (!environments.any((e) => _sameServer(e, p.apiBase))) {
+      qrEnvs = [...qrEnvs, qrEnv(p.apiBase, p.consoleOrigin)];
+      try {
+        await store.setQrServers(qrEnvs);
+      } catch (_) {}
+    }
+    await _store(p.apiBase, p.id, p.info, p.session, p.me!, p.org!, consoleOrigin: p.consoleOrigin);
+  }
+
+  /// The member did not mean this account: revoke the new grant (the server
+  /// drops a device with no grant left) and forget it here. Best effort.
+  Future<void> discardQrAccount(QrPending p) async {
+    await p.session.signOut();
+    if (!accounts.any((a) => a.apiBase == p.apiBase)) await devices.ids.delete(p.apiBase);
   }
 
   Future<void> select(Account a) async {
@@ -676,4 +784,19 @@ Future<Org?> boundOrg(ApiClient c, TokenSet tokens) async {
     if (status == 200) return o;
   }
   return null;
+}
+
+/// A QR sign-in waiting for the member to confirm the account (§4.1).
+class QrPending {
+  QrPending._(this.apiBase, this.id, this.info, this.session, this.consoleOrigin);
+  final String apiBase;
+  final String id;
+  final AuthInfo info;
+  final OAuthSession session;
+  final String? consoleOrigin;
+  Me? me;
+  Org? org;
+
+  /// The new grant can make changes (not view only).
+  bool get canWrite => session.canWrite;
 }

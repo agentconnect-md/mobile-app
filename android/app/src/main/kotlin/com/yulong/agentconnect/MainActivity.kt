@@ -153,6 +153,10 @@ class MainActivity : FlutterFragmentActivity() {
                     openNotificationSettings()
                     result.success(null)
                 }
+                "appSettings" -> {
+                    openAppSettings()
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -204,15 +208,18 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     /**
-     * A console session page (`https://<console>/<org>/sessions/<id>…`) opened as an
-     * app link. Other console pages are left alone; Dart parses the rest.
+     * A console session page (`https://<console>/<org>/sessions/<id>…`) or a QR sign-in
+     * link (`https://<console>/mobile/link#…`, `agentconnect://link#…`) opened as an app
+     * link. Other console pages are left alone; Dart parses the rest.
      */
     private fun consoleLink(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_VIEW) return null
         val data = intent.data ?: return null
+        if (data.scheme.equals("agentconnect", ignoreCase = true) && data.host == "link") return data.toString()
         if (!data.scheme.equals("https", ignoreCase = true)) return null
         val hosts = listOf(getString(R.string.ac_callback_host), getString(R.string.ac_alt_callback_host))
         if (hosts.none { it.isNotEmpty() && data.host.equals(it, ignoreCase = true) }) return null
+        if (data.path == "/mobile/link") return data.toString()
         val segs = data.pathSegments
         if (segs.size != 3 || segs[1] != "sessions") return null
         return data.toString()
@@ -309,6 +316,15 @@ class MainActivity : FlutterFragmentActivity() {
             manager.notify(id, Push.NOTIFICATION_ID, notification)
         } catch (e: SecurityException) {
             // The permission was taken back meanwhile.
+        }
+    }
+
+    /** This app's page in the system settings, where camera access is switched back on. */
+    private fun openAppSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        } catch (e: ActivityNotFoundException) {
+            // Nothing to open on this device.
         }
     }
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/auth/app_state.dart';
+import 'features/auth/qr_sign_in.dart';
 import 'features/desktop/desktop_menus.dart';
 import 'features/desktop/desktop_shell.dart';
 import 'features/developer/developer_menu.dart';
@@ -40,7 +41,7 @@ class AgentConnectApp extends StatelessWidget {
         builder: isMacOS
             ? (context, child) => DesktopMenus(child: WindowChrome(child: PointerTracker(child: child!)))
             : null,
-        home: const DeveloperShake(child: _Root()),
+        home: const DeveloperShake(child: QrLinkListener(child: _Root())),
       ),
       ),
     );

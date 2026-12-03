@@ -15,6 +15,7 @@ class Account {
     required this.orgName,
     required this.userId,
     required this.userName,
+    this.consoleOrigin,
   });
   final String id;
   final String apiBase;
@@ -23,6 +24,11 @@ class Account {
   final String orgName;
   final String userId;
   final String userName;
+
+  /// `https://<console host>` this account was signed in from with a QR code
+  /// (agentconnect `mobile-devices-qr-login.md` §4.2): console links use it.
+  /// Null for a browser sign-in, whose server's console host is known.
+  final String? consoleOrigin;
 
   bool sameOrg(String base, String org) => apiBase == base && orgId == org;
 
@@ -34,6 +40,7 @@ class Account {
     'orgName': orgName,
     'userId': userId,
     'userName': userName,
+    'consoleOrigin': ?consoleOrigin,
   };
 
   static Account? fromJson(dynamic j) {
@@ -51,6 +58,7 @@ class Account {
       orgName: asStr(m['orgName']) ?? '',
       userId: asStr(m['userId']) ?? '',
       userName: asStr(m['userName']) ?? '',
+      consoleOrigin: asStr(m['consoleOrigin']),
     );
   }
 
