@@ -10,6 +10,7 @@ import '../../core/auth/native.dart';
 import '../desktop/desktop_shell.dart' show setDesktopAlerts;
 import '../developer/developer_menu.dart';
 import '../signin/signin_screen.dart';
+import 'org_switcher.dart';
 import '../../ui/icons.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/platform.dart';
@@ -47,62 +48,8 @@ class SettingsScreen extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 8),
               child: AppCard(leftBar: p.error, child: Text(l.readOnlyGrant)),
             ),
-          for (final a in app.accounts)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Dismissible(
-                key: ValueKey(a.id),
-                direction: DismissDirection.endToStart,
-                confirmDismiss: (_) async {
-                  await _confirmRemove(context, a);
-                  return false;
-                },
-                background: Container(
-                  alignment: Alignment.centerRight,
-                  padding: const EdgeInsets.only(right: 20),
-                  decoration: BoxDecoration(
-                    color: p.error,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Icon(AppIcons.deleteOutline, color: Colors.white),
-                ),
-                child: AppCard(
-                  onTap: () => app.select(a),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              a.orgName,
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            if (a.userName.isNotEmpty)
-                              Text(
-                                a.userName,
-                                style: TextStyle(color: p.secondary),
-                              ),
-                          ],
-                        ),
-                      ),
-                      if (a.id == app.current?.id)
-                        Chip8(l.current, fg: p.accent),
-                      Semantics(
-                        label: l.signOut,
-                        child: IconButton(
-                          icon: Icon(AppIcons.logout, color: p.secondary),
-                          onPressed: () => _confirmRemove(context, a),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+          OrgList(manage: true, onSignOut: (a) => _confirmRemove(context, a)),
+          const SizedBox(height: 12),
           OutlinedButton.icon(
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(

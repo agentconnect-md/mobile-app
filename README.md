@@ -5,7 +5,7 @@ and see the daemons that run them. The UI follows the design "AgentConnect Mobil
 project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / Geist Mono, light and plum dark.
 
 ## Screens (from the design)
-- **Home**: org header (approvals badge, light/dark toggle, avatar → Settings), greeting, "Needs your approval"
+- **Home**: org header (the organization's name opens the organization switcher; approvals badge, light/dark toggle, avatar → Settings), greeting, "Needs your approval"
   (first waiting request, "+N more waiting in Approvals"), "Ask <agent> anything…" box with agent picker
   (opens a new web chat with the message), Agents online / Running now / Daemons up, Recent sessions,
   offline daemons card. Recent sessions has a **My chats | All** switch, as the console's Home: My chats (the
@@ -154,7 +154,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   colors (`re_highlight`, the console's token palette; wrap toggle, copy), Markdown rendered with a Preview / Code
   switch (relative links and images open from the workspace), images (zoomable, size shown) and PDFs (`pdfrx`) from
   the raw download route (≤ 8 MiB), "Load more" for text over the 64 KiB slice, binary files named with their size.
-- **Settings** (avatar): organizations (switch, Add organization, Sign out), notifications, about.
+- **Settings** (avatar): organizations (every organization of the member, grouped by server: switch, sign in to
+  another without the browser, Add organization with QR code or browser, Sign out), notifications, about.
 - **Notifications** (every platform; "Notify me when agents need me" in Settings, off by default; turning it on asks
   the system for permission the first time: iOS, the Mac, Android 13 and later's `POST_NOTIFICATIONS`). One set of
   rules (`AttentionWatcher`, `lib/core/desktop/attention.dart`, tested in `test/attention_test.dart`): one of the
@@ -494,6 +495,17 @@ sheet is titled "Developer" and also opens from a shake (iOS) and Settings > Dev
    scanner. Each account remembers the console it came from (`consoleOrigin`), and a server first reached this way
    joins the sign-in page's server list. Code: `lib/core/auth/qr_link.dart` (reading and trusting a code),
    `device_link.dart` (claim and polling), `lib/features/auth/qr_sign_in.dart` (scanner and screens).
+
+9. **Organization switcher** (agentconnect design `mobile-devices-qr-login.md` phase 3): the organization name at
+   the top of Home (the sidebar on the Mac) opens a sheet of every organization the member belongs to on each
+   server with an account here (`GET /orgs`), grouped by server when there are several; Settings → Organizations
+   shows the same list. Signed-in organizations carry a check mark and open as before. Picking another exchanges
+   the sign-in of an account on that server (the open one first) for a grant of that organization (RFC 8693
+   token exchange; the source refresh token is not rotated) and stores the new account exactly as a sign-in
+   (tokens, push registration, a device check-in, the source's `consoleOrigin`); a view-only sign-in stays view
+   only. An organization that requires single sign-on, a sign-in that is not a device's (an older build's), or a
+   server without the exchange offers the browser sign-in for that server instead. Code:
+   `lib/core/auth/org_switch.dart`, `AppState.switchToOrg`, `lib/features/settings/org_switcher.dart`.
 
 Tokens, `client_id` and the per-server `installationId` (`device.installation.v1.<server>`, separate from push's
 per-account one) are in the Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`); PKCE verifier and

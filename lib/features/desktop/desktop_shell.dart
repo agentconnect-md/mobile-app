@@ -21,6 +21,7 @@ import '../home/home_screen.dart';
 import '../infra/infra_screen.dart';
 import '../nav.dart';
 import '../sessions/sessions_screen.dart';
+import '../settings/org_switcher.dart';
 import 'desktop_nav.dart';
 import 'session_panel.dart';
 
@@ -404,12 +405,29 @@ class DesktopSidebar extends StatelessWidget {
             child: Row(children: [
               const BrandMark(size: 22),
               if (!compact) ...[
-                const SizedBox(width: 10),
+                const SizedBox(width: 4),
                 Expanded(
-                  child: Text(app.current?.orgName ?? '',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  child: Semantics(
+                    button: true,
+                    label: l.switchOrganization,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () => showOrgSwitcher(context),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                        child: Row(children: [
+                          Flexible(
+                            child: Text(app.current?.orgName ?? '',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(AppIcons.expandMore, size: 14, color: p.secondary),
+                        ]),
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ]),
