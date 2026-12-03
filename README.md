@@ -401,6 +401,11 @@ hour as `yyMMddHH` (it must be higher than the last upload of that version).
   `agentconnect-X.Y.Z-test.apk`); remove it when the secrets hold the production upload key.
 - The secrets currently hold a **test-environment key** (alias `test`, SHA-256 `45:71:60:A8:…:25:98`), so test
   builds update each other in place. Keep the `.jks` and its password outside the repository.
+- **Signing fingerprint** (manual workflow `Signing fingerprint`): prints only the signing certificate's SHA-256,
+  the value each console's `assetlinks.json` lists for `md.agentconnect.app` so `https://<console>/mobile/link`
+  and the other App Link paths open the app. Run it again whenever the secrets change keys. If the app later goes
+  through Google Play App Signing, Play re-signs it with Play's own key: add Play's app-signing fingerprint (Play
+  Console → App integrity) next to this one, or App Links stop verifying for installs from Play.
 - Server push: the Android debug build and the release take `google-services.json` from the secret
   `ANDROID_GOOGLE_SERVICES_BASE64` (see "Push setup"); a run without it builds without push and says so in a notice.
 - Test and production Android builds are one package (`md.agentconnect.app`), so they must be signed with the same
