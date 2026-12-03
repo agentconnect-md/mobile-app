@@ -9,8 +9,9 @@ import '../../ui/widgets.dart';
 import '../developer/developer_menu.dart';
 
 /// Sign in, or add an organization (pushed from Settings when [asRoute]).
-/// The server is built in (xcconfig); there is no address to type. Packages
-/// for testers name the server and open the developer menu from it.
+/// The package's own server (xcconfig) is the default; the line under the
+/// button names the server and opens the choice of another (every package:
+/// one Android app serves Test and Production).
 class SignInScreen extends StatefulWidget {
   const SignInScreen({super.key, this.asRoute = false});
   final bool asRoute;
@@ -95,19 +96,17 @@ class _SignInScreenState extends State<SignInScreen> {
                     )
                   : Text(l.signIn),
             ),
-            if (app.debugMenu) ...[
-              const SizedBox(height: 8),
-              TextButton(
-                style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
-                onPressed: _busy ? null : () => showDeveloperMenu(context, offerSignIn: false),
-                child: Text(
-                  '${l.devSignInServer(app.env.name)} · ${app.env.apiHost}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: mono(context, color: p.secondary),
-                ),
+            const SizedBox(height: 8),
+            TextButton(
+              style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
+              onPressed: _busy ? null : () => showDeveloperMenu(context, offerSignIn: false, fromSignIn: true),
+              child: Text(
+                '${l.devSignInServer(app.env.name)} · ${app.env.apiHost}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: mono(context, color: p.secondary),
               ),
-            ],
+            ),
           ],
         )),
       ),

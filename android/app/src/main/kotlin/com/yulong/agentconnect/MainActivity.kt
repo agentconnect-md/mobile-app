@@ -36,7 +36,18 @@ class MainActivity : FlutterFragmentActivity() {
     private var initialLink: String? = null
 
     /** The notification the app was opened from: kept until Dart asks for it. */
-    private var initialOpen: Map<String, String>? = null
+    private var initialOpen: Map<String, Any>? = null
+
+    override fun onDestroy() {
+        if (channel != null) Push.toDart = null
+        super.onDestroy()
+    }
+
+    private fun appVersion(): String? = try {
+        packageManager.getPackageInfo(packageName, 0).versionName
+    } catch (e: Exception) {
+        null
+    }
 
     /** Waiting for the answer to the notification permission prompt. */
     private var permissionResult: MethodChannel.Result? = null
@@ -55,6 +66,12 @@ class MainActivity : FlutterFragmentActivity() {
                         "callbackHost" to getString(R.string.ac_callback_host),
                         "callbackPath" to getString(R.string.ac_callback_path),
                         "urlScheme" to getString(R.string.ac_url_scheme),
+                        // The second server offered at sign-in (empty: none).
+                        "altName" to getString(R.string.ac_alt_name),
+                        "altApiHost" to getString(R.string.ac_alt_api_host),
+                        "altApiPath" to getString(R.string.ac_alt_api_path),
+                        "altCallbackHost" to getString(R.string.ac_alt_callback_host),
+                        "altUrlScheme" to getString(R.string.ac_alt_url_scheme),
                     )
                 )
                 "authenticate" -> {
@@ -102,10 +119,32 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 }
                 "notifyClear" -> {
-                    val manager = NotificationManagerCompat.from(this)
-                    for (id in call.arguments as? List<*> ?: emptyList<Any>()) {
-                        if (id is String) manager.cancel(id, NOTIFICATION_ID)
-                    }
+                    Push.cancel(this, (call.arguments as? List<*> ?: emptyList<Any>()).filterIsInstance<String>())
+                    result.success(null)
+                }
+                "pushSupported" -> result.success(Push.available(this))
+                "pushToken" -> Push.token(this) { token ->
+                    result.success(
+                        if (token == null) null else mapOf(
+                            "provider" to "fcm",
+                            "platform" to "android",
+                            "appId" to packageName,
+                            "token" to token,
+                            "appVersion" to appVersion(),
+                        )
+                    )
+                }
+                "pushState" -> {
+                    Push.setState(
+                        this,
+                        call.argument<Boolean>("enabled") ?: false,
+                        (call.argument<List<*>>("orgs") ?: emptyList<Any>()).filterIsInstance<String>(),
+                    )
+                    result.success(null)
+                }
+                "pushReading" -> {
+                    Push.readingOrg = call.argument<String>("org")
+                    Push.readingTags = (call.argument<List<*>>("tags") ?: emptyList<Any>()).filterIsInstance<String>().toSet()
                     result.success(null)
                 }
                 // No launcher API for a count: it rides on the next notification (setNumber).
@@ -117,6 +156,8 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+        Push.toDart = { method, args -> channel?.invokeMethod(method, args) }
+        if (Push.available(this)) Push.ensureChannels(this)
         initialOpen = openTarget(intent)
         initialLink = consoleLink(intent)
         if (initialLink != null) intent.data = null
@@ -170,7 +211,8 @@ class MainActivity : FlutterFragmentActivity() {
         if (intent?.action != Intent.ACTION_VIEW) return null
         val data = intent.data ?: return null
         if (!data.scheme.equals("https", ignoreCase = true)) return null
-        if (!data.host.equals(getString(R.string.ac_callback_host), ignoreCase = true)) return null
+        val hosts = listOf(getString(R.string.ac_callback_host), getString(R.string.ac_alt_callback_host))
+        if (hosts.none { it.isNotEmpty() && data.host.equals(it, ignoreCase = true) }) return null
         val segs = data.pathSegments
         if (segs.size != 3 || segs[1] != "sessions") return null
         return data.toString()
@@ -179,8 +221,8 @@ class MainActivity : FlutterFragmentActivity() {
     /** `<scheme>://oauth/callback?...`: hand it to the waiting sign-in (state is checked in Dart). */
     private fun handleCallback(intent: Intent?) {
         val data = intent?.data ?: return
-        val scheme = getString(R.string.ac_url_scheme)
-        if (!data.scheme.equals(scheme, ignoreCase = true)) return
+        val schemes = listOf(getString(R.string.ac_url_scheme), getString(R.string.ac_alt_url_scheme))
+        if (schemes.none { it.isNotEmpty() && data.scheme.equals(it, ignoreCase = true) }) return
         intent.data = null
         if (data.host == "oauth" && data.path == "/callback") {
             if (pending != null) finish(data.toString(), null)
@@ -200,7 +242,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     // --- Notifications. Dart decides what is worth one (it compares successive
     // states of the organization while the app runs) and posts it here. They carry
-    // the agent's name and the conversation's title only. There is no push.
+    // the agent's name and the conversation's title only. Server push is in Push.kt.
 
     private fun notificationsAllowed(): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -263,8 +305,8 @@ class MainActivity : FlutterFragmentActivity() {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
         try {
-            // One per conversation (the tag): a later one replaces it.
-            manager.notify(id, NOTIFICATION_ID, notification)
+            // One per conversation (the tag): a later one, local or pushed, replaces it.
+            manager.notify(id, Push.NOTIFICATION_ID, notification)
         } catch (e: SecurityException) {
             // The permission was taken back meanwhile.
         }
@@ -283,9 +325,26 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    /** The conversation a tapped notification opens, as Dart's OpenTarget. */
-    private fun openTarget(intent: Intent?): Map<String, String>? {
-        if (intent?.action != OPEN_ACTION) return null
+    /**
+     * The conversation a tapped notification opens, as Dart's OpenTarget. A
+     * push shown by the system opens the app with its data fields as extras
+     * (and `google.message_id`); one the app posted carries [Push.EXTRA_PUSH].
+     */
+    private fun openTarget(intent: Intent?): Map<String, Any>? {
+        if (intent == null) return null
+        val pushed = intent.hasExtra("google.message_id") || intent.getBooleanExtra(Push.EXTRA_PUSH, false) ||
+            (intent.hasExtra("orgId") && intent.hasExtra("from"))
+        if (pushed) {
+            val data = mutableMapOf<String, String>()
+            for (k in Push.DATA_KEYS) {
+                intent.getStringExtra(k)?.let { data[k] = it }
+                intent.removeExtra(k)
+            }
+            intent.removeExtra("google.message_id")
+            intent.removeExtra(Push.EXTRA_PUSH)
+            return if (data.isEmpty()) null else mapOf("push" to data)
+        }
+        if (intent.action != OPEN_ACTION) return null
         val kind = intent.getStringExtra(EXTRA_KIND) ?: return null
         val target = intent.getStringExtra(EXTRA_TARGET) ?: return null
         intent.action = null
@@ -294,7 +353,6 @@ class MainActivity : FlutterFragmentActivity() {
 
     companion object {
         private const val CHANNEL_ID = "conversations"
-        private const val NOTIFICATION_ID = 1
         private const val PERMISSION_REQUEST = 4201
         private const val ASKED_KEY = "notificationsAsked"
         private const val OPEN_ACTION = "com.yulong.agentconnect.OPEN_NOTIFICATION"

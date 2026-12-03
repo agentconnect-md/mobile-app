@@ -35,6 +35,8 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="${acUrlScheme}" android:host="oauth" android:path="/callback"/>
+                <!-- The second server offered at sign-in (Production in the Test xcconfig). -->
+                <data android:scheme="${acAltUrlScheme}" android:host="oauth" android:path="/callback"/>
             </intent-filter>
             <!-- Console session links (https://<console>/<org>/sessions/<id>…) open here.
                  Verified App Links need the console to serve /.well-known/assetlinks.json
@@ -44,8 +46,29 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https" android:host="${acCallbackHost}" android:pathPattern="/.*/sessions/.*"/>
+                <data android:scheme="https" android:host="${acAltCallbackHost}" android:pathPattern="/.*/sessions/.*"/>
             </intent-filter>
         </activity>
+        <!-- Server push (Firebase Cloud Messaging; see Push.kt). Firebase is set up
+             only when the build had a google-services.json; without it the service
+             never receives anything. No token is made until notifications are
+             turned on in Settings. -->
+        <service
+            android:name=".PushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT"/>
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="firebase_messaging_auto_init_enabled"
+            android:value="false"/>
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_notification"/>
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="replies"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

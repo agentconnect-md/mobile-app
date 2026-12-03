@@ -16,13 +16,14 @@ import '../../ui/adaptive.dart';
 /// The navigator showing the menu, so a second shake doesn't stack another.
 NavigatorState? _shownIn;
 
-/// The developer menu of packages for testers (xcconfig `AC_DEBUG_MENU`):
-/// which server the next sign-in uses. Does nothing in other packages, or
-/// while the menu is already up. [offerSignIn] is false where the sign-in
-/// screen is what the menu was opened from.
-Future<void> showDeveloperMenu(BuildContext context, {bool offerSignIn = true}) async {
+/// Which server the next sign-in uses. From the sign-in page ([fromSignIn])
+/// in every package; from a shake or Settings > Developer only in packages
+/// for testers (xcconfig `AC_DEBUG_MENU`). Does nothing while it is already
+/// up. [offerSignIn] is false where the sign-in screen is what the menu was
+/// opened from.
+Future<void> showDeveloperMenu(BuildContext context, {bool offerSignIn = true, bool fromSignIn = false}) async {
   final app = AppScope.read(context);
-  if (!app.debugMenu || (_shownIn?.mounted ?? false)) return;
+  if ((!app.debugMenu && !fromSignIn) || (_shownIn?.mounted ?? false)) return;
   _shownIn = Navigator.of(context);
   try {
     await showAppSheet<void>(
@@ -107,7 +108,8 @@ class _DeveloperMenuState extends State<DeveloperMenu> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(l.developer, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          Text(app.debugMenu ? l.developer : l.devServer,
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
           Text(l.devServerIntro, style: TextStyle(color: p.secondary, fontSize: 14)),
           const SizedBox(height: 16),

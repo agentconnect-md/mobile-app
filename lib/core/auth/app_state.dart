@@ -1,15 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart' show ThemeMode, Brightness;
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/widgets.dart';
 
 import '../api/api_client.dart';
 import '../api/models.dart';
 import '../../ui/platform.dart';
 import '../approvals_controller.dart';
+import '../desktop/attention.dart';
 import '../desktop/presence.dart';
 import '../last_read_store.dart';
 import '../org_data.dart';
+import '../push/push.dart';
 import '../read_state.dart';
 import '../streaming/live_updates.dart';
 import 'account.dart';
@@ -57,8 +60,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final SignInFlow Function(AppEnv env, ClientStore clients)? _flowFactory;
   final Map<String, OAuthSession> _sessions = {};
 
-  /// The server the next sign-in uses: the package's own, unless the
-  /// developer menu chose another.
+  /// The server the next sign-in uses: the package's own, unless another was
+  /// chosen on the sign-in page (or in the developer menu).
   AppEnv env = AppEnv.placeholder;
 
   /// The package's own server (xcconfig).
@@ -68,7 +71,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool debugMenu = false;
   AppEnv? _altEnv;
 
-  /// Developer menu: the custom server last typed in.
+  /// The custom server last typed in (sign-in page or developer menu).
   AppEnv? customEnv;
   bool ready = false;
   List<Account> accounts = [];
@@ -94,6 +97,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// the menu bar item.
   Presence? presence;
 
+  /// Server push registrations of every account (see `core/push`).
+  PushClient? push;
+
+  /// This build can receive server push (Android with Firebase set up and
+  /// Google Play services). False on iOS and the Mac for now.
+  bool pushSupported = false;
+  final List<StreamSubscription<void>> _pushSubs = [];
+  Set<String> _pushReadingSent = const {};
+  Timer? _attentionTimer;
+
   /// Home's Recent sessions: My chats (the default, as the console's) or All.
   RecentScope recentScope = RecentScope.mine;
 
@@ -113,7 +126,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// False when the current sign-in was granted without write access.
   bool get canWrite => _sessions[current?.id]?.canWrite ?? true;
 
-  /// Developer menu: the servers on offer, the package's own first.
+  /// The servers on offer at sign-in, the package's own first.
   List<AppEnv> get environments => [buildEnv, ?_altEnv, ?customEnv];
 
   /// The server [a] is signed in to, when it is one the app knows: its console
@@ -131,18 +144,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     return (a == null ? null : envOf(a)) ?? env;
   }
 
-  /// Developer menu: sign in to [e] from now on. Organizations already signed
-  /// in keep their own server.
+  /// Sign in to [e] from now on (every package: one Android app serves Test
+  /// and Production). Organizations already signed in keep their own server.
   Future<void> useEnvironment(AppEnv e) async {
-    if (!debugMenu || env.sameAs(e)) return;
+    if (env.sameAs(e)) return;
     env = e;
     notifyListeners();
     await store.setDeveloperEnv(e.sameAs(buildEnv) ? null : e);
   }
 
-  /// Developer menu: keep [e] as the custom server and sign in to it from now on.
+  /// Keep [e] as the custom server and sign in to it from now on.
   Future<void> useCustomEnvironment(AppEnv e) async {
-    if (!debugMenu) return;
     customEnv = e;
     env = e;
     notifyListeners();
@@ -156,7 +168,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     env = build.env;
     debugMenu = build.debugMenu;
     _altEnv = build.alt;
-    if (!debugMenu) return;
     try {
       customEnv = await store.developerCustomEnv();
       final chosen = await store.developerEnv();
@@ -170,7 +181,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> init() async {
     WidgetsBinding.instance.addObserver(this);
     await _initEnv();
-    presence = Presence(alertsOn: () => alerts, menuBar: isMacOS)..attach(null, null);
+    presence = Presence(
+      alertsOn: () => alerts,
+      menuBar: isMacOS,
+      pushDirect: () => push?.direct(current?.id) ?? false,
+      localBadgeChanged: (_) => _scheduleAttention(),
+    )..attach(null, null);
+    push = PushClient(secrets: secrets, withClient: _withClient);
     // The Mac's window in front is what "in front" means there.
     if (isMacOS) Native.windowFront.addListener(_windowFront);
     try {
@@ -198,6 +215,111 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
     ready = true;
     notifyListeners();
+    await _startPush();
+  }
+
+  // --- Server push (Android). Registration runs on launch, when
+  // notifications are turned on, on a new token and after a sign-in; it is
+  // removed when they are turned off and on sign-out. Every step is best
+  // effort: without an answer the local notifications go on as before.
+
+  Future<void> _startPush() async {
+    final p = push;
+    if (p == null) return;
+    pushSupported = await Native.pushSupported();
+    if (!pushSupported) return;
+    try {
+      await p.load(accounts);
+    } catch (_) {}
+    _pushSubs
+      ..add(Native.pushTokenChanged.listen((_) {
+        if (alerts) _registerPush();
+      }))
+      ..add(Native.pushReceived.listen((_) => _scheduleAttention()));
+    notifyListeners();
+    if (alerts) {
+      await _registerPush();
+    } else {
+      await p.retryPending(accounts);
+      await _pushStateToNative();
+    }
+  }
+
+  /// The accounts whose sign-in still works.
+  List<Account> get _liveAccounts => [
+        for (final a in accounts)
+          if (_sessions[a.id]?.ended == false) a,
+      ];
+
+  /// Runs [body] with [a]'s client: the open one's, or a short-lived one.
+  Future<T> _withClient<T>(Account a, Future<T> Function(ApiClient c) body) async {
+    final open = _client;
+    if (a.id == current?.id && open != null) return body(open);
+    final s = _sessions[a.id];
+    if (s == null || s.ended) throw ApiException(401);
+    final c = ApiClient(a.apiBase, s);
+    try {
+      return await body(c);
+    } finally {
+      c.close();
+    }
+  }
+
+  /// PUTs this device for [only] (default: every account). Without a token
+  /// (no Firebase in the build, no Google Play services) nothing happens.
+  Future<void> _registerPush([Iterable<Account>? only]) async {
+    final p = push;
+    if (p == null || !pushSupported) return;
+    final device = await Native.pushDevice();
+    if (device == null) return;
+    final live = _liveAccounts.map((a) => a.id).toSet();
+    // Notifications may have been turned off while the token was fetched or
+    // a PUT was answered: register then stops and takes back what it did.
+    await p.register((only ?? accounts).where((a) => live.contains(a.id)), device, wanted: () => alerts);
+    await _pushStateToNative();
+    presence?.alertsChanged();
+    notifyListeners();
+    _scheduleAttention();
+  }
+
+  Future<void> _pushStateToNative() async {
+    final p = push;
+    if (p == null || !pushSupported) return;
+    await Native.setPushState(enabled: alerts, orgIds: p.directOrgs(accounts));
+  }
+
+  /// The conversation read in front, so the native side drops a push about it.
+  void _pushReading() {
+    if (!pushSupported) return;
+    final tags = {for (final id in reads?.reading ?? const <String>{}) ...conversationTags(id)};
+    if (setEquals(tags, _pushReadingSent)) return;
+    _pushReadingSent = tags;
+    Native.setPushReading(current?.orgId, tags);
+  }
+
+  /// Asks the servers for the badge soon (several changes in a row ask once).
+  void _scheduleAttention() {
+    if (!pushSupported || !alerts || push == null) return;
+    _attentionTimer ??= Timer(const Duration(seconds: 2), _fetchAttention);
+  }
+
+  Future<void> _fetchAttention() async {
+    _attentionTimer = null;
+    final p = push;
+    if (p == null || !alerts) return;
+    final byAccount = await p.attention(_liveAccounts);
+    final local = orgData == null ? 0 : AttentionState.of(orgData, approvals).badge;
+    presence?.serverBadge = combinedBadge(byAccount, current: current?.id, local: local);
+  }
+
+  /// A push about [orgId] was tapped: make its account the open one. False
+  /// when no account here belongs to it.
+  Future<bool> showOrg(String orgId) async {
+    if (current?.orgId == orgId) return true;
+    final a = accounts.where((a) => a.orgId == orgId).firstOrNull;
+    if (a == null) return false;
+    await select(a);
+    return true;
   }
 
   OAuthSession _session(
@@ -221,6 +343,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   void _disposeOrg() {
     presence?.attach(null, null);
+    reads?.removeListener(_pushReading);
     orgData?.dispose();
     approvals?.dispose();
     previews?.dispose();
@@ -229,6 +352,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     approvals = null;
     previews = null;
     reads = null;
+    _pushReading();
   }
 
   void _windowFront() => reads?.front = Native.windowFront.value;
@@ -255,6 +379,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     )..front = isMacOS ? Native.windowFront.value : _inFront;
     final org = orgData = OrgData(client, a.orgId, _live, userId: a.userId, reads: reads);
     reads.resolve = org.sessionsOfWebchat;
+    reads.addListener(_pushReading);
     org.refresh();
     approvals = ApprovalsController(client, a.orgId, _live)..refresh();
     previews = PreviewCache(client, a.orgId);
@@ -307,6 +432,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       // suspended the app: connect afresh rather than wait on a dead socket.
       if (kept && away > const Duration(seconds: 20)) _live!.stop();
       _live!.start();
+      _scheduleAttention();
     } else if (state == AppLifecycleState.paused) {
       // With alerts on, a reply that lands soon after leaving is still
       // announced (as long as the system lets the app run); then the stream
@@ -323,8 +449,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Runs the browser sign-in against [env] (this build's server, unless the
-  /// developer menu chose another), finds the organization the user chose, and
+  /// Runs the browser sign-in against [env] (this build's server, unless
+  /// another was chosen), finds the organization the user chose, and
   /// stores the account. Null on success.
   Future<SignInFailure?> signIn() async {
     final base = normalizeApiBase(env.apiBase);
@@ -412,6 +538,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     accounts = [...accounts, acc];
     await store.save(accounts);
     await select(acc);
+    if (alerts) unawaited(_registerPush([acc]));
   }
 
   Future<void> select(Account a) async {
@@ -423,6 +550,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Sign out of one organization: revoke when offered, delete local credentials.
   Future<void> signOut(Account a) async {
+    // While its token still works: the server stops pushing to this device.
+    try {
+      await push?.forget(a).timeout(const Duration(seconds: 5));
+    } catch (_) {}
     final s = _sessions.remove(a.id);
     if (s != null) {
       await s.signOut();
@@ -431,6 +562,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
     accounts = accounts.where((x) => x.id != a.id).toList();
     await store.save(accounts);
+    unawaited(_pushStateToNative());
     if (current?.id == a.id) {
       _disposeOrg();
       _live?.dispose();
@@ -465,6 +597,20 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await store.setAlerts(v);
     presence?.alertsChanged();
     notifyListeners();
+    if (!pushSupported) return;
+    if (v) {
+      unawaited(_registerPush());
+    } else {
+      presence?.serverBadge = null;
+      unawaited(_unregisterPush());
+    }
+  }
+
+  Future<void> _unregisterPush() async {
+    await push?.unregister(accounts);
+    await _pushStateToNative();
+    presence?.alertsChanged();
+    notifyListeners();
   }
 
   /// Turns notifications on, asking the system for permission the first
@@ -481,8 +627,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     if (isMacOS) Native.windowFront.removeListener(_windowFront);
     _backgroundStop?.cancel();
+    _attentionTimer?.cancel();
+    for (final s in _pushSubs) {
+      s.cancel();
+    }
     _disposeOrg();
     presence?.dispose();
+    push?.dispose();
     _live?.dispose();
     _client?.close();
     super.dispose();

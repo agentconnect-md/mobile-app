@@ -98,9 +98,10 @@ void main() {
     });
 
     test('without the flag there is no menu and no second server', () {
+      // Without the menu the second server is still offered at sign-in.
       final b = Native.buildConfigFrom(native(menu: 'NO'));
       expect(b.debugMenu, isFalse);
-      expect(b.alt, isNull);
+      expect(b.alt!.sameAs(_prod), isTrue);
       // A package built before the flag existed answers without it.
       final old = Native.buildConfigFrom({'name': 'Test', 'apiBase': 'https://test-api.example.test/v1'});
       expect(old.debugMenu, isFalse);
@@ -131,13 +132,14 @@ void main() {
       expect((await _state(_withMenu)).env.sameAs(_test), isTrue);
     });
 
-    test('a package without the menu ignores a stored choice and cannot change server', () async {
-      await (await _state(_withMenu)).useEnvironment(_prod);
-      final app = await _state(const BuildConfig(env: _test));
-      expect(app.env.sameAs(_test), isTrue);
-      expect(app.environments, hasLength(1));
+    test('a package without the menu chooses the server at sign-in too, and keeps the choice', () async {
+      const noMenu = BuildConfig(env: _test, alt: _prod);
+      final app = await _state(noMenu);
+      expect(app.env.sameAs(_test), isTrue, reason: "the package's own server is the default");
+      expect(app.environments.map((e) => e.name), ['Test', 'Production']);
       await app.useEnvironment(_prod);
-      expect(app.env.sameAs(_test), isTrue);
+      expect(app.env.sameAs(_prod), isTrue);
+      expect((await _state(noMenu)).env.sameAs(_prod), isTrue);
     });
 
     test('a stored choice the package no longer offers falls back to its own server', () async {
@@ -278,13 +280,24 @@ void main() {
       expect(find.text('Developer'), findsNothing);
     });
 
-    testWidgets('Settings and the sign-in screen show the server only in packages with the menu', (tester) async {
+    testWidgets('every sign-in screen offers the server; Settings only with the menu', (tester) async {
       await phone(tester);
-      final plain = (await tester.runAsync(() => _state(const BuildConfig(env: _test))))!;
+      final plain = (await tester.runAsync(() => _state(const BuildConfig(env: _test, alt: _prod))))!;
       await tester.pumpWidget(_host(plain, const SettingsScreen()));
       expect(find.text('Developer'), findsNothing);
       await tester.pumpWidget(_host(plain, const SignInScreen()));
-      expect(find.textContaining('Server:'), findsNothing);
+      expect(find.text('Server: Test · test-api.example.test'), findsOneWidget);
+      await tester.tap(find.text('Server: Test · test-api.example.test'));
+      await tester.pumpAndSettle();
+      // Titled for what it is: not a developer menu in this package.
+      expect(find.text('Developer'), findsNothing);
+      await tester.tap(find.text('Production'));
+      await tester.pumpAndSettle();
+      expect(plain.env.sameAs(_prod), isTrue);
+      expect(find.text('Server: Production · api.example.test'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Production').last)).pop();
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => plain.useEnvironment(_test));
 
       final app = (await tester.runAsync(() => _state(_withMenu)))!;
       await tester.pumpWidget(_host(app, const SignInScreen()));

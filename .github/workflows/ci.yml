@@ -72,6 +72,12 @@ jobs:
           cache: true
       - run: flutter --no-version-check pub get
       - run: flutter --no-version-check gen-l10n
+      # Server push: google-services.json from a secret (never committed).
+      # Without it the build has no push.
+      - name: Firebase config
+        env:
+          ANDROID_GOOGLE_SERVICES_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_BASE64 }}
+        run: scripts/android-firebase.sh
       - run: flutter --no-version-check build apk --debug
       # The APK is a convenience download. The build above is the check: a failed
       # upload (for example the account's artifact storage quota) must not fail it.
@@ -82,6 +88,9 @@ jobs:
           path: build/app/outputs/flutter-apk/app-debug.apk
           # Private repos share a small artifact storage quota: keep this one day.
           retention-days: 1
+      - name: Remove the Firebase config
+        if: always()
+        run: scripts/android-firebase.sh --clean
 
   ios:
     name: iOS simulator build

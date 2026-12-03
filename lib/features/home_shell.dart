@@ -34,8 +34,12 @@ class _HomeShellState extends State<HomeShell> {
     if (link != null) openConsoleLink(context, link);
   }
 
-  /// A tapped notification: open that conversation (or agent).
-  void _onOpen(OpenTarget t) {
+  /// A tapped notification: open that conversation (or agent). A server push
+  /// names its organization: that account becomes the open one first.
+  Future<void> _onOpen(OpenTarget t) async {
+    if (!mounted) return;
+    final org = t.orgId;
+    if (org != null && !await AppScope.read(context).showOrg(org)) return;
     if (!mounted) return;
     final data = AppScope.read(context).orgData;
     switch (t.kind) {

@@ -7,6 +7,7 @@ import '../auth/http_fetch.dart';
 import '../auth/oauth_session.dart';
 
 export '../auth/http_fetch.dart' show NetworkException;
+import '../push/push.dart';
 import '../webchat/attachments.dart';
 import 'approvals.dart';
 import 'assistant_drafts.dart';
@@ -263,6 +264,21 @@ class ApiClient {
       await request('PUT', '/orgs/$org/sessions/read-state', body: {'sessionIds': ids.sublist(i, end)});
     }
   }
+
+  /// `PUT /orgs/{org}/me/push-devices/{installationId}`: this install's push
+  /// token for the signed-in member (design `mobile-push.md` §4). Answers
+  /// `{ installationId, delivery: on | off, reason?, events }`.
+  Future<Object?> registerPushDevice(String org, String installationId, Map<String, Object?> body) =>
+      request('PUT', '/orgs/$org/me/push-devices/${Uri.encodeComponent(installationId)}', body: body);
+
+  /// `DELETE /orgs/{org}/me/push-devices/{installationId}` → 204.
+  Future<void> unregisterPushDevice(String org, String installationId) async {
+    await request('DELETE', '/orgs/$org/me/push-devices/${Uri.encodeComponent(installationId)}');
+  }
+
+  /// `GET /orgs/{org}/me/attention`: the member's badge over all their sessions.
+  Future<Attention> attention(String org) async =>
+      Attention.fromJson(await request('GET', '/orgs/$org/me/attention'));
 
   Future<SessionFacets> sessionFacets(String org, SessionFilters filters) async =>
       SessionFacets.fromJson(

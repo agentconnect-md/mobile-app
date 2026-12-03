@@ -196,24 +196,28 @@ From `packages/control-plane/src/http/routes/crons.ts` and the console's `lib/ap
 - Clock skew: `lastActivityAt` is the daemon's stamp, the watermark the Control Plane's, so activity within that
   skew of the mark can be misjudged; the app marks again when a list still says unread for what is on screen.
 
-## Push notifications: what the server would need (not built)
-The app's notifications are local (see README, "Notifications"): nothing arrives once the app is suspended (iOS)
-or its stream stopped. Real push needs Control Plane work; the app side is small (register for remote
-notifications, send the token, open the conversation from the payload). What the server would need:
-1. **Device tokens**: `PUT /me/push-devices { platform: apns | fcm, token, appId (bundle id / package),
-   environment: sandbox | production, orgId }` and `DELETE /me/push-devices/{token}` (on sign-out, and when
-   APNs / FCM report the token invalid). Per user and organization; a user signed in to several organizations on
-   one phone registers once per org. Tokens are secrets of a sort: never logged.
-2. **Credentials**: an APNs key (`.p8`, team id, key id) for the bundle id, and an FCM service account for the
-   Android package, held by the Control Plane, per deployment (Test and Production are separate apps).
-3. **Which events** (the same rules the app applies locally, so both agree): a webchat session the user started
-   turns unread (activity after their watermark, coordinator tasks included), sent once per transition, not per
-   streamed chunk; an approval request for the user arrives; a conversation starts waiting for the user. Not for
-   a session the user has open (the watermark moved within the last few seconds), and not for agents going
-   offline unless asked.
-4. **Payload rules**: agent name and conversation title only, never message text, tool arguments or what an agent
-   asked to run (content stays on the org's machines). `thread-id` / collapse key = `conv:<sessionId>`, so a later
-   push replaces the earlier one, and `badge` = the user's unread My chats + pending approvals. Data keys
-   `kind: conversation`, `target: <sessionId>` (what the local notifications already carry).
-5. **Taking back**: when the watermark moves (read on any device), a silent push (`content-available` /
-   FCM data message) naming `conv:<sessionId>` and the new badge, so other devices remove the notification.
+## Push notifications (Android client built 2026-12-03; checked against agentconnect #4610, not yet run live)
+The decided design is agentconnect `docs/designs/mobile-push.md`; it replaces the sketch that stood here. The server
+side is agentconnect #4610 (`packages/control-plane/src/push/fcm-transport.ts`, `http/routes/push-devices.ts`).
+What the app relies on:
+- **Register**: `PUT /orgs/{org}/me/push-devices/{installationId}` with `{ provider: 'fcm', platform: 'android',
+  appId: <package>, token, appVersion }` (no `events`: the server keeps its defaults; no `apnsEnvironment` on
+  Android). The answer's `delivery: 'on'` means the server pushes; anything else, a 4xx other than 401, or a 404 /
+  405 (a server without the route) means local notifications. `delivery: 'direct'` is also read as on (the
+  task brief used the push mode's name; the design says `on`). A network error or 5xx keeps the last answer.
+- **Remove**: `DELETE` the same path → 204; 404 counts as gone. Not retried after sign-out (the grant revocation
+  covers it on the server).
+- **Badge**: `GET /orgs/{org}/me/attention` → `{ unreadMyChats, pendingApprovals, pendingConfirmations, badge }`,
+  summed over the organizations while the app runs. Asked only of servers whose registration answered `on`: a
+  server without push answers all zeros. A server answering 404 is not asked again until the next launch.
+- **FCM data fields**, as #4610 sends them: an alert has `v`, `kind`, `orgId`, `target` (JSON string), `badge`; a
+  clear has `v`, `orgId`, `clear` (JSON array string), `badge`. The app also accepts these alternatives: `orgId`;
+  `target` as a JSON object string `{"kind":"conversation","id":"<sessionId>"}`, or `targetKind` + `targetId`, or
+  `sessionId` alone; `kind`, `v`. A clear is a data-only message whose `clear` is a JSON array string of tags
+  (`["conv:<id>"]`) or a comma-separated list; `badge` in it is not used (Android has no badge call). The alert's
+  `android.notification` uses `title_loc_key` / `title_loc_args`, `body_loc_key` / `body_loc_args` (the subtitle;
+  left out when the organization hides titles), `tag: conv:<sessionId>`, `channel_id: approvals | replies`,
+  `notification_count`. If the server settles on other field names, `OpenTarget.fromPush` and `Push.kt` are the
+  two places to change.
+- Tags: `conv:<sessionId>`. Session ids are UUIDs, so the design's short `conv~…` form (for APNs's 64-byte collapse
+  id) does not come up; the app computes it (`conversationTags`) only to drop a push for the conversation in front.
