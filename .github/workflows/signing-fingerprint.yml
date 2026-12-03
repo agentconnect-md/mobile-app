@@ -1,0 +1,55 @@
+name: Signing fingerprint
+
+# Prints the SHA-256 fingerprint of the Android signing certificate, the value a
+# server's /.well-known/assetlinks.json lists for App Links. Only the public
+# certificate fingerprint is printed; the keystore, key and passwords never are,
+# and the decoded keystore is deleted when the job ends.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fingerprint:
+    name: Android signing fingerprint
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Certificate SHA-256
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not set"; exit 1
+          fi
+          ks="$RUNNER_TEMP/fingerprint.jks"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$ks"
+          # -storepass:env reads the password from the environment, never the command line.
+          fp=$(keytool -list -v -keystore "$ks" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" \
+            | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -n 1)
+          rm -f "$ks"
+          if ! [[ "$fp" =~ ^([0-9A-F]{2}:){31}[0-9A-F]{2}$ ]]; then
+            echo "::error::Could not read the certificate's SHA-256 fingerprint"; exit 1
+          fi
+          echo "SHA-256 certificate fingerprint: $fp"
+          {
+            echo "### Android signing certificate"
+            echo
+            echo "SHA-256: \`$fp\`"
+            echo
+            echo "List it in \`assetlinks.json\` as \`sha256_cert_fingerprints\` for package \`md.agentconnect.app\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The runner is a shared machine that outlives the job: never leave the decoded keystore behind.
+      - name: Remove the keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/fingerprint.jks"
