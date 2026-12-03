@@ -36,16 +36,47 @@ class QrScannerScreen extends StatefulWidget {
   State<QrScannerScreen> createState() => _QrScannerScreenState();
 }
 
-class _QrScannerScreenState extends State<QrScannerScreen> {
+class _QrScannerScreenState extends State<QrScannerScreen> with WidgetsBindingObserver {
   final _camera = MobileScannerController(formats: const [BarcodeFormat.qrCode]);
   bool _done = false;
   bool _notACode = false;
   Timer? _hint;
 
   @override
+  void initState() {
+    super.initState();
+    // The widget only follows the app's lifecycle for a controller of its own.
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_done) return;
+    switch (state) {
+      case AppLifecycleState.resumed:
+        // Also retries after camera access was allowed in Settings, clearing the error screen.
+        unawaited(_quietly(_camera.start));
+      case AppLifecycleState.inactive:
+        if (_camera.value.isRunning) unawaited(_quietly(_camera.stop));
+      default:
+        break;
+    }
+  }
+
+  /// A start racing another start, or after disposal, is not worth an error: the state says what happened.
+  static Future<void> _quietly(Future<void> Function() call) async {
+    try {
+      await call();
+    } on MobileScannerException {
+      // Shown through the controller's state (errorBuilder).
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _hint?.cancel();
-    _camera.dispose();
+    unawaited(_camera.dispose());
     super.dispose();
   }
 
@@ -66,7 +97,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       }
       _done = true;
       Haptics.medium();
-      unawaited(_camera.stop());
+      unawaited(_quietly(_camera.stop));
       final app = AppScope.read(context);
       Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
           builder: (_) => AppScope(state: app, child: QrSignInScreen(parsed: parsed))));
