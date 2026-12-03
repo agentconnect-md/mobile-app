@@ -345,6 +345,15 @@ void main() {
       expect(push.recordOf('acc1'), isNull);
     });
 
+    test('attention is not asked of a server that does not push (it answers zeros)', () async {
+      server.delivery['org-1'] = 'off';
+      server.attention['org-1'] = {'unreadMyChats': 0, 'pendingApprovals': 0, 'pendingConfirmations': 0, 'badge': 0};
+      await push.register([a1], _device);
+      server.requests.clear();
+      expect(await push.attention([a1]), {'acc1': null});
+      expect(server.requests, isEmpty);
+    });
+
     test('sign-out: DELETE and forget the installation id', () async {
       await push.register([a1], _device);
       final id = push.recordOf('acc1')!.installationId;
@@ -361,6 +370,8 @@ void main() {
     test('attention: each account\'s badge; a server without the route is asked once', () async {
       server.attention['org-1'] = {'unreadMyChats': 1, 'pendingApprovals': 1, 'pendingConfirmations': 0, 'badge': 2};
       server.attention['org-2'] = 404;
+      await push.register([a1, a2], _device);
+      server.requests.clear();
       expect(await push.attention([a1, a2]), {'acc1': 2, 'acc2': null});
       server.requests.clear();
       expect(await push.attention([a1, a2]), {'acc1': 2, 'acc2': null});

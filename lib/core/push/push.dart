@@ -352,12 +352,14 @@ class PushClient extends ChangeNotifier {
   /// Accounts whose server has no `/me/attention` (asked once per launch).
   final Set<String> _noAttention = {};
 
-  /// `GET /me/attention` of each account; null for one that did not answer.
+  /// `GET /me/attention` of each account whose server pushes to this device
+  /// ([direct]); null for the others and for one that did not answer. A
+  /// server without push answers all zeros, which is not the member's count.
   Future<Map<String, int?>> attention(Iterable<Account> accounts) async {
     final out = <String, int?>{};
     for (final a in accounts.toList()) {
       out[a.id] = null;
-      if (_noAttention.contains(a.id)) continue;
+      if (!direct(a.id) || _noAttention.contains(a.id)) continue;
       try {
         out[a.id] = (await withClient(a, (c) => c.attention(a.orgId))).badge;
       } on ApiException catch (e) {

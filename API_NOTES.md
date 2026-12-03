@@ -196,9 +196,10 @@ From `packages/control-plane/src/http/routes/crons.ts` and the console's `lib/ap
 - Clock skew: `lastActivityAt` is the daemon's stamp, the watermark the Control Plane's, so activity within that
   skew of the mark can be misjudged; the app marks again when a list still says unread for what is on screen.
 
-## Push notifications (Android client built 2026-12-03; server in progress, not yet run live)
-The decided design is agentconnect `docs/designs/mobile-push.md`; it replaces the sketch that stood here. What the
-app relies on, and what it reads loosely because the design leaves it open:
+## Push notifications (Android client built 2026-12-03; checked against agentconnect #4610, not yet run live)
+The decided design is agentconnect `docs/designs/mobile-push.md`; it replaces the sketch that stood here. The server
+side is agentconnect #4610 (`packages/control-plane/src/push/fcm-transport.ts`, `http/routes/push-devices.ts`).
+What the app relies on:
 - **Register**: `PUT /orgs/{org}/me/push-devices/{installationId}` with `{ provider: 'fcm', platform: 'android',
   appId: <package>, token, appVersion }` (no `events`: the server keeps its defaults; no `apnsEnvironment` on
   Android). The answer's `delivery: 'on'` means the server pushes; anything else, a 4xx other than 401, or a 404 /
@@ -207,8 +208,10 @@ app relies on, and what it reads loosely because the design leaves it open:
 - **Remove**: `DELETE` the same path → 204; 404 counts as gone. Not retried after sign-out (the grant revocation
   covers it on the server).
 - **Badge**: `GET /orgs/{org}/me/attention` → `{ unreadMyChats, pendingApprovals, pendingConfirmations, badge }`,
-  summed over the organizations while the app runs. A server answering 404 is not asked again until the next launch.
-- **FCM data fields** (the design says "the `ac` fields as strings" without spelling them out). Read: `orgId`;
+  summed over the organizations while the app runs. Asked only of servers whose registration answered `on`: a
+  server without push answers all zeros. A server answering 404 is not asked again until the next launch.
+- **FCM data fields**, as #4610 sends them: an alert has `v`, `kind`, `orgId`, `target` (JSON string), `badge`; a
+  clear has `v`, `orgId`, `clear` (JSON array string), `badge`. The app also accepts these alternatives: `orgId`;
   `target` as a JSON object string `{"kind":"conversation","id":"<sessionId>"}`, or `targetKind` + `targetId`, or
   `sessionId` alone; `kind`, `v`. A clear is a data-only message whose `clear` is a JSON array string of tags
   (`["conv:<id>"]`) or a comma-separated list; `badge` in it is not used (Android has no badge call). The alert's
