@@ -17,10 +17,35 @@ import 'attention.dart';
 /// requests of its own). The Mac keeps it going while the window is closed;
 /// a phone only while the app runs (see `AppState`).
 class Presence {
-  Presence({required this.alertsOn, this.menuBar = false});
+  Presence({required this.alertsOn, this.menuBar = false, bool Function()? pushDirect, this.localBadgeChanged})
+      : pushDirect = pushDirect ?? _never;
+
+  static bool _never() => false;
 
   /// The person's choice (Settings > Notifications): nothing is posted while off.
   final bool Function() alertsOn;
+
+  /// The open organization's server pushes to this device (Android with
+  /// Firebase, once its registration answered `on`): what it pushes is not
+  /// posted locally as well (see [coveredByPush]). Clearing and the badge
+  /// still follow the live lists.
+  final bool Function() pushDirect;
+
+  /// The count of the live lists changed (the caller may ask the server for
+  /// the full one, [serverBadge]).
+  final void Function(int badge)? localBadgeChanged;
+
+  /// The badge the servers count (`GET /me/attention`, summed over the
+  /// accounts); null: the live lists' count.
+  int? get serverBadge => _serverBadge;
+  int? _serverBadge;
+  set serverBadge(int? v) {
+    if (v == _serverBadge) return;
+    _serverBadge = v;
+    _changed();
+  }
+
+  int? _localBadge;
 
   /// The Mac: draw the menu bar item.
   final bool menuBar;
@@ -96,12 +121,17 @@ class Presence {
       if (added.isNotEmpty) Native.clearNotifications([for (final id in added) 'conv:$id']);
       _reading = reading;
     }
-    _setBadge(state == null || !alertsOn() ? 0 : state.badge);
+    if (state != null && state.badge != _localBadge) {
+      _localBadge = state.badge;
+      localBadgeChanged?.call(state.badge);
+    }
+    _setBadge(state == null || !alertsOn() ? 0 : (_serverBadge ?? state.badge));
     if (state == null) return;
     final notices = _watcher.advance(state, now: DateTime.now(), reading: reading);
     if (alertsOn()) {
+      final pushed = pushDirect();
       for (final n in notices) {
-        _post(l, n);
+        if (!(pushed && coveredByPush(n.kind))) _post(l, n);
       }
     }
     // Read here or on the web: its notification goes.
@@ -147,6 +177,15 @@ class Presence {
     _reads?.removeListener(_changed);
   }
 }
+
+/// The kinds a server push announces (design §2.1: `reply` for a My chat
+/// turning unread, `approval` for a session awaiting the member, which covers
+/// both a waiting conversation and its approval request). An agent going
+/// offline is never pushed and stays a local notice.
+bool coveredByPush(NoticeKind kind) => switch (kind) {
+      NoticeKind.finished || NoticeKind.approval || NoticeKind.waiting => true,
+      NoticeKind.agentOffline => false,
+    };
 
 /// Title and body of a notification. They name the agent and the
 /// conversation's title; never message text or what an agent asked to run.

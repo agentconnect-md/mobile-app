@@ -169,8 +169,29 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   take it from the latest notification). Code: `lib/core/desktop/presence.dart` (`Presence`), with the native side
   in `ios/Runner/AppDelegate.swift` (`Notifier`), `MainActivity.kt` and `macos/Runner/Notifier.swift`. On a phone
   they come only while the app runs: with notifications on, the live stream is kept for 3 minutes after the app
-  leaves the front (iOS usually suspends it sooner), then stops as before. There is no server push (see
-  API_NOTES, "Push notifications: what the server would need").
+  leaves the front (iOS usually suspends it sooner), then stops as before. On Android the server can also push
+  them (next item); iOS has no server push yet.
+- **Server push** (Android, Firebase Cloud Messaging; agentconnect design `docs/designs/mobile-push.md`). With
+  notifications on, the app registers this install with every signed-in organization's server
+  (`PUT /orgs/:orgId/me/push-devices/:installationId`, provider `fcm`, platform `android`, the package name and the
+  FCM token) on launch, when notifications are turned on, after a sign-in and when FCM issues a new token; it
+  `DELETE`s them when notifications are turned off (a failed DELETE is tried again on the next launch) and before
+  signing out of an organization. Each organization on each install has its own `installationId` (a UUID kept with
+  the tokens in Android's Keystore-backed secure storage, `push.device.v1.<account>`). The server answers
+  `delivery: on` or `off`: for an organization that is `on`, "replied", "waiting" and "needs your approval" come
+  from the server only (the app stops posting them locally, so there are no doubles) while the live lists still
+  clear notifications and count the badge; for `off` (push not configured on that server, an older server without
+  the routes, an unsupported package) everything stays local as before. Alerts are FCM notification messages whose
+  text is rendered on the phone from `PUSH_*` keys in `android/app/src/main/res/values/strings.xml`, tagged
+  `conv:<sessionId>` like the local ones (so a push replaces a local notice and one removal clears both), on the
+  channels "Approvals" and "Replies". A data message with `clear` removes them when the chat is read anywhere. A
+  push for the conversation open in front is dropped. Tapping one switches to its organization if needed and opens
+  the conversation. While the app runs the badge is the sum of `GET /orgs/:orgId/me/attention` over the
+  organizations (the server counts all of the member's chats, not only the newest 50). Code: `lib/core/push/push.dart`
+  (`PushClient`, tested in `test/push_test.dart`), `AppState` (when to register), and `Push.kt` (`PushService`).
+  No token is created until notifications are turned on. A build without Firebase config, or a phone without
+  Google Play services (many phones sold in mainland China), has no push and keeps the local notifications; no
+  vendor push services are used.
 
 Design decisions that replace the original task document: tabs are Home / Agents / Sessions / Infra (no Inbox
 or Settings tab; approvals live on Home and their own screen); Infra and the word "daemon" are shown as in the
@@ -379,6 +400,9 @@ hour as `yyMMddHH` (it must be higher than the last upload of that version).
   `agentconnect-X.Y.Z-test.apk`); remove it when the secrets hold the production upload key.
 - The secrets currently hold a **test-environment key** (alias `test`, SHA-256 `45:71:60:A8:…:25:98`), so test
   builds update each other in place. Keep the `.jks` and its password outside the repository.
+- Server push: the Android debug build and the release take the environment's `google-services.json` from the
+  secret `ANDROID_GOOGLE_SERVICES_TEST_BASE64` / `ANDROID_GOOGLE_SERVICES_PRODUCTION_BASE64` (see "Push setup"); a
+  run without it builds without push and says so in a notice.
 - Flutter is pinned to 3.47.9 in both workflows.
 
 ## Environment and sign-in setup
@@ -444,6 +468,26 @@ Tokens and `client_id` are in the Keychain (`kSecAttrAccessibleAfterFirstUnlockT
 token provider, `native.dart` + `ios/Runner/AppDelegate.swift` sheet/callback bridge). Everything else gets tokens
 only through `TokenProvider`. Personal API key sign-in was removed (out of scope).
 
+## Push setup (Android)
+- **Packages.** The Android package follows the environment the build is made for: `md.agentconnect.app.test` for
+  Test (`AC_ENV_NAME = Test`, this repository's `Environment.xcconfig`) and `md.agentconnect.app` for Production
+  (`AC_ENV_NAME = Production`). `AC_ANDROID_APPLICATION_ID` in the xcconfig overrides it (a self-hosted build).
+  The Kotlin namespace stays `com.yulong.agentconnect`. Builds before this change were `com.yulong.agentconnect`:
+  they do not update in place, so testers install the new app once (and sign in again). App Links
+  (`assetlinks.json` on the console) must name the new package. The iOS bundle id is unchanged.
+- **Firebase.** One Firebase project per environment (Test, Production), each with an Android app for that
+  environment's package. Its `google-services.json` is **never committed** (the repository is public). CI and
+  releases take it from repository secrets holding the file base64-encoded:
+  `ANDROID_GOOGLE_SERVICES_TEST_BASE64` and `ANDROID_GOOGLE_SERVICES_PRODUCTION_BASE64`
+  (`base64 -w0 google-services.json`). `scripts/android-firebase.sh` picks the one for the xcconfig's `AC_ENV_NAME`,
+  writes it to the runner's temp directory and points `AC_GOOGLE_SERVICES_JSON` at it; the job removes it at the
+  end. For a local build, put the file at `android/app/google-services.json` (git-ignored) or set
+  `AC_GOOGLE_SERVICES_JSON`. `android/app/build.gradle.kts` reads the file itself (no google-services Gradle
+  plugin) and uses only the client for the package being built; without a file, or with one for another package,
+  the build works and has no push (Gradle prints a warning).
+- **Server.** The environment's Control Plane needs push `direct` with that Firebase project's service account and
+  the package listed (design §7). Until then it answers `delivery: off` and the app stays on local notifications.
+
 ## Architecture
 - `lib/core/api`: thin hand-written REST client (`dart:io`; not generated from OpenAPI), models, approvals. Never logs URLs, headers or bodies.
 - `lib/core/auth`: OAuth sign-in and token refresh, accounts (server + org), app state, Face ID/passcode (before "always allow" only).
@@ -454,13 +498,15 @@ only through `TokenProvider`. Personal API key sign-in was removed (out of scope
 - Debug builds only, for screenshots: `xcrun simctl launch <device> com.yulong.agentconnect -acDebugTab 2` starts on a
   tab, `-acDebugOpen 1` opens the first recent conversation (Android: `adb shell am start -e acDebugTab 2 ...`).
 - Android: the same sign-in bridge in `MainActivity.kt` (Custom Tabs + `agentconnect-test://oauth/callback`); hosts are
-  read from the same `ios/Flutter/Environment.xcconfig` by `android/app/build.gradle.kts`.
+  read from the same `ios/Flutter/Environment.xcconfig` by `android/app/build.gradle.kts`. Server push: `Push.kt`.
+- `lib/core/push`: device registration with each organization's server and the badge from `/me/attention`.
 - `test/`: JSON decoding with anonymized fixtures, SSE parser, chat frames, approval dedupe, OAuth (discovery, registration, PKCE, state, invalid_client retry, refresh single-flight, revoked grant, sign-out).
 
 ## Dependencies
 Geist and Geist Mono fonts (`assets/fonts`, SIL Open Font License, `OFL-Geist.txt`): the design's typefaces.
 flutter_secure_storage (Keychain), local_auth (Face ID), shared_preferences (non-secret prefs: current account, alert toggle, read positions, Home's My chats | All),
-crypto (SHA-256 for PKCE). Notifications use the system APIs through the app's own native bridge
+crypto (SHA-256 for PKCE). Android: `com.google.firebase:firebase-messaging` (native, no Flutter plugin) for server
+push; inert without a `google-services.json`, no Analytics. Notifications use the system APIs through the app's own native bridge
 (`UNUserNotificationCenter` on iOS and the Mac, `NotificationManagerCompat` on Android), not a plugin: the Mac already
 had its own, and one bridge keeps the rules in one place. The sign-in sheet is a small native bridge in AppDelegate.swift (no plugin: it must also
 finish the waiting sheet when the fallback scheme arrives), url_launcher (open a conversation in Slack/GitHub), flutter_localizations + intl (ARB strings).
@@ -468,16 +514,24 @@ No analytics or crash SDKs.
 
 ## Privacy
 Message content and tool arguments are never logged, written to disk or put in notifications. Notifications (every
-platform) and the Mac's menu bar item show an agent's name and a conversation's title only.
+platform) and the Mac's menu bar item show an agent's name and a conversation's title only. A server push carries
+the same two in plaintext through Google (an organization can hide titles), plus opaque ids; the FCM token and the
+installation id are sent only to the organization's own server and never logged.
 How far a conversation was read is kept on the device as a session id and a transcript seq, nothing else; what
 the app sends the server about reading is session ids (`PUT /sessions/read-state`), which the Control Plane keeps
 as ids and a timestamp.
 
 ## Known limitations
-- Notifications are local: a phone posts them only while the app runs (and up to 3 minutes after it leaves the
-  front, while the system lets it); the Mac while it runs, also with the window closed. Nothing arrives after
-  that: there is no server push (APNs / FCM needs Control Plane work, see API_NOTES) and no background refresh
-  (iOS would wake the app at times of its own choosing, minutes to hours apart, which is no help for replies).
+- Notifications on iOS are local: the phone posts them only while the app runs (and up to 3 minutes after it
+  leaves the front, while the system lets it); the Mac while it runs, also with the window closed. APNs
+  registration is on hold (the push code takes a provider from the native side, so `apns` can be added there). No
+  background refresh (iOS would wake the app at times of its own choosing, minutes to hours apart, which is no
+  help for replies).
+- Android server push has not been run on a device: the Firebase projects do not exist yet and the server side was
+  built at the same time. A new FCM token issued while the app is not running is registered on the next launch. A
+  push shown by the system while the app is in the back cannot be held back for an organization signed out here
+  whose DELETE did not get through (the server's grant revocation removes that device); with the app in front it
+  is. The badge on Android is only the count a launcher takes from the latest notification.
 - Read state: unread rows float only within what was loaded (My chats: 50, All: 30), as the console's Home; the
   badge counts the newest 50 of the member's web chats. A conversation being read is marked again when its
   activity shows, so between the activity and the mark (a second or two) a list on another device can show it

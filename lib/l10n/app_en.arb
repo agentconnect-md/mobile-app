@@ -239,6 +239,10 @@
   "remove": "Remove",
   "notifications": "Notifications",
   "alertsFooter": "A notification when an agent replies in a web chat you started, a conversation starts waiting for you, an approval request arrives, or an agent goes offline. They come while AgentConnect is open or for a few minutes after you leave it; nothing arrives after that (there is no push yet). The app icon counts your unread chats and the approval requests waiting. A notification names the agent and the conversation, never message text.",
+  "alertsPushFooter": "A notification when an agent replies in a web chat you started, a conversation waits for your approval, or an agent goes offline. Where your organization's server sends notifications, they arrive even when AgentConnect is closed and go away once you read the chat anywhere; otherwise they come while the app is open or for a few minutes after you leave it. A notification names the agent and the conversation, never message text.",
+  "@alertsPushFooter": {
+    "description": "Settings > Notifications footer on a phone that can receive server push (Android with Firebase)."
+  },
   "alertsDeniedTitle": "Notifications are turned off for AgentConnect",
   "alertsDeniedBody": "Allow them in the system settings for AgentConnect, then turn this on again.",
   "openSettings": "Open Settings",

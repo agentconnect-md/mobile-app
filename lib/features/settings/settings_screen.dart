@@ -126,7 +126,7 @@ class SettingsScreen extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
             child: Text(
-              isMacOS ? l.macAlertsFooter : l.alertsFooter,
+              isMacOS ? l.macAlertsFooter : (app.pushSupported ? l.alertsPushFooter : l.alertsFooter),
               style: TextStyle(color: p.secondary, fontSize: 13),
             ),
           ),

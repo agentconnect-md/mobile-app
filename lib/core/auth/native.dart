@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
+import '../push/push.dart' show PushDevice;
 
 /// A server the app signs in to: the package's own (injected by the xcconfig
 /// through Info.plist) or one chosen in the developer menu.
@@ -95,14 +98,48 @@ typedef Authenticator = Future<String> Function(Uri url, AppEnv env);
 /// platform) or a row of the Mac's menu bar item's menu. [kind] is `conversation` (id: a session
 /// id), `agent` (id: an agent id), `agents` or `home`.
 class OpenTarget {
-  const OpenTarget(this.kind, this.id);
+  const OpenTarget(this.kind, this.id, {this.orgId});
   final String kind;
   final String id;
 
+  /// The organization it belongs to, when it came from a server push (which
+  /// can be about any signed-in account); null for the open organization.
+  final String? orgId;
+
   static OpenTarget? from(Object? j) {
     if (j is! Map) return null;
+    final push = j['push'];
+    if (push is Map) return fromPush(push);
     final kind = j['kind'], id = j['id'];
     return kind is String && id is String ? OpenTarget(kind, id) : null;
+  }
+
+  /// A tapped push: its data fields (all strings on Android). The design's
+  /// `ac` object arrives flattened: `orgId`, and `target` as JSON
+  /// (`{"kind":"conversation","id":"<sessionId>"}`) or as `targetKind` /
+  /// `targetId`; `sessionId` alone is read as a conversation.
+  static OpenTarget? fromPush(Map<Object?, Object?> data) {
+    String? v(Object? s) => s is String && s.trim().isNotEmpty ? s.trim() : null;
+    final orgId = v(data['orgId']);
+    String? kind, id;
+    var target = data['target'];
+    if (target is String && target.trim().startsWith('{')) {
+      try {
+        target = jsonDecode(target);
+      } catch (_) {}
+    }
+    if (target is Map) {
+      kind = v(target['kind']);
+      id = v(target['id']);
+    }
+    kind ??= v(data['targetKind']);
+    id ??= v(data['targetId']);
+    if (kind == null && id == null) {
+      id = v(data['sessionId']);
+      if (id != null) kind = 'conversation';
+    }
+    if (kind == null || id == null) return orgId == null ? null : OpenTarget('home', '', orgId: orgId);
+    return OpenTarget(kind, id, orgId: orgId);
   }
 }
 
@@ -113,6 +150,8 @@ class Native {
   static final _links = StreamController<String>.broadcast();
   static final _shakes = StreamController<void>.broadcast();
   static final _opens = StreamController<OpenTarget>.broadcast();
+  static final _pushTokens = StreamController<void>.broadcast();
+  static final _pushes = StreamController<void>.broadcast();
 
   /// macOS: the app's window is the key window (in front, taking input).
   /// Other platforms never change it.
@@ -131,6 +170,8 @@ class Native {
         final t = OpenTarget.from(call.arguments);
         if (t != null) _opens.add(t);
       }
+      if (call.method == 'pushToken') _pushTokens.add(null);
+      if (call.method == 'pushReceived') _pushes.add(null);
       if (call.method == 'windowFront' && call.arguments is bool) {
         windowFront.value = call.arguments as bool;
       }
@@ -318,6 +359,41 @@ class Native {
 
   /// Phones: opens the system's notification settings for this app.
   static Future<void> openNotificationSettings() => _try<void>('notifySettings');
+
+  // --- Server push (Android: Firebase Cloud Messaging). Elsewhere these
+  // answer nothing and do nothing.
+
+  /// The build can receive server push (Android: Firebase set up from
+  /// `google-services.json` and Google Play services present). Asks for no token.
+  static Future<bool> pushSupported() async => await _try<bool>('pushSupported') ?? false;
+
+  /// This install's push token and the app it belongs to; null when the
+  /// platform has no push provider set up (iOS and the Mac today, an Android
+  /// build without `google-services.json`) or no token could be had.
+  static Future<PushDevice?> pushDevice() async => PushDevice.from(await _try<Object?>('pushToken'));
+
+  /// The provider issued a new token: register again.
+  static Stream<void> get pushTokenChanged {
+    _wire();
+    return _pushTokens.stream;
+  }
+
+  /// A push arrived while the app runs (shown, dropped or a clear).
+  static Stream<void> get pushReceived {
+    _wire();
+    return _pushes.stream;
+  }
+
+  /// What the native side needs to judge a push on its own: whether
+  /// notifications are on and which organizations registered. Kept across
+  /// launches there (a push can arrive with no Dart running).
+  static Future<void> setPushState({required bool enabled, required Set<String> orgIds}) =>
+      _try<void>('pushState', {'enabled': enabled, 'orgs': orgIds.toList()});
+
+  /// The conversation open in front ([tags] of [orgId]); a push about it is
+  /// dropped. Empty when nothing is being read.
+  static Future<void> setPushReading(String? orgId, Set<String> tags) =>
+      _try<void>('pushReading', {'org': orgId, 'tags': tags.toList()});
 
   /// Debug builds: resizes the window, or opens the menu bar item's menu
   /// for a few seconds, for screenshots.

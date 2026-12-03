@@ -12,3 +12,8 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+
+# Firebase app config: never committed (public repository). CI writes it from a
+# secret and passes its path in AC_GOOGLE_SERVICES_JSON; see README, "Push".
+google-services.json
+app/google-services.json
