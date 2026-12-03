@@ -246,12 +246,15 @@ class AuthRequest {
   final String redirectUri;
 }
 
+/// [device]: ask for a device sign-in (extension `agentconnect_device=1`,
+/// agentconnect `mobile-devices-qr-login.md` §5.3); a server that predates it ignores it.
 AuthRequest buildAuthRequest(
   AuthServer s,
   String clientId,
   String redirectUri, {
   String? verifier,
   String? state,
+  bool device = false,
 }) {
   final v = verifier ?? randomUrlSafe(48);
   final st = state ?? randomUrlSafe(24);
@@ -266,6 +269,7 @@ AuthRequest buildAuthRequest(
     'code_challenge': pkceChallenge(v),
     'code_challenge_method': 'S256',
     if (s.resource != null) 'resource': s.resource!,
+    if (device) 'agentconnect_device': '1',
   };
   return AuthRequest(base.replace(queryParameters: q), st, v, redirectUri);
 }
@@ -306,6 +310,8 @@ class TokenSet {
     required this.refreshToken,
     required this.expiresAt,
     required this.scope,
+    this.orgId,
+    this.orgName,
   });
   final String accessToken;
   final String? refreshToken;
@@ -315,6 +321,11 @@ class TokenSet {
   final String scope;
 
   bool get canWrite => scope.split(' ').contains('mcp:write');
+
+  /// The organization the grant is bound to (`org_id` / `org_name`), from a
+  /// server that names it; null from older ones. Not stored.
+  final String? orgId;
+  final String? orgName;
 
   bool needsRefresh(
     DateTime now, {
@@ -370,6 +381,8 @@ TokenSet parseTokenResponse(
     refreshToken: _s(m['refresh_token']) ?? previousRefresh,
     expiresAt: now.add(Duration(seconds: secs)),
     scope: _s(m['scope']) ?? previousScope ?? oauthScopes,
+    orgId: _s(m['org_id']),
+    orgName: _s(m['org_name']),
   );
 }
 
@@ -378,12 +391,14 @@ Future<TokenSet> exchangeCode(
   String clientId,
   AuthRequest req,
   String code, {
+  Map<String, String> device = const {},
   Fetch fetch = defaultFetch,
   DateTime Function() now = DateTime.now,
 }) async {
   final r = await fetch(
     Uri.parse(s.tokenEndpoint),
     form: {
+      ...device,
       'grant_type': 'authorization_code',
       'code': code,
       'redirect_uri': req.redirectUri,
@@ -418,6 +433,16 @@ Future<TokenSet> refreshTokens(
     previousRefresh: t.refreshToken,
     previousScope: t.scope,
   );
+}
+
+/// `revocation_endpoint` from [issuer]'s metadata, for an account signed in
+/// before its server declared one. Null when it declares none.
+Future<String?> revocationEndpointOf(
+  String issuer, {
+  Fetch fetch = defaultFetch,
+}) async {
+  final r = await fetch(asMetadataUrl(issuer));
+  return r.status == 200 ? _s(_json(r.body)?['revocation_endpoint']) : null;
 }
 
 /// RFC 7009. Best effort: errors are ignored by the caller.

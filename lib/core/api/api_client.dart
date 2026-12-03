@@ -276,6 +276,19 @@ class ApiClient {
     await request('DELETE', '/orgs/$org/me/push-devices/${Uri.encodeComponent(installationId)}');
   }
 
+  /// `PUT /me/devices/current`: the device this sign-in belongs to reports its
+  /// app and OS version (design `mobile-devices-qr-login.md` §5.4). 404 on a
+  /// server without devices or for a grant that is not a device's.
+  Future<void> updateCurrentDevice(Map<String, Object?> body) async {
+    await request('PUT', '/me/devices/current', body: body);
+  }
+
+  /// `DELETE /me/devices/current` → 204: signs this device out of every
+  /// organization on the server (revokes all of its grants).
+  Future<void> signOutCurrentDevice() async {
+    await request('DELETE', '/me/devices/current');
+  }
+
   /// `GET /orgs/{org}/me/attention`: the member's badge over all their sessions.
   Future<Attention> attention(String org) async =>
       Attention.fromJson(await request('GET', '/orgs/$org/me/attention'));

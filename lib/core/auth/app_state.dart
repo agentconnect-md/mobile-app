@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart' show ThemeMode, Brightness;
-import 'package:flutter/foundation.dart' show setEquals;
+import 'package:flutter/foundation.dart' show setEquals, visibleForTesting;
 import 'package:flutter/widgets.dart';
 
 import '../api/api_client.dart';
@@ -18,6 +18,7 @@ import '../streaming/live_updates.dart';
 import 'account.dart';
 import 'account_store.dart';
 import 'biometrics.dart';
+import 'device.dart';
 import 'native.dart';
 import 'oauth.dart';
 import 'oauth_session.dart';
@@ -42,6 +43,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     AppEnv? env,
     BuildConfig? build,
     SignInFlow Function(AppEnv env, ClientStore clients)? flow,
+    Future<DeviceInfo?> Function()? deviceInfo,
   }) : secrets = secrets ?? KeychainStore(),
        biometrics = biometrics ?? Biometrics(),
        _buildOverride = build ?? (env == null ? null : BuildConfig(env: env)),
@@ -49,12 +51,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     this.store = store ?? AccountStore(this.secrets);
     tokens = TokenStore(this.secrets);
     clients = ClientStore(this.secrets);
+    devices = Devices(secrets: this.secrets, describe: deviceInfo);
   }
 
   final SecretStore secrets;
   late final AccountStore store;
   late final TokenStore tokens;
   late final ClientStore clients;
+
+  /// This install as a device of each server: installation ids, check-in, sign-out.
+  late final Devices devices;
   final Biometrics biometrics;
   final BuildConfig? _buildOverride;
   final SignInFlow Function(AppEnv env, ClientStore clients)? _flowFactory;
@@ -215,7 +221,18 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
     ready = true;
     notifyListeners();
+    _checkInDevices(force: true);
     await _startPush();
+  }
+
+  /// The last device check-in (tests wait on it).
+  @visibleForTesting
+  Future<void>? deviceCheckIn;
+
+  /// Tells each account's server the app and OS version (at start, and on
+  /// resume at most every few hours). Never waited on; failures are ignored.
+  void _checkInDevices({bool force = false}) {
+    deviceCheckIn = devices.checkIn(accounts, (id) => _sessions[id], force: force).catchError((Object _) {});
   }
 
   // --- Server push (Android). Registration runs on launch, when
@@ -418,6 +435,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     // The Mac app keeps watching while its window is hidden or closed: the
     // menu bar item and notifications live on this stream.
     if (isMacOS) return;
+    if (state == AppLifecycleState.resumed) _checkInDevices();
     // Only in front is a conversation on screen being read.
     _inFront = state == AppLifecycleState.resumed;
     reads?.front = _inFront;
@@ -457,7 +475,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (base == null) return SignInFailure.other;
     final flow =
         _flowFactory?.call(env, clients) ??
-        SignInFlow(env: env, clients: clients);
+        SignInFlow(env: env, clients: clients, installations: devices.ids, device: devices.info);
     final SignInGrant grant;
     try {
       grant = await flow.run(base);
@@ -481,7 +499,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final c = ApiClient(base, session);
     try {
       final me = await c.me();
-      final org = await _boundOrg(c);
+      final org = await boundOrg(c, grant.tokens);
       if (org == null) {
         await session.signOut();
         return SignInFailure.noOrg;
@@ -495,19 +513,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       c.close();
     }
-  }
-
-  /// A sign-in is bound to the one organization chosen on the consent page, but
-  /// neither the token response nor `/me` names it (see API_NOTES). `/orgs` lists
-  /// every membership; the bound org is the one whose subtree answers 200.
-  Future<Org?> _boundOrg(ApiClient c) async {
-    final orgs = await c.orgs();
-    for (final o in orgs) {
-      if (o.id.isEmpty) continue;
-      final status = await c.probeOrg(o.id);
-      if (status == 200) return o;
-    }
-    return null;
   }
 
   Future<void> _store(
@@ -548,16 +553,20 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  /// Sign out of one organization: revoke when offered, delete local credentials.
+  /// Sign out of one organization: revoke its grant when the server offers
+  /// it; the last organization on a server signs the whole device out there
+  /// (design §7.4). Then the local credentials go. Remote steps are best effort.
   Future<void> signOut(Account a) async {
     // While its token still works: the server stops pushing to this device.
     try {
       await push?.forget(a).timeout(const Duration(seconds: 5));
     } catch (_) {}
+    final last = !accounts.any((x) => x.id != a.id && x.apiBase == a.apiBase);
     final s = _sessions.remove(a.id);
-    if (s != null) {
-      await s.signOut();
-    } else {
+    if (s == null) await tokens.delete(a.id);
+    try {
+      await devices.signOut(a, s, last: last);
+    } catch (_) {
       await tokens.delete(a.id);
     }
     accounts = accounts.where((x) => x.id != a.id).toList();
@@ -647,4 +656,23 @@ class AppScope extends InheritedNotifier<AppState> {
       c.dependOnInheritedWidgetOfExactType<AppScope>()!.notifier!;
   static AppState read(BuildContext c) =>
       c.getInheritedWidgetOfExactType<AppScope>()!.notifier!;
+}
+
+/// The organization a sign-in is bound to: the one the token response names
+/// (`org_id`, `org_name`), else, from a server that predates them, the one
+/// whose subtree answers 200 among `/orgs` (other orgs answer 404; see API_NOTES).
+Future<Org?> boundOrg(ApiClient c, TokenSet tokens) async {
+  final id = tokens.orgId;
+  if (id != null) {
+    final name = tokens.orgName;
+    if (name != null) return Org(id: id, name: name);
+    return (await c.orgs()).where((o) => o.id == id).firstOrNull;
+  }
+  final orgs = await c.orgs();
+  for (final o in orgs) {
+    if (o.id.isEmpty) continue;
+    final status = await c.probeOrg(o.id);
+    if (status == 200) return o;
+  }
+  return null;
 }

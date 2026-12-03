@@ -461,16 +461,26 @@ sheet is titled "Developer" and also opens from a shake (iOS) and Settings > Dev
 3. Dynamic registration (`AgentConnect for iOS`, https redirect only), `client_id` cached per server in the Keychain,
    renewed before its 90 days run out and re-registered silently on `invalid_client`.
 4. `ASWebAuthenticationSession` (not ephemeral, so the Safari console sign-in is reused) → consent page (choose
-   org, Authorize) → code + `state` check → token exchange (`code_verifier`, `resource`).
+   org, Authorize) → code + `state` check → token exchange (`code_verifier`, `resource`). It is a **device
+   sign-in** (agentconnect design `docs/designs/mobile-devices-qr-login.md`, phase 1): the authorize URL carries
+   `agentconnect_device=1` and the token request this install's per-server `installationId` and device fields
+   (name, platform, model, OS and app version, app id), so the console lists the phone under Profile → Devices.
+   An older server ignores them. The bound organization comes from the token response's `org_id` / `org_name`;
+   without them (older server) the app probes `/orgs` as before.
 5. Access token ~1 h, refreshed 60 s before expiry or after a 401, one refresh at a time; rotated refresh tokens are
    saved before use. A rejected refresh (revoked in the console Profile page, 30 days unused) shows
    "You were signed out" with "Sign in again".
 6. One sign-in = one organization. Settings → Add organization runs it again; accounts are keyed by server + org.
-7. Sign out deletes the local tokens (the server has no revocation endpoint yet; see API_NOTES).
+7. Sign out of one organization revokes its grant (RFC 7009, when the server declares `revocation_endpoint`);
+   signing out of the last organization on a server first calls `DELETE /me/devices/current` (every grant of the
+   device), then forgets that server's `installationId`. Remote steps are best effort; the local sign-out always
+   completes. At start (and on resume, at most every 4 hours) the app reports its app and OS version with
+   `PUT /me/devices/current`; an older server's 404 is ignored.
 
-Tokens and `client_id` are in the Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`); PKCE verifier and
+Tokens, `client_id` and the per-server `installationId` (`device.installation.v1.<server>`, separate from push's
+per-account one) are in the Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`); PKCE verifier and
 `state` only in memory. Code: `lib/core/auth/` (`oauth.dart` protocol, `sign_in_flow.dart`, `oauth_session.dart`
-token provider, `native.dart` + `ios/Runner/AppDelegate.swift` sheet/callback bridge). Everything else gets tokens
+token provider, `device.dart` installation ids, check-in and device sign-out, `native.dart` + `ios/Runner/AppDelegate.swift` sheet/callback bridge). Everything else gets tokens
 only through `TokenProvider`. Personal API key sign-in was removed (out of scope).
 
 ## Push setup (Android)
