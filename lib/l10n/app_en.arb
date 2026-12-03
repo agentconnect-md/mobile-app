@@ -1776,5 +1776,40 @@
   "qrErrUsed": "This code was already used. If that wasn't you, check Devices in your profile",
   "qrErrDenied": "Sign-in was cancelled on your computer",
   "qrErrNotMember": "You are no longer a member of that organization",
-  "qrErrRateLimited": "Too many sign-in attempts. Wait a minute and try again"
+  "qrErrRateLimited": "Too many sign-in attempts. Wait a minute and try again",
+  "switchOrganization": "Switch organization",
+  "orgSignedIn": "Signed in",
+  "orgSwitchSso": "{org} requires single sign-on. Please sign in with the browser",
+  "@orgSwitchSso": {
+    "placeholders": {
+      "org": {
+        "type": "String"
+      }
+    }
+  },
+  "orgSwitchBrowser": "Sign in to {org} with the browser",
+  "@orgSwitchBrowser": {
+    "placeholders": {
+      "org": {
+        "type": "String"
+      }
+    }
+  },
+  "orgSwitchFailed": "Couldn't open {org}. Try again.",
+  "@orgSwitchFailed": {
+    "placeholders": {
+      "org": {
+        "type": "String"
+      }
+    }
+  },
+  "orgSwitchRateLimited": "Too many organization switches. Try again later, or sign in with the browser.",
+  "orgListFailed": "Couldn't load your other organizations on {server}.",
+  "@orgListFailed": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  }
 }

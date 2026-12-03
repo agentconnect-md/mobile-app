@@ -16,6 +16,7 @@ import '../nav.dart';
 import '../schedules/schedule_detail_screen.dart';
 import '../schedules/schedule_row.dart';
 import '../schedules/schedules_screen.dart';
+import '../settings/org_switcher.dart';
 import '../sessions/session_tile.dart';
 import '../../ui/icons.dart';
 import '../../ui/platform.dart';
@@ -130,12 +131,33 @@ class _HomeScreenState extends State<HomeScreen> {
             ? rootTitle(l.tabHome)
             : Row(children: [
                 const BrandMark(size: 22),
-                const SizedBox(width: 10),
+                const SizedBox(width: 4),
+                // The organization name opens the switcher (agentconnect `mobile-devices-qr-login.md` §6.3).
                 Flexible(
-                  child: Text(acc.orgName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                  child: Semantics(
+                    button: true,
+                    label: l.switchOrganization,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => showOrgSwitcher(context),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 44),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Flexible(
+                              child: Text(acc.orgName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(AppIcons.expandMore, size: 18, color: p.secondary),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ]),
         actions: [

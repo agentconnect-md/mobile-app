@@ -469,3 +469,43 @@ Future<void> revoke(
     form: {'token': token, 'token_type_hint': hint, 'client_id': clientId},
   );
 }
+
+// ---- Organization switching (RFC 8693 token exchange) ----
+
+const tokenExchangeGrantType = 'urn:ietf:params:oauth:grant-type:token-exchange';
+const refreshTokenType = 'urn:ietf:params:oauth:token-type:refresh_token';
+
+/// Whether [issuer]'s metadata lists the token exchange grant (agentconnect
+/// `mobile-devices-qr-login.md` §6.2). Throws [NetworkException] when it can't be read.
+Future<bool> supportsTokenExchange(String issuer, {Fetch fetch = defaultFetch}) async {
+  final r = await fetch(asMetadataUrl(issuer));
+  if (r.status >= 500) throw NetworkException();
+  final g = r.status == 200 ? (_json(r.body)?['grant_types_supported']) : null;
+  return g is List && g.contains(tokenExchangeGrantType);
+}
+
+/// A grant for organization [orgId] from a device grant's current
+/// [refreshToken], which the exchange neither rotates nor consumes. Without
+/// [scope] the new grant keeps the source's (a view-only device stays view only).
+Future<TokenSet> exchangeForOrg(
+  String tokenEndpoint,
+  String clientId,
+  String refreshToken,
+  String orgId, {
+  String? scope,
+  Fetch fetch = defaultFetch,
+  DateTime Function() now = DateTime.now,
+}) async {
+  final r = await fetch(
+    Uri.parse(tokenEndpoint),
+    form: {
+      'grant_type': tokenExchangeGrantType,
+      'subject_token': refreshToken,
+      'subject_token_type': refreshTokenType,
+      'client_id': clientId,
+      'audience': orgId,
+      'scope': ?scope,
+    },
+  );
+  return parseTokenResponse(r, now());
+}

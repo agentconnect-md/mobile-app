@@ -138,6 +138,15 @@ class OAuthSession implements TokenProvider {
     }
   }
 
+  /// The current refresh token once a refresh in flight has settled (a
+  /// rotated-away one can't be exchanged); null when the sign-in ended.
+  Future<String?> currentRefreshToken() async {
+    try {
+      await _inflight;
+    } catch (_) {}
+    return ended ? null : _tokens.refreshToken;
+  }
+
   Future<void> _refresh() =>
       _inflight ??= _doRefresh().whenComplete(() => _inflight = null);
 

@@ -204,6 +204,12 @@ class Devices {
     }
   }
 
+  /// The same PUT for one new account (an organization switched into), outside the spacing.
+  Future<void> checkInOne(Account a, OAuthSession s) async {
+    final body = (await info())?.checkInBody() ?? const {};
+    if (body.isNotEmpty) await _quietly(a, s, (c) => c.updateCurrentDevice(body));
+  }
+
   /// The remote half of signing out of [a]. On the [last] organization of
   /// its server: `DELETE /me/devices/current` first, which revokes every
   /// grant of the device; otherwise (or when that fails) the session revokes

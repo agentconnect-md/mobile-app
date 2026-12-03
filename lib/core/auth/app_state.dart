@@ -20,9 +20,11 @@ import 'account_store.dart';
 import 'biometrics.dart';
 import 'device.dart';
 import 'device_link.dart';
+import 'http_fetch.dart';
 import 'native.dart';
 import 'oauth.dart';
 import 'oauth_session.dart';
+import 'org_switch.dart';
 import 'qr_link.dart';
 import 'sign_in_flow.dart';
 import 'token_store.dart';
@@ -47,11 +49,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     SignInFlow Function(AppEnv env, ClientStore clients)? flow,
     QrSignInFlow Function(String redirectUri, ClientStore clients, Devices devices)? qrFlow,
     Future<DeviceInfo?> Function()? deviceInfo,
+    Fetch? fetch,
   }) : secrets = secrets ?? KeychainStore(),
        biometrics = biometrics ?? Biometrics(),
        _buildOverride = build ?? (env == null ? null : BuildConfig(env: env)),
        _flowFactory = flow,
-       _qrFlowFactory = qrFlow {
+       _qrFlowFactory = qrFlow,
+       _fetch = fetch ?? defaultFetch {
     this.store = store ?? AccountStore(this.secrets);
     tokens = TokenStore(this.secrets);
     clients = ClientStore(this.secrets);
@@ -69,6 +73,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final BuildConfig? _buildOverride;
   final SignInFlow Function(AppEnv env, ClientStore clients)? _flowFactory;
   final QrSignInFlow Function(String redirectUri, ClientStore clients, Devices devices)? _qrFlowFactory;
+
+  /// The organization switch's OAuth requests (metadata, token exchange).
+  final Fetch _fetch;
   final Map<String, OAuthSession> _sessions = {};
 
   /// The server the next sign-in uses: the package's own, unless another was
@@ -497,7 +504,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// Runs the browser sign-in against [env] (this build's server, unless
   /// another was chosen), finds the organization the user chose, and
   /// stores the account. Null on success.
-  Future<SignInFailure?> signIn() async {
+  Future<SignInFailure?> signIn({AppEnv? on}) async {
+    final env = on ?? this.env;
     final base = normalizeApiBase(env.apiBase);
     if (base == null) return SignInFailure.other;
     final flow =
@@ -654,6 +662,88 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await p.session.signOut();
     if (!accounts.any((a) => a.apiBase == p.apiBase)) await devices.ids.delete(p.apiBase);
   }
+
+  // --- Organization switching (agentconnect `mobile-devices-qr-login.md` §6).
+
+  /// The server [apiBase] as a sign-in choice: a known one, else one built
+  /// from the console its accounts came from.
+  AppEnv envForServer(String apiBase) => qrEnv(
+      apiBase, accounts.where((a) => a.apiBase == apiBase && a.consoleOrigin != null).firstOrNull?.consoleOrigin);
+
+  /// The live accounts on [apiBase], the open one first.
+  List<Account> _sourcesOn(String apiBase) {
+    final seen = <String>{};
+    return [
+      for (final a in [?current, ...accounts])
+        if (a.apiBase == apiBase && _sessions[a.id]?.ended == false && seen.add(a.id)) a,
+    ];
+  }
+
+  /// `GET /orgs` of each server with an account here (every membership, even
+  /// with an organization-bound token), through any live account there. Null
+  /// for a server that can't be asked.
+  Future<Map<String, List<Org>?>> memberOrgs() async {
+    final out = <String, List<Org>?>{};
+    Future<void> ask(String server) async {
+      out[server] = null;
+      for (final a in _sourcesOn(server)) {
+        try {
+          out[server] = await _withClient(a, (c) => c.orgs());
+          return;
+        } catch (_) {}
+      }
+    }
+
+    await Future.wait([for (final s in {for (final a in accounts) a.apiBase}) ask(s)]);
+    return out;
+  }
+
+  /// Opens [org] on [apiBase]: its account when signed in here, else a new
+  /// one from exchanging a device grant on that server (§6.2), stored and
+  /// registered like a sign-in. Null on success.
+  Future<OrgSwitchFailure?> switchToOrg(String apiBase, Org org) async {
+    final have = accounts.where((a) => a.sameOrg(apiBase, org.id)).firstOrNull;
+    if (have != null) {
+      await select(have);
+      return null;
+    }
+    final sources = _sourcesOn(apiBase);
+    if (sources.isEmpty) return OrgSwitchFailure.browser;
+    try {
+      if (!await supportsTokenExchange(sources.first.auth.issuer, fetch: _fetch)) return OrgSwitchFailure.browser;
+    } on NetworkException {
+      return OrgSwitchFailure.network;
+    }
+    var failure = OrgSwitchFailure.browser;
+    for (final src in sources) {
+      final rt = await _sessions[src.id]?.currentRefreshToken();
+      if (rt == null) continue;
+      final TokenSet t;
+      try {
+        // No scope: the new grant keeps the source's (view only stays view only).
+        t = await exchangeForOrg(src.auth.tokenEndpoint, src.auth.clientId, rt, org.id, fetch: _fetch);
+      } on NetworkException {
+        return OrgSwitchFailure.network;
+      } on OAuthError catch (e) {
+        failure = switchFailureOf(e);
+        // Another account here may be a device grant (one from an older build is not).
+        if (failure == OrgSwitchFailure.browser) continue;
+        return failure;
+      }
+      final id = '${DateTime.now().microsecondsSinceEpoch}';
+      final session = _session(id, src.auth, t);
+      await _store(apiBase, id, src.auth, session, Me(userId: src.userId, name: src.userName),
+          Org(id: t.orgId ?? org.id, name: t.orgName ?? org.name),
+          consoleOrigin: src.consoleOrigin);
+      final acc = current!;
+      deviceCheckIn = devices.checkInOne(acc, session).catchError((Object _) {});
+      return null;
+    }
+    return failure;
+  }
+
+  /// The browser sign-in on [apiBase]: where switching can't go without it.
+  Future<SignInFailure?> signInToServer(String apiBase) => signIn(on: envForServer(apiBase));
 
   Future<void> select(Account a) async {
     current = a;
