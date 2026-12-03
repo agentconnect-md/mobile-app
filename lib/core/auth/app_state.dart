@@ -432,10 +432,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Throttled; on the Mac too, which may run for days without a restart.
+    if (state == AppLifecycleState.resumed) _checkInDevices();
     // The Mac app keeps watching while its window is hidden or closed: the
     // menu bar item and notifications live on this stream.
     if (isMacOS) return;
-    if (state == AppLifecycleState.resumed) _checkInDevices();
     // Only in front is a conversation on screen being read.
     _inFront = state == AppLifecycleState.resumed;
     reads?.front = _inFront;
