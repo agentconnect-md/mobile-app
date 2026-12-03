@@ -49,6 +49,8 @@ abstract final class AppIcons {
   static IconData get expandMore => _sf ? CupertinoIcons.chevron_down : Icons.expand_more;
   static IconData get filterAltOutlined => _sf ? CupertinoIcons.line_horizontal_3_decrease_circle : Icons.filter_alt_outlined;
   static IconData get filterListOff => _sf ? CupertinoIcons.line_horizontal_3_decrease : Icons.filter_list_off;
+  static IconData get flashlightOff => _sf ? CupertinoIcons.bolt_slash : Icons.flashlight_off;
+  static IconData get flashlightOn => _sf ? CupertinoIcons.bolt_fill : Icons.flashlight_on;
   static IconData get folderOpenOutlined => _sf ? CupertinoIcons.folder_open : Icons.folder_open_outlined;
   static IconData get folderOutlined => _sf ? CupertinoIcons.folder : Icons.folder_outlined;
   static IconData get folderZipOutlined => _sf ? CupertinoIcons.archivebox : Icons.folder_zip_outlined;
@@ -87,6 +89,7 @@ abstract final class AppIcons {
   static IconData get pictureAsPdfOutlined => _sf ? CupertinoIcons.doc_richtext : Icons.picture_as_pdf_outlined;
   static IconData get playArrow => _sf ? CupertinoIcons.play_fill : Icons.play_arrow;
   static IconData get public => _sf ? CupertinoIcons.globe : Icons.public;
+  static IconData get qrCodeScanner => _sf ? CupertinoIcons.qrcode_viewfinder : Icons.qr_code_scanner;
   static IconData get radioButtonChecked => _sf ? CupertinoIcons.largecircle_fill_circle : Icons.radio_button_checked;
   static IconData get radioButtonOff => _sf ? CupertinoIcons.circle : Icons.radio_button_off;
   static IconData get radioButtonUnchecked => _sf ? CupertinoIcons.circle : Icons.radio_button_unchecked;

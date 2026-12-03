@@ -279,7 +279,7 @@
   },
   "toolOutputLabel": "Details",
   "deny": "Deny",
-  "signInIntro": "Sign in with your AgentConnect account in the browser and choose an organization. You can add more organizations later.",
+  "signInIntro": "Sign in with your AgentConnect account and choose an organization. You can add more organizations later.",
   "signIn": "Sign in",
   "errNoOrg": "Couldn't find the organization you chose. Try signing in again.",
   "signingIn": "Signing in…",
@@ -1687,5 +1687,94 @@
   "menuSwitchAppearance": "Switch Appearance",
   "menuWindow": "Window",
   "macAlertsUnsignedTitle": "macOS didn't allow notifications",
-  "macAlertsUnsignedBody": "It refused without asking you. Bring AgentConnect to the front and try again. If it keeps happening, this copy of the app may not be one macOS can identify (an unsigned build)."
+  "macAlertsUnsignedBody": "It refused without asking you. Bring AgentConnect to the front and try again. If it keeps happening, this copy of the app may not be one macOS can identify (an unsigned build).",
+  "signInWithBrowser": "Sign in with browser",
+  "signInWithQr": "Sign in with QR code",
+  "qrScanTitle": "Scan sign-in code",
+  "qrScanHint": "On your computer, open Profile → Devices → Add device and point the camera at the code.",
+  "qrTorchOn": "Turn on the flashlight",
+  "qrTorchOff": "Turn off the flashlight",
+  "qrCameraDenied": "Allow camera access in Settings, or sign in with the browser",
+  "qrCameraUnavailable": "The camera can't be used right now. Sign in with the browser instead.",
+  "qrServerTitle": "Sign in to the server at {host}?",
+  "@qrServerTitle": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "qrServerBody": "Continue only if your organization runs AgentConnect there.",
+  "qrContinue": "Continue",
+  "qrConnecting": "Connecting to {host}…",
+  "@qrConnecting": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "qrConfirmTitle": "Confirm on your computer",
+  "qrConfirmBody": "Your computer asks whether {device} may sign in. Choose Sign in there.",
+  "@qrConfirmBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "qrThisDevice": "this phone",
+  "qrReviewTitle": "Signed in to {org}",
+  "@qrReviewTitle": {
+    "placeholders": {
+      "org": {
+        "type": "String"
+      }
+    }
+  },
+  "qrReviewAs": "as {name}",
+  "@qrReviewAs": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "qrReviewServer": "on {host}",
+  "@qrReviewServer": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "qrReviewViewOnly": "View only: this sign-in can't make changes.",
+  "qrReviewHint": "If this isn't your account or organization, cancel and the sign-in is removed.",
+  "qrOpenOrg": "Open {org}",
+  "@qrOpenOrg": {
+    "placeholders": {
+      "org": {
+        "type": "String"
+      }
+    }
+  },
+  "qrScanAgain": "Scan again",
+  "qrClose": "Close",
+  "qrErrNotACode": "This is not a sign-in code",
+  "qrErrUpdateApp": "Update the app to use this code",
+  "qrErrNetwork": "Can't reach the server at {host}. Check your connection and try again.",
+  "@qrErrNetwork": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "qrErrUnsupported": "This server does not support QR sign-in yet",
+  "qrErrMismatch": "This code does not match its server",
+  "qrErrExpired": "This code has expired. Show a new code on your computer",
+  "qrErrUsed": "This code was already used. If that wasn't you, check Devices in your profile",
+  "qrErrDenied": "Sign-in was cancelled on your computer",
+  "qrErrNotMember": "You are no longer a member of that organization",
+  "qrErrRateLimited": "Too many sign-in attempts. Wait a minute and try again"
 }

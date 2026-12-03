@@ -235,14 +235,24 @@ class Native {
     return BuildConfig(env: env, debugMenu: debugMenu, alt: alt);
   }
 
-  /// The console link the app was launched with (once), else null.
-  static Future<String?> initialLink() async {
+  static Future<String?>? _initialLink;
+  static bool _initialTaken = false;
+
+  /// The link the app was launched with, once, to the first caller whose
+  /// [where] accepts it (QR sign-in links and console links have different
+  /// listeners); else null.
+  static Future<String?> initialLink({bool Function(String link)? where}) async {
     _wire();
-    try {
-      return await _ch.invokeMethod<String>('initialLink');
-    } catch (_) {
-      return null;
-    }
+    final link = await (_initialLink ??= () async {
+      try {
+        return await _ch.invokeMethod<String>('initialLink');
+      } catch (_) {
+        return null;
+      }
+    }());
+    if (link == null || _initialTaken || !(where?.call(link) ?? true)) return null;
+    _initialTaken = true;
+    return link;
   }
 
   /// Debug builds: the tab to start on (launch argument), else null.
@@ -359,6 +369,9 @@ class Native {
   /// The number on the app icon (0 removes it). iOS and the Mac set it at once;
   /// Android has no such call: the count rides on the next notification.
   static Future<void> setBadge(int count) => _try<void>('notifyBadge', count);
+
+  /// Phones: opens this app's page in the system settings (camera access).
+  static Future<void> openAppSettings() => _try<void>('appSettings');
 
   /// Phones: opens the system's notification settings for this app.
   static Future<void> openNotificationSettings() => _try<void>('notifySettings');

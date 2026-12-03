@@ -19,6 +19,7 @@ class AccountStore {
   static const _recentScopeKey = 'home.recentScope';
   static const _devEnvKey = 'developer.environment';
   static const _devCustomKey = 'developer.customEnvironment';
+  static const _qrServersKey = 'servers.qr.v1';
 
   Future<List<Account>> load() async {
     // API key accounts of earlier builds are no longer supported: remove the keys.
@@ -84,4 +85,19 @@ class AccountStore {
       _env((await SharedPreferences.getInstance()).getString(_devCustomKey));
 
   Future<void> setDeveloperCustomEnv(AppEnv? e) => _setEnv(_devCustomKey, e);
+
+  /// Servers first reached with a QR code, offered at sign-in (addresses only).
+  Future<List<AppEnv>> qrServers() async {
+    final raw = (await SharedPreferences.getInstance()).getString(_qrServersKey);
+    if (raw == null) return [];
+    try {
+      final l = jsonDecode(raw);
+      return l is List ? l.map(AppEnv.fromJson).whereType<AppEnv>().toList() : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> setQrServers(List<AppEnv> l) async =>
+      (await SharedPreferences.getInstance()).setString(_qrServersKey, jsonEncode([for (final e in l) e.toJson()]));
 }

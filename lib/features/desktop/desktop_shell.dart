@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/auth/native.dart';
+import '../../core/auth/qr_link.dart';
 import '../../core/desktop/attention.dart';
 import '../../core/desktop/presence.dart';
 import '../../core/share_links.dart';
@@ -50,7 +51,7 @@ class _DesktopShellState extends State<DesktopShell> {
     DesktopNav.current = nav;
     nav.addListener(_onNav);
     _links = Native.links.listen(_onLink);
-    Native.initialLink().then((l) {
+    Native.initialLink(where: (l) => !isQrLink(l)).then((l) {
       if (l != null) _onLink(l);
     });
     _opens = Native.opens.listen(_onOpen);

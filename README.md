@@ -444,6 +444,12 @@ sheet is titled "Developer" and also opens from a shake (iOS) and Settings > Dev
   `AC_CALLBACK_HOST`, so the https callback and universal links work for the package's own console only. The scheme
   is handed to `ASWebAuthenticationSession` and need not be registered in `Info.plist`. The server's console has to
   serve `/mobile/oauth/callback`, and that page's button has to open the scheme.
+- QR sign-in links: every build takes `agentconnect://link#…` (the one scheme of design decision 10.5) beside its
+  own callback scheme, on iOS, Android and the Mac. The Test package keeps `agentconnect-test` for its OAuth
+  callback, because the test console's callback page opens that scheme; moving it to `agentconnect` waits for that
+  page. `https://<console>/mobile/link` opens the app as a universal link / App Link once the console's
+  `apple-app-site-association` lists that path and its `assetlinks.json` names the package (Android: an
+  `autoVerify` filter for both consoles' `/mobile/link`).
 - Android registers both servers' schemes (`AC_URL_SCHEME`, `AC_ALT_URL_SCHEME`) and console hosts in the manifest
   (`build.gradle.kts` reads them from the same xcconfig), so a Production sign-in completes there too. A custom
   server on Android must use one of those two schemes: Android hands the app only schemes it registered.
@@ -476,6 +482,18 @@ sheet is titled "Developer" and also opens from a shake (iOS) and Settings > Dev
    device), then forgets that server's `installationId`. Remote steps are best effort; the local sign-out always
    completes. At start (and on resume, at most every 4 hours) the app reports its app and OS version with
    `PUT /me/devices/current`; an older server's 404 is ignored.
+
+8. **Sign in with QR code** (iOS and Android; agentconnect design `mobile-devices-qr-login.md` phase 2): below
+   Sign in with browser on the sign-in page and under Settings → Add organization. The camera (`mobile_scanner`,
+   ML Kit bundled on Android so no Google Play services are needed) reads the code the console shows under
+   Profile → Devices → Add device; the code names its server, so the "Server: …" line applies to browser sign-in
+   only. An unknown server is confirmed by name first; then the phone claims the code with a PKCE challenge, shows
+   "Confirm on your computer" while it polls, and names the organization and person before the account opens.
+   Opening a code's link (`https://<console>/mobile/link#…` from the system camera, `agentconnect://link#…` from
+   the console's fallback page) lands on the same screen, signed in or not; the Mac takes these links but has no
+   scanner. Each account remembers the console it came from (`consoleOrigin`), and a server first reached this way
+   joins the sign-in page's server list. Code: `lib/core/auth/qr_link.dart` (reading and trusting a code),
+   `device_link.dart` (claim and polling), `lib/features/auth/qr_sign_in.dart` (scanner and screens).
 
 Tokens, `client_id` and the per-server `installationId` (`device.installation.v1.<server>`, separate from push's
 per-account one) are in the Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`); PKCE verifier and
@@ -521,7 +539,7 @@ only through `TokenProvider`. Personal API key sign-in was removed (out of scope
 
 ## Dependencies
 Geist and Geist Mono fonts (`assets/fonts`, SIL Open Font License, `OFL-Geist.txt`): the design's typefaces.
-flutter_secure_storage (Keychain), local_auth (Face ID), shared_preferences (non-secret prefs: current account, alert toggle, read positions, Home's My chats | All),
+mobile_scanner (QR sign-in camera; on Android the bundled ML Kit barcode model), flutter_secure_storage (Keychain), local_auth (Face ID), shared_preferences (non-secret prefs: current account, alert toggle, read positions, Home's My chats | All),
 crypto (SHA-256 for PKCE). Android: `com.google.firebase:firebase-messaging` (native, no Flutter plugin) for server
 push; inert without a `google-services.json`, no Analytics. Notifications use the system APIs through the app's own native bridge
 (`UNUserNotificationCenter` on iOS and the Mac, `NotificationManagerCompat` on Android), not a plugin: the Mac already

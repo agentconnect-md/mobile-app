@@ -27,7 +27,7 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>Take a photo to send to an agent.</string>
+	<string>Take a photo to send to an agent, and scan sign-in codes.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose photos to send to an agent.</string>
 	<key>NSFaceIDUsageDescription</key>
@@ -64,6 +64,14 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>$(AC_URL_SCHEME)</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER).link</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>agentconnect</string>
 			</array>
 		</dict>
 	</array>

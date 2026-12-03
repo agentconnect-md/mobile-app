@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/auth/native.dart';
 import '../core/auth/app_state.dart';
+import '../core/auth/qr_link.dart';
 import '../core/share_links.dart';
 import 'agents/agents_screen.dart';
 import 'nav.dart';
@@ -68,7 +69,7 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     _links = Native.links.listen(_onLink);
-    Native.initialLink().then((l) {
+    Native.initialLink(where: (l) => !isQrLink(l)).then((l) {
       if (l != null) _onLink(l);
     });
     _opens = Native.opens.listen(_onOpen);

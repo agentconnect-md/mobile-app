@@ -268,8 +268,10 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterAppLifecycleDelegate,
   /// callback page in an ordinary browser tab). Hands it to the waiting
   /// sign-in (state is checked in Dart). Other links of the scheme go to Dart.
   private func openCustomScheme(_ url: URL) -> Bool {
+    // `agentconnect://link#…` (a QR sign-in link) on every build, whatever its own scheme.
+    let qrLink = url.scheme?.lowercased() == "agentconnect" && url.host == "link"
     let scheme = Self.plist("ACURLScheme")
-    guard !scheme.isEmpty, url.scheme?.lowercased() == scheme.lowercased() else { return false }
+    guard qrLink || (!scheme.isEmpty && url.scheme?.lowercased() == scheme.lowercased()) else { return false }
     if url.host == "oauth", url.path == "/callback" {
       if pending != nil {
         finish(url.absoluteString, error: nil)
@@ -279,6 +281,8 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterAppLifecycleDelegate,
       }
       return true
     }
+    // The app may be running in the menu bar with no window.
+    if qrLink { showWindow() }
     if dartReady {
       channel?.invokeMethod("link", arguments: url.absoluteString)
     } else {
