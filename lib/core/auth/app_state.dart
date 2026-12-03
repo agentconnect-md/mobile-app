@@ -60,8 +60,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final SignInFlow Function(AppEnv env, ClientStore clients)? _flowFactory;
   final Map<String, OAuthSession> _sessions = {};
 
-  /// The server the next sign-in uses: the package's own, unless the
-  /// developer menu chose another.
+  /// The server the next sign-in uses: the package's own, unless another was
+  /// chosen on the sign-in page (or in the developer menu).
   AppEnv env = AppEnv.placeholder;
 
   /// The package's own server (xcconfig).
@@ -71,7 +71,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool debugMenu = false;
   AppEnv? _altEnv;
 
-  /// Developer menu: the custom server last typed in.
+  /// The custom server last typed in (sign-in page or developer menu).
   AppEnv? customEnv;
   bool ready = false;
   List<Account> accounts = [];
@@ -126,7 +126,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// False when the current sign-in was granted without write access.
   bool get canWrite => _sessions[current?.id]?.canWrite ?? true;
 
-  /// Developer menu: the servers on offer, the package's own first.
+  /// The servers on offer at sign-in, the package's own first.
   List<AppEnv> get environments => [buildEnv, ?_altEnv, ?customEnv];
 
   /// The server [a] is signed in to, when it is one the app knows: its console
@@ -144,18 +144,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     return (a == null ? null : envOf(a)) ?? env;
   }
 
-  /// Developer menu: sign in to [e] from now on. Organizations already signed
-  /// in keep their own server.
+  /// Sign in to [e] from now on (every package: one Android app serves Test
+  /// and Production). Organizations already signed in keep their own server.
   Future<void> useEnvironment(AppEnv e) async {
-    if (!debugMenu || env.sameAs(e)) return;
+    if (env.sameAs(e)) return;
     env = e;
     notifyListeners();
     await store.setDeveloperEnv(e.sameAs(buildEnv) ? null : e);
   }
 
-  /// Developer menu: keep [e] as the custom server and sign in to it from now on.
+  /// Keep [e] as the custom server and sign in to it from now on.
   Future<void> useCustomEnvironment(AppEnv e) async {
-    if (!debugMenu) return;
     customEnv = e;
     env = e;
     notifyListeners();
@@ -169,7 +168,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     env = build.env;
     debugMenu = build.debugMenu;
     _altEnv = build.alt;
-    if (!debugMenu) return;
     try {
       customEnv = await store.developerCustomEnv();
       final chosen = await store.developerEnv();
@@ -275,7 +273,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final device = await Native.pushDevice();
     if (device == null) return;
     final live = _liveAccounts.map((a) => a.id).toSet();
-    await p.register((only ?? accounts).where((a) => live.contains(a.id)), device);
+    // Notifications may have been turned off while the token was fetched or
+    // a PUT was answered: register then stops and takes back what it did.
+    await p.register((only ?? accounts).where((a) => live.contains(a.id)), device, wanted: () => alerts);
     await _pushStateToNative();
     presence?.alertsChanged();
     notifyListeners();
@@ -449,8 +449,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Runs the browser sign-in against [env] (this build's server, unless the
-  /// developer menu chose another), finds the organization the user chose, and
+  /// Runs the browser sign-in against [env] (this build's server, unless
+  /// another was chosen), finds the organization the user chose, and
   /// stores the account. Null on success.
   Future<SignInFailure?> signIn() async {
     final base = normalizeApiBase(env.apiBase);

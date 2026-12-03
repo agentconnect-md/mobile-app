@@ -23,22 +23,17 @@ fun readXcconfig(): Map<String, String> {
 val acEnv = readXcconfig()
 fun ac(key: String, fallback: String) = acEnv[key]?.takeIf { it.isNotEmpty() } ?: fallback
 
-// The package follows the environment the build is made for: Production is
-// md.agentconnect.app, every other environment (Test) md.agentconnect.app.test.
-// AC_ANDROID_APPLICATION_ID in the xcconfig overrides it (a self-hosted build).
-val acApplicationId = ac(
-    "AC_ANDROID_APPLICATION_ID",
-    if (ac("AC_ENV_NAME", "Test").equals("Production", ignoreCase = true)) "md.agentconnect.app"
-    else "md.agentconnect.app.test",
-)
+// One Android app for every environment (Test and Production servers are
+// chosen at sign-in), so one package and one Firebase project.
+val acApplicationId = "md.agentconnect.app"
 
-// Firebase (server push) from the environment's google-services.json, which is
-// never committed: the path in AC_GOOGLE_SERVICES_JSON (CI writes it there from
-// a secret), else android/app/google-services.json for a local build. Read here
+// Firebase (server push) from google-services.json, which is never committed:
+// the path in AC_GOOGLE_SERVICES_JSON (CI writes it there from a secret), else
+// android/app/google-services.json for a local build. Read here
 // rather than with the google-services Gradle plugin so a build without the file
 // still works: Firebase is then not set up and the app keeps its local
-// notifications. Only the client for this package is used, so a Production file
-// in a Test build is ignored (with a warning) rather than half-working.
+// notifications. Only the client for this package is used: a file for another
+// package is ignored (with a warning) rather than half-working.
 fun firebaseValues(packageName: String): Map<String, String> {
     val path = System.getenv("AC_GOOGLE_SERVICES_JSON")?.takeIf { it.isNotBlank() }
     val f = if (path != null) file(path) else file("google-services.json")
@@ -84,7 +79,7 @@ android {
     }
 
     defaultConfig {
-        // Per environment, see acApplicationId. The Kotlin namespace stays com.yulong.agentconnect.
+        // The Kotlin namespace stays com.yulong.agentconnect.
         applicationId = acApplicationId
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -105,6 +100,19 @@ android {
         resValue("string", "ac_url_scheme", ac("AC_URL_SCHEME", "agentconnect-test"))
         manifestPlaceholders["acUrlScheme"] = ac("AC_URL_SCHEME", "agentconnect-test")
         manifestPlaceholders["acCallbackHost"] = ac("AC_CALLBACK_HOST", "console.example.test")
+        // The second server offered at sign-in (Production in the Test xcconfig):
+        // its callback scheme and console links reach the app too. Without one,
+        // the placeholders repeat the package's own.
+        resValue("string", "ac_alt_name", ac("AC_ALT_ENV_NAME", ""))
+        resValue("string", "ac_alt_api_host", ac("AC_ALT_API_HOST", ""))
+        resValue("string", "ac_alt_api_path", ac("AC_ALT_API_PATH", "/v1"))
+        resValue("string", "ac_alt_callback_host", ac("AC_ALT_CALLBACK_HOST", ""))
+        resValue("string", "ac_alt_url_scheme", ac("AC_ALT_URL_SCHEME", ""))
+        val hasAlt = ac("AC_ALT_API_HOST", "").isNotEmpty() && ac("AC_ALT_CALLBACK_HOST", "").isNotEmpty()
+        manifestPlaceholders["acAltUrlScheme"] =
+            if (hasAlt) ac("AC_ALT_URL_SCHEME", ac("AC_URL_SCHEME", "agentconnect-test")) else ac("AC_URL_SCHEME", "agentconnect-test")
+        manifestPlaceholders["acAltCallbackHost"] =
+            if (hasAlt) ac("AC_ALT_CALLBACK_HOST", "") else ac("AC_CALLBACK_HOST", "console.example.test")
         for ((name, value) in firebaseValues(acApplicationId)) resValue("string", name, value)
     }
 

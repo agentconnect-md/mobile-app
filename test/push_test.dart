@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -27,7 +28,7 @@ class _Tokens implements TokenProvider {
 const _device = PushDevice(
   provider: 'fcm',
   platform: 'android',
-  appId: 'md.agentconnect.app.test',
+  appId: 'md.agentconnect.app',
   token: 'fcm-token-1',
   appVersion: '1.0.0',
 );
@@ -44,6 +45,9 @@ class _Server {
   final deleteStatus = <String, int>{};
   final attention = <String, Object?>{};
 
+  /// When set, a PUT is answered only once this completes.
+  Completer<void>? putGate;
+
   Future<void> start() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((req) async {
@@ -54,6 +58,7 @@ class _Server {
       final org = segs.length > 2 ? segs[2] : '';
       final res = req.response..headers.contentType = ContentType.json;
       if (segs.contains('push-devices') && req.method == 'PUT') {
+        await putGate?.future;
         res.statusCode = putStatus[org] ?? 200;
         if (res.statusCode == 200) {
           res.write(jsonEncode({
@@ -101,14 +106,14 @@ void main() {
       final d = PushDevice.from({
         'provider': 'fcm',
         'platform': 'android',
-        'appId': 'md.agentconnect.app.test',
+        'appId': 'md.agentconnect.app',
         'token': 'abc',
         'appVersion': '1.2.3',
       })!;
       expect(d.body(), {
         'provider': 'fcm',
         'platform': 'android',
-        'appId': 'md.agentconnect.app.test',
+        'appId': 'md.agentconnect.app',
         'token': 'abc',
         'appVersion': '1.2.3',
       });
@@ -257,7 +262,7 @@ void main() {
       expect(puts[0].body, {
         'provider': 'fcm',
         'platform': 'android',
-        'appId': 'md.agentconnect.app.test',
+        'appId': 'md.agentconnect.app',
         'token': 'fcm-token-1',
         'appVersion': '1.0.0',
       });
@@ -309,6 +314,35 @@ void main() {
       await push.retryPending([a1, a2]);
       expect(server.requests.map((r) => (r.method, r.path)), [('DELETE', '/v1/orgs/org-2/me/push-devices/$id2')]);
       expect(push.recordOf('acc2')!.pendingDelete, isFalse);
+    });
+
+    test('turned off while the first PUT is waiting: the registration is taken back', () async {
+      var on = true;
+      server.putGate = Completer<void>();
+      final registering = push.register([a1], _device, wanted: () => on);
+      // The PUT is on its way, not answered.
+      while (!server.requests.any((r) => r.method == 'PUT')) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      on = false;
+      final removing = push.unregister([a1]);
+      server.putGate!.complete();
+      await registering;
+      await removing;
+      final id = push.recordOf('acc1')!.installationId;
+      final sent = server.requests.map((r) => (r.method, r.path)).toList();
+      // The PUT, then its removal (the queued turn-off DELETEs again: harmless).
+      expect(sent.first, ('PUT', '/v1/orgs/org-1/me/push-devices/$id'));
+      expect(sent.skip(1), everyElement(('DELETE', '/v1/orgs/org-1/me/push-devices/$id')));
+      expect(sent.length, greaterThan(1));
+      expect(push.direct('acc1'), isFalse);
+      expect(push.recordOf('acc1')!.pendingDelete, isFalse);
+    });
+
+    test('turned off before the token came: nothing is registered', () async {
+      await push.register([a1], _device, wanted: () => false);
+      expect(server.requests, isEmpty);
+      expect(push.recordOf('acc1'), isNull);
     });
 
     test('sign-out: DELETE and forget the installation id', () async {

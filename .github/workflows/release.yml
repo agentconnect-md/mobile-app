@@ -77,12 +77,11 @@ jobs:
       - run: flutter --no-version-check pub get
       - run: flutter --no-version-check gen-l10n
 
-      # Server push: the environment's google-services.json from a secret
-      # (never committed). Without it the build has no push.
+      # Server push: google-services.json from a secret (never committed).
+      # Without it the build has no push.
       - name: Firebase config
         env:
-          ANDROID_GOOGLE_SERVICES_TEST_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_TEST_BASE64 }}
-          ANDROID_GOOGLE_SERVICES_PRODUCTION_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_PRODUCTION_BASE64 }}
+          ANDROID_GOOGLE_SERVICES_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_BASE64 }}
         run: scripts/android-firebase.sh
       - name: Build APK and AAB
         env:

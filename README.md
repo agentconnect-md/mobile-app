@@ -400,9 +400,10 @@ hour as `yyMMddHH` (it must be higher than the last upload of that version).
   `agentconnect-X.Y.Z-test.apk`); remove it when the secrets hold the production upload key.
 - The secrets currently hold a **test-environment key** (alias `test`, SHA-256 `45:71:60:A8:…:25:98`), so test
   builds update each other in place. Keep the `.jks` and its password outside the repository.
-- Server push: the Android debug build and the release take the environment's `google-services.json` from the
-  secret `ANDROID_GOOGLE_SERVICES_TEST_BASE64` / `ANDROID_GOOGLE_SERVICES_PRODUCTION_BASE64` (see "Push setup"); a
-  run without it builds without push and says so in a notice.
+- Server push: the Android debug build and the release take `google-services.json` from the secret
+  `ANDROID_GOOGLE_SERVICES_BASE64` (see "Push setup"); a run without it builds without push and says so in a notice.
+- Test and production Android builds are one package (`md.agentconnect.app`), so they must be signed with the same
+  key to install over each other (see "Push setup").
 - Flutter is pinned to 3.47.9 in both workflows.
 
 ## Environment and sign-in setup
@@ -427,10 +428,11 @@ A production package gets its own xcconfig with the production hosts and `AC_URL
   `agentconnect-test://oauth/callback?code=&state=` is handed to the waiting sign-in, with the same `state` check.
 - Deployment target iOS 17.4 (`ASWebAuthenticationSession` https callbacks).
 
-### Developer menu (packages for testers)
-With `AC_DEBUG_MENU = YES` in the xcconfig (as in this Test package), shaking the phone opens a "Developer" sheet;
-Settings > Developer > Server and the "Server: …" line under the Sign in button open the same sheet. A package
-for the App Store sets `AC_DEBUG_MENU = NO`: the app then has none of it and ignores a choice stored earlier.
+### Choosing the server (every package) and the developer menu (packages for testers)
+The "Server: …" line under the Sign in button opens a "Server" sheet in **every** package (one Android app serves
+the Test and Production servers). With `AC_DEBUG_MENU = YES` in the xcconfig (as in this Test package), the same
+sheet is titled "Developer" and also opens from a shake (iOS) and Settings > Developer > Server; a package with
+`AC_DEBUG_MENU = NO` has neither of those. The package's own server stays the default.
 - It chooses the server the **next sign-in** uses: the package's own, the second server the xcconfig names
   (`AC_ALT_ENV_NAME`, `AC_ALT_API_HOST`, `AC_ALT_API_PATH`, `AC_ALT_CALLBACK_HOST`, `AC_ALT_URL_SCHEME`; Production
   here), or a custom one (API address, console host, URL scheme). The choice is kept across launches
@@ -442,6 +444,9 @@ for the App Store sets `AC_DEBUG_MENU = NO`: the app then has none of it and ign
   `AC_CALLBACK_HOST`, so the https callback and universal links work for the package's own console only. The scheme
   is handed to `ASWebAuthenticationSession` and need not be registered in `Info.plist`. The server's console has to
   serve `/mobile/oauth/callback`, and that page's button has to open the scheme.
+- Android registers both servers' schemes (`AC_URL_SCHEME`, `AC_ALT_URL_SCHEME`) and console hosts in the manifest
+  (`build.gradle.kts` reads them from the same xcconfig), so a Production sign-in completes there too. A custom
+  server on Android must use one of those two schemes: Android hands the app only schemes it registered.
 - Measured 2026-11-20: `api.agentconnect.md` answers the API, but `app.agentconnect.md/mobile/oauth/callback` is
   "Not found", so a Production sign-in cannot finish until the console there serves the callback page.
 - The shake is seen in `UIWindow.motionEnded` (`ios/Runner/AppDelegate.swift`); it does not reach the app delegate.
@@ -469,24 +474,26 @@ token provider, `native.dart` + `ios/Runner/AppDelegate.swift` sheet/callback br
 only through `TokenProvider`. Personal API key sign-in was removed (out of scope).
 
 ## Push setup (Android)
-- **Packages.** The Android package follows the environment the build is made for: `md.agentconnect.app.test` for
-  Test (`AC_ENV_NAME = Test`, this repository's `Environment.xcconfig`) and `md.agentconnect.app` for Production
-  (`AC_ENV_NAME = Production`). `AC_ANDROID_APPLICATION_ID` in the xcconfig overrides it (a self-hosted build).
-  The Kotlin namespace stays `com.yulong.agentconnect`. Builds before this change were `com.yulong.agentconnect`:
-  they do not update in place, so testers install the new app once (and sign in again). App Links
-  (`assetlinks.json` on the console) must name the new package. The iOS bundle id is unchanged.
-- **Firebase.** One Firebase project per environment (Test, Production), each with an Android app for that
-  environment's package. Its `google-services.json` is **never committed** (the repository is public). CI and
-  releases take it from repository secrets holding the file base64-encoded:
-  `ANDROID_GOOGLE_SERVICES_TEST_BASE64` and `ANDROID_GOOGLE_SERVICES_PRODUCTION_BASE64`
-  (`base64 -w0 google-services.json`). `scripts/android-firebase.sh` picks the one for the xcconfig's `AC_ENV_NAME`,
-  writes it to the runner's temp directory and points `AC_GOOGLE_SERVICES_JSON` at it; the job removes it at the
-  end. For a local build, put the file at `android/app/google-services.json` (git-ignored) or set
-  `AC_GOOGLE_SERVICES_JSON`. `android/app/build.gradle.kts` reads the file itself (no google-services Gradle
-  plugin) and uses only the client for the package being built; without a file, or with one for another package,
-  the build works and has no push (Gradle prints a warning).
-- **Server.** The environment's Control Plane needs push `direct` with that Firebase project's service account and
-  the package listed (design §7). Until then it answers `delivery: off` and the app stays on local notifications.
+- **One app.** Every Android build is the package `md.agentconnect.app`, whatever server it was built for: the Test
+  and Production servers are chosen on the sign-in page (see "Choosing the server"), so one installed app serves
+  both. The Kotlin namespace stays `com.yulong.agentconnect`. Builds before this change were
+  `com.yulong.agentconnect`: they do not update in place, so testers install the new app once (and sign in again).
+  App Links (`assetlinks.json` on each console) must name `md.agentconnect.app`. The iOS bundle id is unchanged.
+- **One signing key.** Because test and production builds are the same package, Android installs one over the
+  other only when both are signed with the same key. The release secrets (`ANDROID_KEYSTORE_*`, see "CI and
+  releases") currently hold a test key: when they move to the production upload key, every build from then on must
+  use it, and phones with a test-key build must uninstall it once.
+- **Firebase.** One Firebase project (`agentconnect-prod`) with the Android app `md.agentconnect.app`. Its
+  `google-services.json` is **never committed** (the repository is public). CI and releases take it from the
+  repository secret `ANDROID_GOOGLE_SERVICES_BASE64` (the file base64-encoded, `base64 -w0 google-services.json`):
+  `scripts/android-firebase.sh` writes it to the runner's temp directory, points `AC_GOOGLE_SERVICES_JSON` at it,
+  and the job removes it at the end. For a local build, put the file at `android/app/google-services.json`
+  (git-ignored) or set `AC_GOOGLE_SERVICES_JSON`. `android/app/build.gradle.kts` reads the file itself (no
+  google-services Gradle plugin) and uses only the client for `md.agentconnect.app`; without a file, or with one
+  for another package, the build works and has no push (Gradle prints a warning).
+- **Servers.** Each Control Plane that should push needs push `direct` with that Firebase project's service
+  account and `md.agentconnect.app` listed (design §7). Each account registers with the server it signed in to;
+  a server that is not configured answers `delivery: off` and that organization stays on local notifications.
 
 ## Architecture
 - `lib/core/api`: thin hand-written REST client (`dart:io`; not generated from OpenAPI), models, approvals. Never logs URLs, headers or bodies.

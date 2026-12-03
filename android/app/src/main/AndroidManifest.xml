@@ -35,6 +35,8 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="${acUrlScheme}" android:host="oauth" android:path="/callback"/>
+                <!-- The second server offered at sign-in (Production in the Test xcconfig). -->
+                <data android:scheme="${acAltUrlScheme}" android:host="oauth" android:path="/callback"/>
             </intent-filter>
             <!-- Console session links (https://<console>/<org>/sessions/<id>…) open here.
                  Verified App Links need the console to serve /.well-known/assetlinks.json
@@ -44,6 +46,7 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https" android:host="${acCallbackHost}" android:pathPattern="/.*/sessions/.*"/>
+                <data android:scheme="https" android:host="${acAltCallbackHost}" android:pathPattern="/.*/sessions/.*"/>
             </intent-filter>
         </activity>
         <!-- Server push (Firebase Cloud Messaging; see Push.kt). Firebase is set up

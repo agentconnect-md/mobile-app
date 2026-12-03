@@ -71,17 +71,18 @@ class AppEnv {
   }
 }
 
-/// What the package was built with: its own server and, in packages for
-/// testers (xcconfig `AC_DEBUG_MENU`), the developer menu and a second server
-/// it offers.
+/// What the package was built with: its own server, a second server it
+/// offers at sign-in (when the xcconfig names one), and, in packages for
+/// testers (xcconfig `AC_DEBUG_MENU`), the developer menu.
 class BuildConfig {
   const BuildConfig({required this.env, this.debugMenu = false, this.alt});
   final AppEnv env;
 
-  /// The package has the developer menu: the server of the next sign-in can be chosen.
+  /// The package has the developer menu (shake, Settings > Developer). The
+  /// server of the next sign-in can be chosen in every package.
   final bool debugMenu;
 
-  /// The second server the developer menu offers, when the package names one.
+  /// The second server offered at sign-in, when the package names one.
   final AppEnv? alt;
 }
 
@@ -220,7 +221,9 @@ class Native {
     final debugMenu = v('debugMenu', 'NO').toUpperCase() == 'YES';
     AppEnv? alt;
     final altApi = v('altApiHost', ''), altHost = v('altCallbackHost', '');
-    if (debugMenu && altApi.isNotEmpty && altHost.isNotEmpty) {
+    // Offered at sign-in in every package (one app serves Test and
+    // Production); the developer menu only adds the shake and Settings entry.
+    if (altApi.isNotEmpty && altHost.isNotEmpty) {
       alt = AppEnv(
         name: v('altName', altApi),
         apiBase: 'https://$altApi${v('altApiPath', '/v1')}',

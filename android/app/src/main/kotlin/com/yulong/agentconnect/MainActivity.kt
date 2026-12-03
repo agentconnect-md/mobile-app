@@ -66,6 +66,12 @@ class MainActivity : FlutterFragmentActivity() {
                         "callbackHost" to getString(R.string.ac_callback_host),
                         "callbackPath" to getString(R.string.ac_callback_path),
                         "urlScheme" to getString(R.string.ac_url_scheme),
+                        // The second server offered at sign-in (empty: none).
+                        "altName" to getString(R.string.ac_alt_name),
+                        "altApiHost" to getString(R.string.ac_alt_api_host),
+                        "altApiPath" to getString(R.string.ac_alt_api_path),
+                        "altCallbackHost" to getString(R.string.ac_alt_callback_host),
+                        "altUrlScheme" to getString(R.string.ac_alt_url_scheme),
                     )
                 )
                 "authenticate" -> {
@@ -205,7 +211,8 @@ class MainActivity : FlutterFragmentActivity() {
         if (intent?.action != Intent.ACTION_VIEW) return null
         val data = intent.data ?: return null
         if (!data.scheme.equals("https", ignoreCase = true)) return null
-        if (!data.host.equals(getString(R.string.ac_callback_host), ignoreCase = true)) return null
+        val hosts = listOf(getString(R.string.ac_callback_host), getString(R.string.ac_alt_callback_host))
+        if (hosts.none { it.isNotEmpty() && data.host.equals(it, ignoreCase = true) }) return null
         val segs = data.pathSegments
         if (segs.size != 3 || segs[1] != "sessions") return null
         return data.toString()
@@ -214,8 +221,8 @@ class MainActivity : FlutterFragmentActivity() {
     /** `<scheme>://oauth/callback?...`: hand it to the waiting sign-in (state is checked in Dart). */
     private fun handleCallback(intent: Intent?) {
         val data = intent?.data ?: return
-        val scheme = getString(R.string.ac_url_scheme)
-        if (!data.scheme.equals(scheme, ignoreCase = true)) return
+        val schemes = listOf(getString(R.string.ac_url_scheme), getString(R.string.ac_alt_url_scheme))
+        if (schemes.none { it.isNotEmpty() && data.scheme.equals(it, ignoreCase = true) }) return
         intent.data = null
         if (data.host == "oauth" && data.path == "/callback") {
             if (pending != null) finish(data.toString(), null)

@@ -260,35 +260,63 @@ class PushClient extends ChangeNotifier {
     await secrets.write(_key(accountId), r.encode());
   }
 
+  /// Registrations and removals run one at a time, in the order asked, so a
+  /// removal never overtakes a registration still waiting for its answer.
+  Future<void> _last = Future<void>.value();
+
+  Future<void> _serial(Future<void> Function() op) {
+    final next = _last.then((_) => op()).catchError((Object _) {});
+    _last = next;
+    return next;
+  }
+
   /// `PUT …/me/push-devices/:installationId` for each of [accounts] with
   /// [device]'s token. Every PUT is answered on its own; a failure leaves the
-  /// others alone.
-  Future<void> register(Iterable<Account> accounts, PushDevice device) async {
-    for (final a in accounts.toList()) {
-      final before = _records[a.id];
-      final record = before ?? PushRecord(installationId: newInstallationId(random));
-      PushDelivery delivery;
-      try {
-        final answer = await withClient(a, (c) => c.registerPushDevice(a.orgId, record.installationId, device.body()));
-        delivery = deliveryOf(answer);
-      } catch (e) {
-        delivery = deliveryAfterError(e, record.delivery);
+  /// others alone. [wanted] is asked again before and after each PUT:
+  /// notifications turned off meanwhile stop the rest, and a registration that
+  /// completed after that is removed at once.
+  Future<void> register(Iterable<Account> accounts, PushDevice device, {bool Function()? wanted}) {
+    final list = accounts.toList();
+    bool stillWanted() => wanted?.call() ?? true;
+    return _serial(() async {
+      for (final a in list) {
+        if (!stillWanted()) break;
+        final record = _records[a.id] ?? PushRecord(installationId: newInstallationId(random));
+        // Kept before asking, so a removal (now or after a crash) finds it.
+        await _save(a.id, record);
+        PushDelivery delivery;
+        try {
+          final answer = await withClient(a, (c) => c.registerPushDevice(a.orgId, record.installationId, device.body()));
+          delivery = deliveryOf(answer);
+        } catch (e) {
+          delivery = deliveryAfterError(e, record.delivery);
+        }
+        if (!stillWanted()) {
+          await _remove(a, record);
+          break;
+        }
+        await _save(a.id, record.copyWith(delivery: delivery, pendingDelete: false));
       }
-      await _save(a.id, record.copyWith(delivery: delivery, pendingDelete: false));
-    }
-    notifyListeners();
+      notifyListeners();
+    });
   }
 
   /// Notifications turned off: `DELETE` every registration, so the servers
   /// stop pushing. One that fails is tried again by [retryPending].
-  Future<void> unregister(Iterable<Account> accounts) async {
-    for (final a in accounts.toList()) {
-      final r = _records[a.id];
-      if (r == null) continue;
-      final ok = await _delete(a, r.installationId);
-      await _save(a.id, r.copyWith(delivery: PushDelivery.unknown, pendingDelete: !ok));
-    }
-    notifyListeners();
+  Future<void> unregister(Iterable<Account> accounts) {
+    final list = accounts.toList();
+    return _serial(() async {
+      for (final a in list) {
+        final r = _records[a.id];
+        if (r != null) await _remove(a, r);
+      }
+      notifyListeners();
+    });
+  }
+
+  Future<void> _remove(Account a, PushRecord r) async {
+    final ok = await _delete(a, r.installationId);
+    await _save(a.id, r.copyWith(delivery: PushDelivery.unknown, pendingDelete: !ok));
   }
 
   /// DELETEs that did not get through earlier (notifications are off).
@@ -301,12 +329,12 @@ class PushClient extends ChangeNotifier {
   /// Sign-out of [account]: `DELETE` while its token still works, then forget
   /// the installation id. A DELETE that fails is covered on the server by the
   /// grant's revocation.
-  Future<void> forget(Account account) async {
-    final r = _records.remove(account.id);
-    await secrets.delete(_key(account.id));
-    if (r != null) await _delete(account, r.installationId);
-    notifyListeners();
-  }
+  Future<void> forget(Account account) => _serial(() async {
+        final r = _records.remove(account.id);
+        await secrets.delete(_key(account.id));
+        if (r != null) await _delete(account, r.installationId);
+        notifyListeners();
+      });
 
   Future<bool> _delete(Account a, String installationId) async {
     try {
