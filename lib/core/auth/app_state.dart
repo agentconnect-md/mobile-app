@@ -344,7 +344,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   void _disposeOrg() {
     presence?.attach(null, null);
     reads?.removeListener(_pushReading);
-    _pushReading();
     orgData?.dispose();
     approvals?.dispose();
     previews?.dispose();
@@ -353,6 +352,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     approvals = null;
     previews = null;
     reads = null;
+    _pushReading();
   }
 
   void _windowFront() => reads?.front = Native.windowFront.value;
