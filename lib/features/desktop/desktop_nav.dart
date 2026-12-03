@@ -12,8 +12,11 @@ import 'session_panel.dart';
 /// What the detail side of a split shows: one page, with a navigator of its
 /// own for what that page pushes (a thread, a file).
 class DetailPage {
-  DetailPage(this.page, {this.sessionIds = const {}, this.agentId});
+  DetailPage(this.page, {this.sessionIds = const {}, this.agentId, this.newChat = false});
   final Widget page;
+
+  /// A chat started here, which has no session yet.
+  final bool newChat;
 
   /// The sessions of the conversation shown, to mark its row in the list.
   final Set<String> sessionIds;
@@ -80,13 +83,14 @@ class DesktopNav extends ChangeNotifier {
       );
 
   void showNewChat(Agent a, {String? firstMessage, String? conversationId}) =>
-      _showSession(NewChatScreen(agent: a, firstMessage: firstMessage, conversationId: conversationId));
+      _showSession(NewChatScreen(agent: a, firstMessage: firstMessage, conversationId: conversationId),
+          newChat: true);
 
   /// A console session link: loads the session, then shows it.
   void showLink(ConsoleLink link) => _showSession(linkedSession(link), sessionIds: {link.sessionId});
 
-  void _showSession(Widget page, {Set<String> sessionIds = const {}}) {
-    final d = _sessionsDetail = DetailPage(page, sessionIds: sessionIds);
+  void _showSession(Widget page, {Set<String> sessionIds = const {}, bool newChat = false}) {
+    final d = _sessionsDetail = DetailPage(page, sessionIds: sessionIds, newChat: newChat);
     panel.attach(d.navKey);
     _tab = sessions;
     notifyListeners();
@@ -116,6 +120,9 @@ class DesktopNav extends ChangeNotifier {
   /// The sessions being read: the conversation shown, while Sessions is the
   /// destination on screen.
   Set<String> get reading => _tab == sessions ? (_sessionsDetail?.sessionIds ?? const {}) : const {};
+
+  /// A new chat is shown beside the list, while Sessions is the destination on screen.
+  bool get readingNewChat => _tab == sessions && (_sessionsDetail?.newChat ?? false);
 
   /// Back (⌘[): pops what the shown destination last pushed (for a
   /// conversation: its column, then the side panel's tab), then from a

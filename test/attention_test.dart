@@ -10,9 +10,15 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// A conversation of the person's own unless [mine] is false.
 WatchedConversation conv(String id, ActivityState state,
-        {String agent = 'deploy-bot', String? title, bool mine = true}) =>
+        {String agent = 'deploy-bot', String? title, bool mine = true, bool unread = false}) =>
     WatchedConversation(
-        sessionId: id, sessionIds: {id}, state: state, agentName: agent, title: title ?? 'Chat $id', mine: mine);
+        sessionId: id,
+        sessionIds: {id},
+        state: state,
+        agentName: agent,
+        title: title ?? 'Chat $id',
+        mine: mine,
+        unread: unread);
 
 WatchedApproval approval(String id, String session, {String agent = 'deploy-bot'}) =>
     WatchedApproval(id: id, sessionId: session, agentName: agent, title: 'Chat $session');
@@ -32,10 +38,12 @@ class _NoTokens implements TokenProvider {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
-/// The shared org lists with only recent conversations filled in.
+/// The shared org lists with only recent conversations and My chats filled in.
 class _Lists extends OrgData {
-  _Lists(List<Conversation> conversations) : super(ApiClient('https://api.example.test/v1', _NoTokens()), 'o1', null) {
+  _Lists(List<Conversation> conversations, {List<Conversation>? mine})
+      : super(ApiClient('https://api.example.test/v1', _NoTokens()), 'o1', null, userId: 'me') {
     recent = conversations;
+    myChats = mine ?? const [];
   }
 }
 
@@ -151,45 +159,82 @@ void main() {
       expect(notices, hasLength(1));
     });
 
-    test('a running conversation that finishes is announced; other ways to idle are not', () {
+    test('one of my chats turning unread is announced once; running to idle is not news by itself', () {
       final w = AttentionWatcher(hold: Duration.zero);
-      w.advance(state(conversations: [conv('run', working), conv('ask', awaiting), conv('quiet', idle)]), now: at(0));
+      w.advance(state(conversations: [conv('run', working), conv('done', working), conv('old', idle, unread: true)]),
+          now: at(0));
+      // "run" finished but the member read it meanwhile (on the web): nothing.
+      // "done" replied while nobody had it open: unread, announced. "old" was
+      // already unread when watching started: not news.
       final notices = w.advance(
-          state(conversations: [conv('run', idle), conv('ask', idle), conv('quiet', working)]),
+          state(conversations: [conv('run', idle), conv('done', idle, unread: true), conv('old', idle, unread: true)]),
           now: at(5));
-      expect(notices.map((n) => (n.kind, n.sessionId)), [(NoticeKind.finished, 'run')]);
-      expect(w.advance(state(conversations: [conv('run', idle), conv('ask', idle), conv('quiet', working)]), now: at(6)),
-          isEmpty);
+      expect(notices.map((n) => (n.kind, n.sessionId, n.id)), [(NoticeKind.finished, 'done', 'conv:done')]);
+      expect(
+          w.advance(state(conversations: [conv('run', idle), conv('done', idle, unread: true)]), now: at(6)), isEmpty);
+      // Read, then a later reply: announced again (it replaces the first one).
+      w.advance(state(conversations: [conv('done', idle)]), now: at(7));
+      expect(w.advance(state(conversations: [conv('done', idle, unread: true)]), now: at(8)).single.id, 'conv:done');
     });
 
-    test("only the person's own conversations are announced when they finish", () {
+    test("only the member's own chats are announced when they turn unread", () {
       final w = AttentionWatcher(hold: Duration.zero);
       w.advance(
           state(conversations: [conv('review', working, mine: false), conv('ask', working, mine: false)]),
           now: at(0));
-      // Somebody else's run ends: nothing. It starts waiting: that still needs a person.
+      // Somebody else's chat turns unread: nothing. It starts waiting: that still needs a person.
       final notices = w.advance(
-          state(conversations: [conv('review', idle, mine: false), conv('ask', awaiting, mine: false)]),
+          state(conversations: [
+            conv('review', idle, mine: false, unread: true),
+            conv('ask', awaiting, mine: false),
+          ]),
           now: at(5));
       expect(notices.map((n) => (n.kind, n.sessionId)), [(NoticeKind.waiting, 'ask')]);
     });
 
-    test("a conversation is the person's own when they started it or wrote in it here", () {
-      Conversation c(String id, {String? by}) => Conversation(key: id, platform: 'webchat', sessions: [
+    test('a conversation that turns read (here or on the web) has its notification taken back', () {
+      final w = AttentionWatcher(hold: Duration.zero);
+      w.advance(state(conversations: [conv('a', idle), conv('b', idle)]), now: at(0));
+      w.advance(state(conversations: [conv('a', idle, unread: true), conv('b', idle, unread: true)]), now: at(1));
+      expect(w.cleared, isEmpty);
+      w.advance(state(conversations: [conv('a', idle), conv('b', idle, unread: true)]), now: at(2));
+      expect(w.cleared, ['a']);
+      // Said once.
+      w.advance(state(conversations: [conv('a', idle), conv('b', idle, unread: true)]), now: at(3));
+      expect(w.cleared, isEmpty);
+    });
+
+    test('a new chat that is already unread counts as turning unread', () {
+      final w = AttentionWatcher(hold: Duration.zero);
+      w.advance(state(), now: at(0));
+      expect(w.advance(state(conversations: [conv('new', idle, unread: true)]), now: at(1)).single.kind,
+          NoticeKind.finished);
+    });
+
+    test('My chats are the member\'s own; unread follows the read state, and the badge counts them', () {
+      Conversation c(String id, {String? by, bool unread = false}) =>
+          Conversation(key: id, platform: 'webchat', sessions: [
             SessionRow.fromJson({
               'sessionId': id,
               'agentId': 'a',
               'agentName': 'bot',
               'sessionKey': {'platform': 'webchat'},
               'triggeredBy': ?by,
+              if (unread) 'unread': true,
             }),
           ]);
-      final org = _Lists([c('started', by: 'me'), c('written'), c('other', by: 'dana'), c('hook')]);
-      final s = AttentionState.of(org, null, userId: 'me', touched: {'written'});
-      expect({for (final x in s.conversations!) x.sessionId: x.mine},
-          {'started': true, 'written': true, 'other': false, 'hook': false});
-      // Without a user id nothing is theirs by "started".
-      expect(AttentionState.of(org, null).conversations!.every((x) => !x.mine), isTrue);
+      final mine = c('mine', by: 'me', unread: true);
+      final org = _Lists([mine, c('other', by: 'dana', unread: true), c('hook')],
+          mine: [c('mine', by: 'me', unread: true), c('read', by: 'me')]);
+      final s = AttentionState.of(org, null);
+      expect({for (final x in s.conversations!) x.sessionId: (x.mine, x.unread)}, {
+        'mine': (true, true),
+        'read': (true, false),
+        'other': (false, true),
+        'hook': (false, false),
+      });
+      expect(s.badge, 1);
+      expect(AttentionState(conversations: s.conversations, approvals: [approval('x', 'y')]).badge, 2);
       org.dispose();
     });
 
@@ -212,7 +257,7 @@ void main() {
       final w = AttentionWatcher(hold: Duration.zero);
       const reading = {'open'};
       w.advance(state(conversations: [conv('open', working), conv('other', working)]), now: at(0));
-      final finished = state(conversations: [conv('open', idle), conv('other', idle)]);
+      final finished = state(conversations: [conv('open', idle, unread: true), conv('other', idle, unread: true)]);
       expect(w.advance(finished, now: at(1), reading: reading).map((n) => n.sessionId), ['other']);
       // No catching up once it is no longer being read.
       expect(w.advance(finished, now: at(2)), isEmpty);
@@ -228,10 +273,10 @@ void main() {
 
     test('a conversation is read through any of its sessions', () {
       final w = AttentionWatcher(hold: Duration.zero);
-      WatchedConversation multi(ActivityState s) =>
-          WatchedConversation(sessionId: 'main', sessionIds: {'main', 'second'}, state: s, agentName: 'a');
+      WatchedConversation multi(ActivityState s, {bool unread = false}) => WatchedConversation(
+          sessionId: 'main', sessionIds: {'main', 'second'}, state: s, agentName: 'a', mine: true, unread: unread);
       w.advance(state(conversations: [multi(working)]), now: at(0));
-      expect(w.advance(state(conversations: [multi(idle)]), now: at(1), reading: {'second'}), isEmpty);
+      expect(w.advance(state(conversations: [multi(idle, unread: true)]), now: at(1), reading: {'second'}), isEmpty);
     });
 
     test('reset starts over (another organization)', () {
@@ -333,7 +378,7 @@ void main() {
     expect(noticeText(l, const Notice(kind: NoticeKind.approval, agentName: 'deploy-bot', title: ' ', sessionId: 's')),
         ('deploy-bot needs your approval', 'Untitled conversation'));
     expect(noticeText(l, const Notice(kind: NoticeKind.finished, agentName: 'deploy-bot', title: 'Deploy', sessionId: 's')),
-        ('deploy-bot finished', 'Deploy'));
+        ('deploy-bot replied', 'Deploy'));
     expect(noticeText(l, const Notice(kind: NoticeKind.agentOffline, agentName: 'deploy-bot', agentId: 'a')).$1,
         'deploy-bot went offline');
   });

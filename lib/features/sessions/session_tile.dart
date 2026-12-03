@@ -24,10 +24,19 @@ String sessionMeta(AppLocalizations l, Conversation c) {
 /// and (in Sessions) the last reply.
 class SessionTile extends StatelessWidget {
   const SessionTile(
-      {super.key, required this.conversation, this.preview = false, this.onTap, this.selected = false});
+      {super.key,
+      required this.conversation,
+      this.preview = false,
+      this.onTap,
+      this.selected = false,
+      this.unread = false});
   final Conversation conversation;
   final bool preview;
   final VoidCallback? onTap;
+
+  /// The member hasn't read its latest activity (on any device): a dot before
+  /// the title, which is also set heavier, and "Unread" for VoiceOver.
+  final bool unread;
 
   /// The Mac: this conversation is the one shown beside the list.
   final bool selected;
@@ -58,11 +67,22 @@ class SessionTile extends StatelessWidget {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
+                if (unread) ...[
+                  Semantics(
+                    label: l.unread,
+                    child: Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(color: p.accent, shape: BoxShape.circle),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 Expanded(
                   child: Text(title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+                      style: TextStyle(fontSize: 15, fontWeight: unread ? FontWeight.w600 : FontWeight.w500)),
                 ),
                 const SizedBox(width: 8),
                 Text(listTime(c.lastActivity), style: mono(context, size: 12)),

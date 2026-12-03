@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The notification channel's name in the system's settings. -->
+    <string name="ac_notification_channel">Conversations</string>
+</resources>

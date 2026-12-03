@@ -6,6 +6,7 @@ import '../../core/auth/app_state.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
+import '../../core/auth/native.dart';
 import '../desktop/desktop_shell.dart' show setDesktopAlerts;
 import '../developer/developer_menu.dart';
 import '../signin/signin_screen.dart';
@@ -116,11 +117,10 @@ class SettingsScreen extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
-              // The Mac posts real notifications (and asks the system for
-              // permission when this is first turned on).
-              title: Text(isMacOS ? l.macAlerts : l.approvalAlerts),
+              // Asks the system for permission when this is first turned on.
+              title: Text(l.macAlerts),
               value: app.alerts,
-              onChanged: isMacOS ? (v) => setDesktopAlerts(context, v) : app.setAlerts,
+              onChanged: (v) => setAlerts(context, v),
             ),
           ),
           Padding(
@@ -176,4 +176,24 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Turns notifications on or off. Turning them on asks the system for
+/// permission the first time (iOS, Android 13 and later, the Mac); when the
+/// system doesn't allow them, says so and offers its settings. The Mac keeps
+/// its own wording (see [setDesktopAlerts]).
+Future<void> setAlerts(BuildContext context, bool on) async {
+  if (isMacOS) return setDesktopAlerts(context, on);
+  final app = AppScope.read(context);
+  if (!on) return app.setAlerts(false);
+  if (await app.turnOnAlerts() || !context.mounted) return;
+  final l = AppLocalizations.of(context);
+  final open = await confirmDialog(
+    context,
+    title: l.alertsDeniedTitle,
+    body: l.alertsDeniedBody,
+    cancel: l.cancel,
+    confirm: l.openSettings,
+  );
+  if (open == true) await Native.openNotificationSettings();
 }

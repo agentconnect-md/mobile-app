@@ -37,6 +37,9 @@ class _SessionsScreenState extends State<SessionsScreen> {
   bool _started = false;
   int _gen = 0;
 
+  /// [ReadState.tick] when the list was requested.
+  int _asOf = 0;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -96,11 +99,13 @@ class _SessionsScreenState extends State<SessionsScreen> {
         _degraded = false;
       }
     });
+    final asOf = app.reads?.tick ?? 0;
     try {
       final page = await app.client.conversations(acc.orgId, filters: filters);
       if (!mounted || gen != _gen) return;
       _filter?.setTotal(page.total);
       setState(() {
+        _asOf = asOf;
         _items = page.conversations;
         _cursor = page.nextCursor;
         _degraded = page.degraded;
@@ -180,15 +185,17 @@ class _SessionsScreenState extends State<SessionsScreen> {
     } else {
       // The Mac marks the conversation shown beside the list.
       final desktop = desktopNav;
+      final reads = app.reads;
       list = ListenableBuilder(
-        listenable: desktop == null ? (previews ?? ValueNotifier(0)) : Listenable.merge([previews, desktop]),
+        listenable: Listenable.merge([previews, desktop, reads]),
         builder: (context, _) => GroupCard(children: [
           for (final c in shown)
             SessionTile(
                 conversation: c,
                 preview: true,
                 onTap: () => openConversation(context, c),
-                selected: desktop?.showsConversation(c) ?? false),
+                selected: desktop?.showsConversation(c) ?? false,
+                unread: reads?.conversationUnread(c, _asOf) ?? false),
         ]),
       );
     }

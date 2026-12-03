@@ -91,8 +91,8 @@ class SignInSheetFailed implements Exception {}
 /// fallback). Throws [SignInCancelled] / [SignInSheetFailed].
 typedef Authenticator = Future<String> Function(Uri url, AppEnv env);
 
-/// Something chosen outside the window on the Mac: a row of the menu bar
-/// item's menu, or a notification. [kind] is `conversation` (id: a session
+/// Something chosen outside the app's screens: a notification (every
+/// platform) or a row of the Mac's menu bar item's menu. [kind] is `conversation` (id: a session
 /// id), `agent` (id: an agent id), `agents` or `home`.
 class OpenTarget {
   const OpenTarget(this.kind, this.id);
@@ -239,8 +239,8 @@ class Native {
     }
   }
 
-  // --- macOS desktop: menu bar item, notifications, window. Each call is a
-  // no-op where the native side doesn't have it.
+  // --- Notifications (every platform) and the macOS desktop: menu bar item,
+  // window. Each call is a no-op where the native side doesn't have it.
 
   /// Rows chosen in the menu bar item's menu and clicked notifications.
   static Stream<OpenTarget> get opens {
@@ -296,6 +296,7 @@ class Native {
     required String body,
     required OpenTarget target,
     String? group,
+    int badge = 0,
   }) =>
       _try<void>('notify', {
         'id': id,
@@ -304,10 +305,19 @@ class Native {
         'kind': target.kind,
         'target': target.id,
         'group': group,
+        // Android: the count a launcher that shows one puts on the icon.
+        'badge': badge,
       });
 
   /// Removes delivered notifications by id.
   static Future<void> clearNotifications(List<String> ids) => _try<void>('notifyClear', ids);
+
+  /// The number on the app icon (0 removes it). iOS and the Mac set it at once;
+  /// Android has no such call: the count rides on the next notification.
+  static Future<void> setBadge(int count) => _try<void>('notifyBadge', count);
+
+  /// Phones: opens the system's notification settings for this app.
+  static Future<void> openNotificationSettings() => _try<void>('notifySettings');
 
   /// Debug builds: resizes the window, or opens the menu bar item's menu
   /// for a few seconds, for screenshots.

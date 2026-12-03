@@ -10,18 +10,24 @@ import 'theme.dart';
 /// the home indicator, a filled glyph and the brand color for the selected tab,
 /// 10 pt labels). Elsewhere: the Material navigation bar.
 class AppTabBar extends StatelessWidget {
-  const AppTabBar({super.key, required this.index, required this.onSelected, this.pendingApprovals = 0});
+  const AppTabBar(
+      {super.key, required this.index, required this.onSelected, this.pendingApprovals = 0, this.unreadChats = 0});
   final int index;
   final ValueChanged<int> onSelected;
 
   /// Badge on Home: approval requests waiting.
   final int pendingApprovals;
 
+  /// Badge on Sessions: the member's own web chats with unread activity.
+  final int unreadChats;
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final n = pendingApprovals;
     Widget home(IconData icon) => Badge(isLabelVisible: n > 0, label: Text('$n'), child: Icon(icon));
+    final u = unreadChats;
+    Widget sessions(IconData icon) => Badge(isLabelVisible: u > 0, label: Text('$u'), child: Icon(icon));
     if (isIOS) {
       final p = context.pal;
       final cupertino = CupertinoTheme.of(context);
@@ -46,7 +52,9 @@ class AppTabBar extends StatelessWidget {
                 icon: home(AppIcons.homeOutlined), activeIcon: home(AppIcons.homeSelected), label: l.tabHome),
             BottomNavigationBarItem(icon: Icon(AppIcons.smartToyOutlined), label: l.tabAgents),
             BottomNavigationBarItem(
-                icon: Icon(AppIcons.forumOutlined), activeIcon: Icon(AppIcons.forumSelected), label: l.tabSessions),
+                icon: sessions(AppIcons.forumOutlined),
+                activeIcon: sessions(AppIcons.forumSelected),
+                label: l.tabSessions),
             BottomNavigationBarItem(
                 icon: Icon(AppIcons.dnsOutlined), activeIcon: Icon(AppIcons.dnsSelected), label: l.tabInfra),
           ],
@@ -65,7 +73,7 @@ class AppTabBar extends StatelessWidget {
             label: l.tabHome,
           ),
           NavigationDestination(icon: Icon(AppIcons.smartToyOutlined), label: l.tabAgents),
-          NavigationDestination(icon: Icon(AppIcons.forumOutlined), label: l.tabSessions),
+          NavigationDestination(icon: sessions(AppIcons.forumOutlined), label: l.tabSessions),
           NavigationDestination(icon: Icon(AppIcons.dnsOutlined), label: l.tabInfra),
         ],
       ),

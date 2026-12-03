@@ -35,7 +35,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
   /// Shows the system's permission prompt when it was never answered.
   func request(_ result: @escaping FlutterResult) {
-    center.requestAuthorization(options: [.alert, .sound]) { granted, error in
+    center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
       // The system can refuse outright, without a prompt: the reason is worth
       // a line in the log.
       if let error { NSLog("AgentConnect: notifications not authorized: %@", error.localizedDescription) }
@@ -73,6 +73,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
   func clear(_ ids: [String]) {
     guard !ids.isEmpty else { return }
     center.removeDeliveredNotifications(withIdentifiers: ids)
+  }
+
+  /// The count on the Dock icon (unread chats and approval requests waiting); 0 removes it.
+  func setBadge(_ count: Int) {
+    NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
   }
 
   /// Also shown while the app is in front: Dart already leaves out the

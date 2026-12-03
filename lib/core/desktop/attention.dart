@@ -15,34 +15,39 @@ class AttentionState {
   final List<WatchedApproval>? approvals;
   final List<WatchedAgent>? agents;
 
-  /// The current state of the shared org lists. A conversation is the
-  /// person's own when one of its sessions was started by [userId], or is in
-  /// [touched] (they sent a message in it from this app).
-  factory AttentionState.of(OrgData? org, ApprovalsController? approvals,
-      {String? userId, Set<String> touched = const {}}) {
+  /// The current state of the shared org lists: the organization's recent
+  /// conversations and the member's own web chats (My chats, [OrgData.myChats]),
+  /// each read or unread as the member's read state says.
+  factory AttentionState.of(OrgData? org, ApprovalsController? approvals) {
     final recent = org?.recent;
+    final mine = org?.myChats;
     final agents = org?.agents;
     final working = <String>{
       for (final c in recent ?? const <Conversation>[])
         for (final s in c.sessions)
           if (s.state == ActivityState.working) s.agentId,
     };
+    // My chats first: a conversation in both lists is the member's own.
+    final seen = <String>{};
+    final conversations = <WatchedConversation>[
+      for (final (list, isMine) in [(mine, true), (recent, false)])
+        for (final c in list ?? const <Conversation>[])
+          if (seen.add(c.key))
+            WatchedConversation(
+              sessionId: c.primary.sessionId,
+              sessionIds: {for (final s in c.sessions) s.sessionId},
+              title: c.title,
+              agentName: c.primary.agentName,
+              state: c.state,
+              mine: isMine,
+              unread: org!.unread(c),
+            ),
+    ];
     return AttentionState(
-      conversations: recent == null
+      // Both lists are needed to tell what changed: a list not read yet is not "empty".
+      conversations: recent == null || (org?.userId?.isNotEmpty == true && mine == null && org?.myChatsError == null)
           ? null
-          : [
-              for (final c in recent)
-                WatchedConversation(
-                  sessionId: c.primary.sessionId,
-                  sessionIds: {for (final s in c.sessions) s.sessionId},
-                  title: c.title,
-                  agentName: c.primary.agentName,
-                  state: c.state,
-                  mine: c.sessions.any((s) =>
-                      (userId != null && userId.isNotEmpty && s.triggeredBy == userId) ||
-                      touched.contains(s.sessionId)),
-                ),
-            ],
+          : conversations,
       // Before the first answer the controller's list is empty, not known.
       approvals: approvals == null || (approvals.loading && approvals.approvals.isEmpty)
           ? null
@@ -68,6 +73,12 @@ class AttentionState {
             ],
     );
   }
+
+  /// The app icon's badge: the member's unread web chats and the approval
+  /// requests waiting.
+  int get badge =>
+      (conversations ?? const <WatchedConversation>[]).where((c) => c.mine && c.unread).length +
+      (approvals?.length ?? 0);
 }
 
 class WatchedConversation {
@@ -78,12 +89,17 @@ class WatchedConversation {
     this.title,
     this.agentName = '',
     this.mine = false,
+    this.unread = false,
   });
 
-  /// The person started it, or sent a message in it from this app. Only
-  /// their own conversations are announced when they finish: an organization
-  /// has many others running (reviews, schedules, colleagues').
+  /// One of the member's own web chats (My chats: they started it). Only
+  /// these are announced when they turn unread: an organization has many
+  /// other conversations running (reviews, schedules, colleagues').
   final bool mine;
+
+  /// The member has not read its latest activity, on any device (the
+  /// server's `unread`, as the member's read state shows it).
+  final bool unread;
 
   /// The conversation's main session: what opens it.
   final String sessionId;
@@ -127,7 +143,8 @@ enum NoticeKind {
   /// An approval request arrived.
   approval,
 
-  /// A running conversation of the person's own finished.
+  /// One of the member's own web chats turned unread: the agent replied or
+  /// finished while it was not open in front.
   finished,
 
   /// An agent went offline.
@@ -162,12 +179,16 @@ class Notice {
 ///
 ///  * a conversation starts waiting for them,
 ///  * an approval request arrives,
-///  * a running conversation of their own finishes (see [WatchedConversation.mine]),
+///  * one of their own web chats turns unread (see [WatchedConversation.mine]),
+///    by the server's read state, which every device and the console share,
 ///  * an agent goes offline.
 ///
 /// Nothing for what is already there when watching starts (each list's first
 /// reading is only remembered), nothing twice for the same event, and nothing
 /// for a conversation in [advance]'s `reading` set (the one open in front).
+///
+/// A conversation that was unread and reads as read now (opened here, or
+/// read on the web) is in [cleared]: its notification is taken back.
 ///
 /// A waiting conversation and its approval request are one event seen
 /// through two lists that refresh separately. So "waiting" is held back for
@@ -178,6 +199,9 @@ class AttentionWatcher {
   final Duration hold;
 
   Map<String, ActivityState>? _states;
+
+  /// Sessions of the conversations that were unread at the last reading.
+  Set<String>? _unread;
   Set<String>? _approvals;
   Map<String, AgentHealth>? _health;
 
@@ -200,16 +224,23 @@ class AttentionWatcher {
   /// Forgets everything: the next state is a fresh start (another organization).
   void reset() {
     _states = null;
+    _unread = null;
+    cleared = const [];
     _approvals = null;
     _health = null;
     _knownApprovals.clear();
     _held.clear();
   }
 
+  /// Conversations (their main session ids) that turned read at the last
+  /// [advance]: what was announced about them is no longer news.
+  List<String> cleared = const [];
+
   /// Moves to [next] and returns what to announce. [reading] holds the
   /// session ids of the conversation the person has open in front.
   List<Notice> advance(AttentionState next, {required DateTime now, Set<String> reading = const {}}) {
     final out = <Notice>[];
+    cleared = const [];
     final conversations = next.conversations;
     final approvals = next.approvals;
     bool beingRead(Set<String> ids) => ids.any(reading.contains);
@@ -255,15 +286,29 @@ class AttentionWatcher {
           final was = before[c.sessionId];
           if (c.state == ActivityState.awaiting && was != ActivityState.awaiting) {
             _held[c.sessionId] = now;
-          } else if (c.mine &&
-              c.state == ActivityState.idle &&
-              was == ActivityState.working &&
-              !beingRead(c.sessionIds)) {
-            out.add(Notice(
-                kind: NoticeKind.finished, agentName: c.agentName, title: c.title, sessionId: c.sessionId));
           }
         }
       }
+      // Unread, by the server's read state: one of the member's own chats
+      // turning unread is news; any that turned read takes its notice back.
+      final unreadBefore = _unread;
+      final clearedNow = <String>[];
+      if (unreadBefore != null) {
+        for (final c in conversations) {
+          final was = c.sessionIds.any(unreadBefore.contains);
+          if (c.unread && !was && c.mine && !beingRead(c.sessionIds) && announcedNow.add(c.sessionId)) {
+            out.add(Notice(
+                kind: NoticeKind.finished, agentName: c.agentName, title: c.title, sessionId: c.sessionId));
+          } else if (!c.unread && was) {
+            clearedNow.add(c.sessionId);
+          }
+        }
+      }
+      cleared = clearedNow;
+      _unread = {
+        for (final c in conversations)
+          if (c.unread) ...c.sessionIds,
+      };
       // A held "waiting" is announced once its time is up, unless the
       // conversation moved on or its approval request covers it.
       for (final key in _held.keys.toList()) {

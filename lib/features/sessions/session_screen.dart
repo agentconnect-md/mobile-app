@@ -8,6 +8,7 @@ import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/console_links.dart';
 import '../../core/last_read_store.dart';
+import '../../core/read_state.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/errors.dart';
 import '../../ui/format.dart';
@@ -75,6 +76,16 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   /// The session's detail: the conversation it is a task of.
   SessionInfo? _info;
+
+  /// The member's read state, synced with the console: told what this
+  /// screen shows (the conversation's sessions and the tasks shown in it).
+  ReadState? _reads;
+
+  void _showRead() => _reads?.show(this, {
+        for (final s in widget.conversation.sessions) s.sessionId,
+        _session.sessionId,
+        for (final t in _tasks) ?t.sessionId,
+      });
 
   /// The loaded transcript: the newest page, and older pages asked for.
   List<TranscriptItem> get _items => _pager.items;
@@ -168,6 +179,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _started = true;
     final app = AppScope.read(context);
     WidgetsBinding.instance.addObserver(this);
+    _reads = app.reads;
+    _showRead();
     _sub = app.live?.events.listen((e) {
       final ids = widget.conversation.sessions.map((s) => s.sessionId);
       if (e.kind != 'connected' && e.sessionId != null && !ids.contains(e.sessionId)) return;
@@ -247,7 +260,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     } catch (_) {
       if (mounted && _tasks.isNotEmpty) setState(() => _tasks = []);
     }
-    if (mounted) _publish();
+    if (mounted) {
+      _publish();
+      _showRead();
+    }
   }
 
   void _openTask(AgentTask t, Agent? agent) =>
@@ -279,6 +295,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _reads?.hide(this);
     _sub?.cancel();
     _debounce?.cancel();
     super.dispose();

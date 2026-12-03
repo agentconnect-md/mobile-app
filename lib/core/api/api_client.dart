@@ -249,6 +249,21 @@ class ApiClient {
     return ConversationPage.fromJson(j);
   }
 
+  /// Most session ids one `read-state` call takes.
+  static const readStateBatch = 50;
+
+  /// `PUT /orgs/{org}/sessions/read-state`: the signed-in member has these
+  /// sessions open now, so their activity up to this moment is read on every
+  /// device. Ids the member can't view are skipped by the server; more than
+  /// [readStateBatch] go in several calls. Stores ids and a timestamp only.
+  Future<void> markSessionsRead(String org, Iterable<String> sessionIds) async {
+    final ids = sessionIds.where((id) => id.isNotEmpty).toSet().toList();
+    for (var i = 0; i < ids.length; i += readStateBatch) {
+      final end = i + readStateBatch < ids.length ? i + readStateBatch : ids.length;
+      await request('PUT', '/orgs/$org/sessions/read-state', body: {'sessionIds': ids.sublist(i, end)});
+    }
+  }
+
   Future<SessionFacets> sessionFacets(String org, SessionFilters filters) async =>
       SessionFacets.fromJson(
           await request('GET', '/orgs/$org/sessions/facets', query: filters.query));

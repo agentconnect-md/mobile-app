@@ -16,6 +16,7 @@ class AccountStore {
   static const _currentKey = 'currentAccount';
   static const _alertsKey = 'approvalAlerts';
   static const _themeKey = 'themeMode';
+  static const _recentScopeKey = 'home.recentScope';
   static const _devEnvKey = 'developer.environment';
   static const _devCustomKey = 'developer.customEnvironment';
 
@@ -51,6 +52,13 @@ class AccountStore {
 
   Future<void> setAlerts(bool v) async =>
       (await SharedPreferences.getInstance()).setBool(_alertsKey, v);
+
+  /// Home's Recent sessions scope (`mine` / `all`); null when never chosen.
+  Future<String?> recentScope() async =>
+      (await SharedPreferences.getInstance()).getString(_recentScopeKey);
+
+  Future<void> setRecentScope(String v) async =>
+      (await SharedPreferences.getInstance()).setString(_recentScopeKey, v);
 
   static AppEnv? _env(String? raw) {
     if (raw == null) return null;
