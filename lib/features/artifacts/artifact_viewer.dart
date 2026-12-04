@@ -1,0 +1,366 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../core/api/api_client.dart';
+import '../../core/api/artifacts.dart';
+import '../../core/artifacts/cache.dart';
+import '../../core/artifacts/files.dart';
+import '../../core/auth/app_state.dart';
+import '../../l10n/app_localizations.dart';
+import '../../ui/adaptive.dart';
+import '../../ui/errors.dart';
+import '../../ui/format.dart';
+import '../../ui/icons.dart';
+import '../../ui/theme.dart';
+import '../../ui/widgets.dart';
+import 'artifact_body.dart';
+import 'artifact_card.dart';
+import 'artifact_open.dart';
+
+/// One artifact, one revision at a time (artifacts.md §11.3, §11.4): title and info line, a revision menu, More
+/// (Download, Open in browser, Copy link) and the notices about newer or aged-out revisions. The body renders
+/// natively where the app can (Markdown, images, SVG, text, PDF); pages and Office files open in the browser for now.
+class ArtifactViewer extends StatefulWidget {
+  const ArtifactViewer({
+    super.key,
+    required this.artifactId,
+    this.revision,
+    this.sessionId,
+    this.title,
+    this.extraActions = const [],
+  });
+  final String artifactId;
+
+  /// The revision asked for (a card's, a link's); null shows the latest.
+  final int? revision;
+
+  /// The session whose cards share what this viewer reads.
+  final String? sessionId;
+
+  /// Shown while the artifact loads (a card's title).
+  final String? title;
+
+  /// More menu entries a placement adds (the Mac's "Open in conversation column").
+  final List<ArtifactViewerAction> extraActions;
+
+  @override
+  State<ArtifactViewer> createState() => _ArtifactViewerState();
+}
+
+/// An entry of the viewer's More menu that its placement adds.
+class ArtifactViewerAction {
+  const ArtifactViewerAction(this.icon, this.label, this.run);
+  final IconData icon;
+  final String label;
+  final void Function(BuildContext context, int revision) run;
+}
+
+class _ArtifactViewerState extends State<ArtifactViewer> {
+  ArtifactCache? _cache;
+  bool? _enabled;
+
+  /// The revision shown, once the artifact is read.
+  int? _shown;
+
+  /// The asked revision that is no longer kept.
+  int? _missing;
+
+  /// Showing the latest: a newer one replaces it with a notice. A deliberately chosen older revision stays.
+  bool _follow = true;
+
+  /// "Updated to rN." after following a new revision.
+  int? _updatedTo;
+  bool _noticeDismissed = false;
+
+  Future<ArtifactRevision>? _revision;
+  ArtifactFiles? _files;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_cache != null) return;
+    final app = AppScope.read(context);
+    final org = app.current?.orgId;
+    if (org == null) return;
+    _cache = ArtifactCache.of(app.client, org, widget.sessionId)..addListener(_changed);
+    _enabled = ArtifactsAvailability.known(app.client.apiBase);
+    if (_enabled == true) {
+      _cache!.refresh(widget.artifactId);
+      _sync();
+    } else if (_enabled == null) {
+      ArtifactsAvailability.of(app.client).then((v) {
+        if (!mounted) return;
+        setState(() => _enabled = v);
+        if (v) _cache!.refresh(widget.artifactId);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _cache?.removeListener(_changed);
+    _files?.dispose();
+    super.dispose();
+  }
+
+  ArtifactLookup get _lookup =>
+      _cache?.lookup(widget.artifactId) ?? const ArtifactLookup(ArtifactLookupState.loading);
+
+  void _changed() {
+    if (!mounted) return;
+    _sync();
+    setState(() {});
+  }
+
+  /// Picks the revision to show once the artifact is read, and follows a newer one while showing the latest.
+  void _sync() {
+    final a = _lookup.artifact;
+    if (a == null) return;
+    final newest = a.newest?.number ?? a.latestRevision;
+    if (_shown == null) {
+      final s = shownRevision(a, widget.revision);
+      _missing = s.missing;
+      _follow = s.shown == newest;
+      _show(s.shown);
+    } else if (_follow && newest > _shown!) {
+      _updatedTo = newest;
+      _noticeDismissed = false;
+      _show(newest);
+    }
+  }
+
+  void _show(int n) {
+    final app = AppScope.read(context);
+    final org = app.current!.orgId;
+    _shown = n;
+    _files?.dispose();
+    _files = ArtifactFiles(client: app.client, orgId: org, artifactId: widget.artifactId, revision: n);
+    _revision = app.client.artifactRevision(org, widget.artifactId, n);
+  }
+
+  void _pick(int n, Artifact a) {
+    if (n == _shown) return;
+    setState(() {
+      _follow = n == (a.newest?.number ?? a.latestRevision);
+      _missing = null;
+      _updatedTo = null;
+      _show(n);
+    });
+  }
+
+  Future<void> _revisionMenu(Artifact a) async {
+    final l = AppLocalizations.of(context);
+    final revs = a.revisions ?? [?a.latest];
+    final pick = await showActionMenu<int>(context, cancel: l.cancel, actions: [
+      for (final r in revs)
+        MenuAction(
+          r.number,
+          r.number == _shown ? AppIcons.check : AppIcons.history,
+          [
+            l.artifactRevisionShort(r.number),
+            ?r.agentName,
+            if (r.createdAt != null) agoText(l, r.createdAt!),
+          ].join(' · '),
+        ),
+    ]);
+    if (pick != null && mounted) _pick(pick, a);
+  }
+
+  Future<void> _more(Artifact? a, ArtifactRevisionSummary? rev) async {
+    final l = AppLocalizations.of(context);
+    final n = _shown ?? widget.revision;
+    final multi = (rev?.fileCount ?? 1) > 1;
+    final pick = await showActionMenu<Object>(context, cancel: l.cancel, actions: [
+      if (n != null && rev != null)
+        MenuAction('download', AppIcons.download, multi ? l.artifactDownloadInBrowser : l.artifactDownload),
+      MenuAction('browser', AppIcons.openInNew, l.artifactOpenInBrowser),
+      MenuAction('copy', AppIcons.link, l.copyLink),
+      for (final x in widget.extraActions) MenuAction(x, x.icon, x.label),
+    ]);
+    if (!mounted) return;
+    switch (pick) {
+      case 'download':
+        await downloadArtifact(context, widget.artifactId, n!);
+      case 'browser':
+        await openArtifactInBrowser(context, widget.artifactId, revision: n);
+      case 'copy':
+        await copyArtifactLink(context, widget.artifactId, revision: n);
+      case ArtifactViewerAction x when n != null:
+        x.run(context, n);
+    }
+  }
+
+  String _audience(AppLocalizations l, String v) => switch (v) {
+        'org' => l.artifactAudienceOrg,
+        'external' => l.artifactAudienceExternal,
+        'editors' => l.artifactAudienceEditors,
+        _ => l.artifactAudiencePrivate,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    final lookup = _lookup;
+    final a = lookup.artifact;
+    final rev = _shown == null ? null : a?.revision(_shown!);
+    final title = a?.title ?? widget.title ?? '';
+    final info = a == null
+        ? null
+        : [
+            ?rev?.agentName,
+            _audience(l, a.visibility),
+            if (a.updatedAt != null) l.artifactUpdated(agoText(l, a.updatedAt!)),
+          ].join(' · ');
+    return Scaffold(
+      appBar: AppBar(
+        titleSpacing: navTitleSpacing(context),
+        title: Column(crossAxisAlignment: navTitleAlign, children: [
+          Text(title.isEmpty ? l.untitled : title,
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+          if (info != null) ...[
+            const SizedBox(height: 2),
+            Text(info, maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 12)),
+          ],
+        ]),
+        actions: [
+          if (a != null && _shown != null)
+            TextButton(
+              onPressed: () => _revisionMenu(a),
+              child: Semantics(
+                label: l.artifactRevisionMenu(_shown!),
+                excludeSemantics: true,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(l.artifactRevisionShort(_shown!), style: mono(context, size: 14, color: p.ink, weight: FontWeight.w600)),
+                  Icon(AppIcons.keyboardArrowDown, size: 18, color: p.secondary),
+                ]),
+              ),
+            ),
+          IconButton(
+            tooltip: l.moreActions,
+            onPressed: () => _more(a, rev),
+            icon: Icon(AppIcons.moreVert),
+          ),
+          const SizedBox(width: 4),
+        ],
+      ),
+      body: Column(children: [
+        if (a != null) ?_notice(context, l, a),
+        Expanded(child: _body(context, l, lookup)),
+      ]),
+    );
+  }
+
+  /// The notice bar: an aged-out asked revision, following a new one, or an older one with a newer available.
+  Widget? _notice(BuildContext context, AppLocalizations l, Artifact a) {
+    if (_noticeDismissed || _shown == null) return null;
+    final newest = a.newest?.number ?? a.latestRevision;
+    final String text;
+    String? action;
+    VoidCallback? onAction;
+    if (_missing != null) {
+      text = l.artifactRevisionGone(_missing!, _shown!);
+    } else if (_updatedTo != null) {
+      text = l.artifactUpdatedTo(_updatedTo!);
+    } else if (_shown! < newest) {
+      text = l.artifactNewerAvailable(newest);
+      action = l.artifactViewLatest;
+      onAction = () => _pick(newest, a);
+    } else {
+      return null;
+    }
+    return ArtifactNotice(
+      text: text,
+      action: action,
+      onAction: onAction,
+      onDismiss: onAction == null ? () => setState(() => _noticeDismissed = true) : null,
+    );
+  }
+
+  Widget _body(BuildContext context, AppLocalizations l, ArtifactLookup lookup) {
+    if (_enabled == false || lookup.state == ArtifactLookupState.notEnabled) {
+      return StateView(icon: AppIcons.block, title: l.artifactNotEnabledTitle, body: l.artifactNotEnabledBody);
+    }
+    if (lookup.state == ArtifactLookupState.unavailable) {
+      return StateView(icon: AppIcons.visibilityOffOutlined, title: l.artifactUnavailableTitle, body: l.artifactUnavailableBody);
+    }
+    if (lookup.artifact == null && lookup.state == ArtifactLookupState.failed) {
+      return StateView(
+        icon: AppIcons.cloudOff,
+        title: l.artifactLoadFailed,
+        actionLabel: l.tryAgain,
+        onAction: () => _cache?.refresh(widget.artifactId),
+      );
+    }
+    final future = _revision;
+    final files = _files;
+    if (future == null || files == null) return const Center(child: Spinner());
+    return FutureBuilder<ArtifactRevision>(
+      key: ValueKey(_shown),
+      future: future,
+      builder: (context, snap) {
+        final e = snap.error;
+        if (e != null) {
+          if (e is ApiException && e.status == 404) {
+            return StateView(
+                icon: AppIcons.visibilityOffOutlined, title: l.artifactUnavailableTitle, body: l.artifactUnavailableBody);
+          }
+          return StateView(
+            icon: AppIcons.cloudOff,
+            title: e is NetworkException ? errorText(l, e) : l.artifactLoadFailed,
+            actionLabel: l.tryAgain,
+            onAction: () => setState(() => _show(_shown!)),
+          );
+        }
+        final rev = snap.data;
+        if (rev == null) return const Center(child: Spinner());
+        return ArtifactBody(
+          key: ValueKey('${widget.artifactId}:${rev.summary.number}'),
+          revision: rev,
+          files: files,
+          onDownload: () => downloadArtifact(context, widget.artifactId, rev.summary.number),
+          onOpenInBrowser: () => openArtifactInBrowser(context, widget.artifactId, revision: rev.summary.number),
+        );
+      },
+    );
+  }
+}
+
+/// A notice under the viewer's header (artifacts.md §11.4), with a word to act on, never color alone.
+class ArtifactNotice extends StatelessWidget {
+  const ArtifactNotice({super.key, required this.text, this.action, this.onAction, this.onDismiss});
+  final String text;
+  final String? action;
+  final VoidCallback? onAction;
+  final VoidCallback? onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(16, 6, 6, 6),
+        decoration: BoxDecoration(color: p.infoSoft, border: Border(bottom: BorderSide(color: p.hairline))),
+        child: Row(children: [
+          Icon(AppIcons.infoOutline, size: 16, color: p.info),
+          const SizedBox(width: 8),
+          Expanded(child: Text(text, style: TextStyle(fontSize: 13, color: p.ink))),
+          if (action != null) TextButton(onPressed: onAction, child: Text(action!)),
+          if (onDismiss != null)
+            IconButton(
+              tooltip: l.artifactDismiss,
+              onPressed: onDismiss,
+              icon: Icon(AppIcons.close, size: 16, color: p.secondary),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// The icon of a revision's entry, for lists.
+IconData revisionIcon(ArtifactRevisionSummary? r) => artifactKindIcon(r?.kind);
