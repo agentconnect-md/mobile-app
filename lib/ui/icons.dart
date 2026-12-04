@@ -42,6 +42,7 @@ abstract final class AppIcons {
   static IconData get copyRounded => _sf ? CupertinoIcons.doc_on_doc : Icons.copy_rounded;
   static IconData get darkModeOutlined => _sf ? CupertinoIcons.moon : Icons.dark_mode_outlined;
   static IconData get dataObject => _sf ? CupertinoIcons.chevron_left_slash_chevron_right : Icons.data_object;
+  static IconData get download => _sf ? CupertinoIcons.arrow_down_to_line : Icons.download;
   static IconData get deleteOutline => _sf ? CupertinoIcons.trash : Icons.delete_outline;
   static IconData get dnsOutlined => _sf ? CupertinoIcons.square_stack_3d_up : Icons.dns_outlined;
   static IconData get editSquare => _sf ? CupertinoIcons.square_pencil : Icons.edit_square;
@@ -87,6 +88,7 @@ abstract final class AppIcons {
   static IconData get photoCameraOutlined => _sf ? CupertinoIcons.camera : Icons.photo_camera_outlined;
   static IconData get photoLibraryOutlined => _sf ? CupertinoIcons.photo_on_rectangle : Icons.photo_library_outlined;
   static IconData get pictureAsPdfOutlined => _sf ? CupertinoIcons.doc_richtext : Icons.picture_as_pdf_outlined;
+  static IconData get slideshowOutlined => _sf ? CupertinoIcons.rectangle_on_rectangle_angled : Icons.slideshow_outlined;
   static IconData get playArrow => _sf ? CupertinoIcons.play_fill : Icons.play_arrow;
   static IconData get public => _sf ? CupertinoIcons.globe : Icons.public;
   static IconData get qrCodeScanner => _sf ? CupertinoIcons.qrcode_viewfinder : Icons.qr_code_scanner;
@@ -105,6 +107,7 @@ abstract final class AppIcons {
   static IconData get stopCircleOutlined => _sf ? CupertinoIcons.stop_circle : Icons.stop_circle_outlined;
   static IconData get subdirectoryArrowRight => _sf ? CupertinoIcons.arrow_turn_down_right : Icons.subdirectory_arrow_right;
   static IconData get swapVert => _sf ? CupertinoIcons.arrow_up_arrow_down : Icons.swap_vert;
+  static IconData get tableChartOutlined => _sf ? CupertinoIcons.table : Icons.table_chart_outlined;
   static IconData get tag => _sf ? CupertinoIcons.number : Icons.tag;
   static IconData get timerOutlined => _sf ? CupertinoIcons.timer : Icons.timer_outlined;
   static IconData get tune => _sf ? CupertinoIcons.slider_horizontal_3 : Icons.tune;
@@ -114,6 +117,7 @@ abstract final class AppIcons {
   static IconData get visibilityOutlined => _sf ? CupertinoIcons.eye : Icons.visibility_outlined;
   static IconData get warningAmberRounded => _sf ? CupertinoIcons.exclamationmark_triangle : Icons.warning_amber_rounded;
   static IconData get webhook => _sf ? CupertinoIcons.antenna_radiowaves_left_right : Icons.webhook;
+  static IconData get webAsset => _sf ? CupertinoIcons.macwindow : Icons.web_asset;
   static IconData get wrapText => _sf ? CupertinoIcons.text_alignleft : Icons.wrap_text;
 
   // Selected tab: the filled glyph on iOS; Android keeps one icon and changes its color.

@@ -1,0 +1,556 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:pdfrx/pdfrx.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/api/artifacts.dart';
+import '../../core/artifacts/cellular.dart';
+import '../../core/artifacts/files.dart';
+import '../../l10n/app_localizations.dart';
+import '../../ui/adaptive.dart';
+import '../../ui/icons.dart';
+import '../../ui/theme.dart';
+import '../../ui/widgets.dart';
+import '../files/code_view.dart';
+import '../files/file_kind.dart';
+import '../files/file_view_screen.dart' show MiniToggle, documentMarkdownStyle;
+import 'artifact_card.dart';
+import 'artifact_open.dart';
+
+/// The body of one revision, by how its entry renders (artifacts.md §9, mobile-artifacts.md §4.5): Markdown, an
+/// image, SVG, text and code, PDF natively; HTML and Office files say they open in the browser for now; anything
+/// else shows its name and size with Download. Nothing over [maxArtifactMemoryBytes] is read into memory: images
+/// stream to a temporary file, PDFs load by range from the signed URL, text reads its first part only.
+class ArtifactBody extends StatelessWidget {
+  const ArtifactBody({
+    super.key,
+    required this.revision,
+    required this.files,
+    required this.onDownload,
+    required this.onOpenInBrowser,
+  });
+  final ArtifactRevision revision;
+  final ArtifactFiles files;
+  final VoidCallback onDownload;
+  final VoidCallback onOpenInBrowser;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final entry = revision.entryFile;
+    final s = revision.summary;
+    final render = artifactRender(entry?.mediaType ?? s.entryMediaType, s.entry);
+    if (entry == null) return StateView(icon: AppIcons.errorOutline, title: l.artifactPreviewFailed);
+    return switch (render) {
+      ArtifactRender.markdown => _TextBody(files: files, revision: revision, entry: entry, markdown: true),
+      ArtifactRender.text || ArtifactRender.csv => _TextBody(files: files, revision: revision, entry: entry),
+      ArtifactRender.svg => _TextBody(files: files, revision: revision, entry: entry, svg: true),
+      ArtifactRender.image => _CellularGate(entry: entry, child: () => _ImageBody(files: files, entry: entry)),
+      ArtifactRender.pdf => _CellularGate(entry: entry, child: () => _PdfBody(files: files, entry: entry)),
+      ArtifactRender.web => _Placeholder(
+          icon: artifactKindIcon(s.kind),
+          title: l.artifactInBrowserTitle,
+          body: l.artifactInBrowserBody,
+          entry: entry,
+          primary: (l.artifactOpenInBrowser, onOpenInBrowser),
+          secondary: revision.files.length == 1 ? (l.artifactDownload, onDownload) : null,
+        ),
+      ArtifactRender.other => _Placeholder(
+          icon: AppIcons.insertDriveFileOutlined,
+          title: l.artifactNoPreview,
+          entry: entry,
+          primary: revision.files.length == 1
+              ? (l.artifactDownload, onDownload)
+              : (l.artifactDownloadInBrowser, onOpenInBrowser),
+        ),
+    };
+  }
+}
+
+/// The file's name and size, what can't be shown here, and what to do instead.
+class _Placeholder extends StatelessWidget {
+  const _Placeholder({
+    required this.icon,
+    required this.title,
+    required this.entry,
+    required this.primary,
+    this.body,
+    this.secondary,
+  });
+  final IconData icon;
+  final String title;
+  final String? body;
+  final ArtifactFile entry;
+  final (String, VoidCallback) primary;
+  final (String, VoidCallback)? secondary;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(32),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 40, color: p.tertiary),
+          const SizedBox(height: 12),
+          Text(artifactFileName(entry.path),
+              textAlign: TextAlign.center, style: mono(context, size: 14, color: p.ink, weight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Text(formatBytes(entry.bytes), style: mono(context, size: 12)),
+          const SizedBox(height: 16),
+          Text(title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+          if (body != null) ...[
+            const SizedBox(height: 6),
+            Text(body!, textAlign: TextAlign.center, style: TextStyle(color: p.secondary, fontSize: 14)),
+          ],
+          const SizedBox(height: 18),
+          FilledButton(onPressed: primary.$2, child: Text(primary.$1)),
+          if (secondary != null) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(onPressed: secondary!.$2, child: Text(secondary!.$1)),
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
+/// Markdown (Preview / Code), SVG (Preview / Code) and text or code: the first [maxArtifactTextBytes] of the
+/// entry, read with a Range request.
+class _TextBody extends StatefulWidget {
+  const _TextBody({
+    required this.files,
+    required this.revision,
+    required this.entry,
+    this.markdown = false,
+    this.svg = false,
+  });
+  final ArtifactFiles files;
+  final ArtifactRevision revision;
+  final ArtifactFile entry;
+  final bool markdown;
+  final bool svg;
+  @override
+  State<_TextBody> createState() => _TextBodyState();
+}
+
+class _TextBodyState extends State<_TextBody> {
+  String? _text;
+  bool _truncated = false;
+  List<List<Token>>? _lines;
+  Object? _error;
+  late bool _preview = widget.markdown || widget.svg;
+  bool _svgFailed = false;
+  bool _wrap = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _error = null);
+    try {
+      final r = await widget.files.head(widget.entry.path, max: maxArtifactTextBytes);
+      final text = utf8.decode(r.bytes, allowMalformed: true);
+      final lines = await highlightLines(text, FileKind.of(widget.entry.path).language);
+      if (!mounted) return;
+      setState(() {
+        _text = text;
+        _truncated = r.truncated;
+        _lines = lines;
+        // A cut-off SVG can't draw.
+        if (widget.svg && r.truncated) _preview = false;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    if (_error != null) {
+      return StateView(icon: AppIcons.cloudOff, title: l.artifactLoadFailed, actionLabel: l.tryAgain, onAction: _load);
+    }
+    final text = _text;
+    final lines = _lines;
+    if (text == null || lines == null) return const Center(child: Spinner());
+    final kind = FileKind.of(widget.entry.path);
+    final canPreview = (widget.markdown || widget.svg) && !(widget.svg && (_truncated || _svgFailed));
+    final preview = _preview && canPreview;
+    final note = _truncated ? _truncatedNote(context, l) : null;
+    final header = Container(
+      constraints: const BoxConstraints(minHeight: 44),
+      padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+      decoration: BoxDecoration(color: p.surface, border: Border(bottom: BorderSide(color: p.hairline))),
+      child: Row(children: [
+        Icon(kind.icon, size: 16, color: p.tertiary),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            [
+              artifactFileName(widget.entry.path),
+              if (!preview) l.fileLines(lines.length),
+              formatBytes(widget.entry.bytes),
+            ].join(' · '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: mono(context, size: 12),
+          ),
+        ),
+        if (canPreview) ...[
+          const SizedBox(width: 8),
+          MiniToggle(
+            items: [(true, l.filePreview), (false, l.fileSource)],
+            value: _preview,
+            onChanged: (v) => setState(() => _preview = v),
+          ),
+        ],
+        if (!preview) ...[
+          IconButton(
+            tooltip: l.wrapLines,
+            isSelected: _wrap,
+            onPressed: () => setState(() => _wrap = !_wrap),
+            icon: Icon(AppIcons.wrapText, size: 20, color: _wrap ? p.brandText : p.secondary),
+          ),
+          IconButton(
+            tooltip: l.copyContents,
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: text));
+              ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(l.copied)));
+            },
+            icon: Icon(AppIcons.copyRounded, size: 18, color: p.secondary),
+          ),
+        ],
+      ]),
+    );
+    final Widget content;
+    if (preview && widget.svg) {
+      content = ColoredBox(
+        color: p.sunken,
+        child: InteractiveViewer(
+          maxScale: 8,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: SvgPicture.string(
+                text,
+                fit: BoxFit.contain,
+                errorBuilder: (_, _, _) {
+                  // Drawing failed: the source is the fallback.
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && !_svgFailed) setState(() => _svgFailed = true);
+                  });
+                  return const SizedBox.shrink();
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+    } else if (preview) {
+      content = SelectionArea(
+        child: ListView(
+          padding: readablePadding(context, const EdgeInsets.fromLTRB(18, 16, 18, 32)),
+          children: [
+            MarkdownBody(
+              data: text,
+              styleSheet: documentMarkdownStyle(context),
+              onTapLink: (_, href, _) => _openLink(href),
+              imageBuilder: (uri, _, alt) => _image(context, uri, alt),
+            ),
+            ?note,
+          ],
+        ),
+      );
+    } else if (lines.isEmpty) {
+      content = StateView(icon: kind.icon, title: l.fileEmpty);
+    } else {
+      content = ColoredBox(color: p.surface, child: CodeLines(lines: lines, wrap: _wrap, footer: note));
+    }
+    return Column(children: [header, Expanded(child: content)]);
+  }
+
+  Widget _truncatedNote(BuildContext context, AppLocalizations l) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        child: Text(l.artifactTextTruncated(formatBytes(maxArtifactTextBytes)),
+            style: TextStyle(fontSize: 13, color: context.pal.secondary)),
+      );
+
+  /// Web links: an artifact link of a console here opens in the app, others in the browser. A relative link
+  /// names another file of the revision, which this viewer does not open.
+  Future<void> _openLink(String? href) async {
+    final uri = href == null ? null : Uri.tryParse(href);
+    if (uri == null || !const {'http', 'https', 'mailto'}.contains(uri.scheme)) return;
+    if (openIfArtifactLink(context, uri)) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+  }
+
+  /// Images the document names by a path in the revision, signed on demand; external images are not loaded.
+  Widget _image(BuildContext context, Uri uri, String? alt) {
+    final fallback = Text(alt ?? '', style: TextStyle(color: context.pal.tertiary, fontStyle: FontStyle.italic));
+    final path = resolveArtifactRef(widget.entry.path, uri.toString());
+    final file = path == null ? null : widget.revision.file(path);
+    if (file == null) return fallback;
+    final render = artifactRender(file.mediaType, file.path);
+    if (render != ArtifactRender.image && render != ArtifactRender.svg) return fallback;
+    return _RevisionImage(files: widget.files, file: file, fallback: fallback, svg: render == ArtifactRender.svg);
+  }
+}
+
+/// An image of the revision inside a document.
+class _RevisionImage extends StatefulWidget {
+  const _RevisionImage({required this.files, required this.file, required this.fallback, this.svg = false});
+  final ArtifactFiles files;
+  final ArtifactFile file;
+  final Widget fallback;
+  final bool svg;
+  @override
+  State<_RevisionImage> createState() => _RevisionImageState();
+}
+
+class _RevisionImageState extends State<_RevisionImage> {
+  File? _file;
+  String? _svg;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      if (widget.svg) {
+        final r = await widget.files.head(widget.file.path, max: maxArtifactTextBytes);
+        if (r.truncated) throw const FormatException();
+        final s = utf8.decode(r.bytes, allowMalformed: true);
+        if (mounted) setState(() => _svg = s);
+      } else {
+        final f = await widget.files.download(widget.file.path);
+        if (mounted) setState(() => _file = f);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_failed) return widget.fallback;
+    final svg = _svg;
+    if (svg != null) return SvgPicture.string(svg, errorBuilder: (_, _, _) => widget.fallback);
+    final f = _file;
+    if (f == null) {
+      return const SizedBox(
+        height: 48,
+        child: Center(child: SizedBox(width: 18, height: 18, child: Spinner(strokeWidth: 2))),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, box) => Image(
+        image: downsampled(FileImage(f), context, box.maxWidth),
+        errorBuilder: (_, _, _) => widget.fallback,
+      ),
+    );
+  }
+}
+
+/// [image] decoded no larger than twice [width] (for zoom), so a 4000 × 3000 photo doesn't decode to 48 MB.
+ImageProvider downsampled(ImageProvider image, BuildContext context, double width) {
+  final dpr = MediaQuery.devicePixelRatioOf(context);
+  final w = width.isFinite ? width : MediaQuery.sizeOf(context).width;
+  final px = math.min(4096, (w * dpr * 2).round());
+  return ResizeImage(image, width: px, height: px, policy: ResizeImagePolicy.fit, allowUpscaling: false);
+}
+
+/// An image entry: streamed to a temporary file, decoded downsampled, zoomable.
+class _ImageBody extends StatefulWidget {
+  const _ImageBody({required this.files, required this.entry});
+  final ArtifactFiles files;
+  final ArtifactFile entry;
+  @override
+  State<_ImageBody> createState() => _ImageBodyState();
+}
+
+class _ImageBodyState extends State<_ImageBody> {
+  File? _file;
+  Object? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _error = null);
+    try {
+      final f = await widget.files.download(widget.entry.path);
+      if (mounted) setState(() => _file = f);
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    if (_error != null) {
+      return StateView(icon: AppIcons.cloudOff, title: l.artifactLoadFailed, actionLabel: l.tryAgain, onAction: _load);
+    }
+    final f = _file;
+    if (f == null) return const Center(child: Spinner());
+    return ColoredBox(
+      color: p.sunken,
+      child: LayoutBuilder(
+        builder: (context, box) => InteractiveViewer(
+          minScale: 1,
+          maxScale: 8,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Image(
+                image: downsampled(FileImage(f), context, box.maxWidth),
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+                semanticLabel: artifactFileName(widget.entry.path),
+                errorBuilder: (_, _, _) => StateView(icon: AppIcons.brokenImageOutlined, title: l.artifactPreviewFailed),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A PDF read by range from the signed URL (pdfrx). A load that fails, as a 403 after the 30-minute signature
+/// expires does, signs again and retries once.
+class _PdfBody extends StatefulWidget {
+  const _PdfBody({required this.files, required this.entry});
+  final ArtifactFiles files;
+  final ArtifactFile entry;
+  @override
+  State<_PdfBody> createState() => _PdfBodyState();
+}
+
+class _PdfBodyState extends State<_PdfBody> {
+  Uri? _url;
+  int _attempt = 0;
+  bool _failed = false;
+  Object? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _sign();
+  }
+
+  Future<void> _sign({bool fresh = false}) async {
+    setState(() {
+      _error = null;
+      _failed = false;
+    });
+    try {
+      final f = await widget.files.sign(widget.entry.path, fresh: fresh);
+      if (mounted) setState(() => _url = f.url);
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+    }
+  }
+
+  void _loadFailed() {
+    if (_attempt == 0) {
+      _attempt++;
+      unawaited(_sign(fresh: true));
+    } else if (!_failed) {
+      setState(() => _failed = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    if (_error != null || _failed) {
+      return StateView(
+        icon: AppIcons.pictureAsPdfOutlined,
+        title: l.artifactPreviewFailed,
+        actionLabel: l.tryAgain,
+        onAction: () {
+          _attempt = 1;
+          _sign(fresh: true);
+        },
+      );
+    }
+    final url = _url;
+    if (url == null) return const Center(child: Spinner());
+    return PdfViewer.uri(
+      url,
+      key: ValueKey(url),
+      preferRangeAccess: true,
+      params: PdfViewerParams(
+        backgroundColor: p.sunken,
+        margin: 12,
+        pageDropShadow: BoxShadow(color: p.shadow, blurRadius: 6, offset: const Offset(0, 2)),
+        errorBannerBuilder: (_, _, _, _) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _loadFailed();
+          });
+          return const Center(child: Spinner());
+        },
+      ),
+    );
+  }
+}
+
+/// A large entry (20 MB or more) on a cellular network asks before it loads, unless turned off in Settings.
+class _CellularGate extends StatefulWidget {
+  const _CellularGate({required this.entry, required this.child});
+  final ArtifactFile entry;
+  final Widget Function() child;
+  @override
+  State<_CellularGate> createState() => _CellularGateState();
+}
+
+class _CellularGateState extends State<_CellularGate> {
+  bool? _ask;
+
+  @override
+  void initState() {
+    super.initState();
+    CellularAsk.shouldAsk(widget.entry.bytes).then((v) {
+      if (mounted) setState(() => _ask = v);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final ask = _ask;
+    if (ask == null) return const Center(child: Spinner());
+    if (!ask) return widget.child();
+    return StateView(
+      icon: artifactKindIcon(artifactKind(widget.entry.mediaType, widget.entry.path)),
+      title: l.artifactCellularTitle(formatBytes(widget.entry.bytes)),
+      body: l.artifactCellularBody,
+      actionLabel: l.artifactCellularLoad,
+      onAction: () => setState(() => _ask = false),
+    );
+  }
+}

@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
 import '../../core/api/workspace.dart';
+import '../../core/artifacts/cache.dart';
 import '../../core/auth/app_state.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/format.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../nav.dart';
+import '../artifacts/artifact_list.dart';
 import 'task_widgets.dart';
 import '../files/file_view_screen.dart';
 import '../files/workspace_files.dart';
@@ -68,6 +70,22 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
   late int _tab = widget.initialTab;
   GitStatus? _git;
 
+  /// The deployment offers artifacts: the fourth segment lists this session's.
+  bool _artifacts = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final sessionId = widget.ws.sessionId;
+    if (sessionId == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final client = AppScope.read(context).client;
+      final on = await ArtifactsAvailability.of(client);
+      if (mounted && on) setState(() => _artifacts = true);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -107,6 +125,7 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
       0 => WorkspaceTasks(
           ws: widget.ws, tasks: widget.tasks, threads: widget.threads, onOpenThread: widget.onOpenThread),
       1 => WorkspaceFiles(ws: widget.ws),
+      3 when _artifacts => SessionArtifacts(sessionId: widget.ws.sessionId!),
       _ => WorkspaceGit(ws: widget.ws, onStatus: (g) => setState(() => _git = g)),
     };
     return Column(children: [
@@ -129,6 +148,7 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
               (0, running > 0 ? '${l.tabTasks} · $running' : l.tabTasks),
               (1, l.tabFiles),
               (2, changes > 0 ? '${l.tabGit} · $changes' : l.tabGit),
+              if (_artifacts) (3, l.tabArtifacts),
             ],
             value: _tab,
             onChanged: (i) => setState(() => _tab = i),
@@ -139,6 +159,7 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
           tab(0, AppIcons.checklist, l.tabTasks, running),
           tab(1, AppIcons.accountTreeOutlined, l.tabFiles, 0),
           tab(2, AppIcons.commit, l.tabGit, changes),
+          if (_artifacts) tab(3, AppIcons.layersOutlined, l.tabArtifacts, 0),
         ]),
       Divider(height: 1, color: p.hairline),
       Expanded(child: body),

@@ -4,17 +4,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/api/artifacts.dart';
 import '../../core/api/models.dart';
+import '../../core/artifacts/auto_open.dart';
 import '../../core/api/workspace.dart';
 import '../../core/auth/app_state.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/icons.dart';
 import '../../ui/theme.dart';
+import '../artifacts/artifact_list.dart';
+import '../artifacts/artifact_viewer.dart';
 import '../files/workspace_tree.dart';
 import '../sessions/workspace_sheet.dart';
 
 /// The tabs of the side panel, in the web console's order.
-enum PanelTab { sessions, files, git, tasks }
+enum PanelTab { sessions, files, git, tasks, artifacts }
 
 /// What the conversation on screen gives the side panel: its workspace and
 /// the tasks it started. Null for a new chat (the panel then has Sessions only).
@@ -86,7 +90,86 @@ class SessionPanel extends ChangeNotifier {
     if (w == null) return const [PanelTab.sessions];
     // A coordinator too (unlike the console): it runs commands in its own
     // workspace, and an expanded thread of it is that session's.
-    return PanelTab.values;
+    return [
+      for (final t in PanelTab.values)
+        if (t != PanelTab.artifacts || (_artifacts && w.ref.sessionId != null)) t,
+    ];
+  }
+
+  /// The deployment offers artifacts: the Artifacts tab is shown.
+  bool get artifactsEnabled => _artifacts;
+  bool _artifacts = false;
+  set artifactsEnabled(bool on) {
+    if (on == _artifacts) return;
+    _artifacts = on;
+    _notifySoon();
+  }
+
+  /// The Artifacts tab's navigator: its list, and a viewer on top.
+  GlobalKey<NavigatorState> get artifactsKey => _artifactsKey;
+  GlobalKey<NavigatorState> _artifactsKey = GlobalKey<NavigatorState>();
+
+  /// Which card opens by itself when it arrives (D23).
+  final ArtifactAutoOpen autoOpen = ArtifactAutoOpen();
+
+  /// The artifact the panel's viewer shows, if any.
+  String? get showingArtifact => _showingArtifact;
+  String? _showingArtifact;
+  int _viewerGen = 0;
+
+  /// An artifact's viewer in the Artifacts tab, over its list (the web console's dock viewer). [reveal] false
+  /// switches the tab without showing a hidden panel (a composer is being typed in).
+  void showArtifact({required String artifactId, int? revision, String? title, required AppState app, bool reveal = true}) {
+    _tab = PanelTab.artifacts;
+    visited.add(PanelTab.artifacts);
+    if (reveal) _show();
+    _showingArtifact = artifactId;
+    notifyListeners();
+    final sessionId = _workspace?.ref.sessionId;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      final nav = _artifactsKey.currentState;
+      if (nav == null) return;
+      // A pop completes after this frame: the generation tells a replaced viewer from one the person closed.
+      final gen = ++_viewerGen;
+      nav.popUntil((r) => r.isFirst);
+      _showingArtifact = artifactId;
+      final route = MaterialPageRoute<void>(
+        builder: (context) => AppScope(
+          state: app,
+          child: ArtifactViewer(
+            artifactId: artifactId,
+            revision: revision,
+            sessionId: sessionId,
+            title: title,
+            extraActions: [
+              ArtifactViewerAction(AppIcons.openInFull, AppLocalizations.of(context).artifactOpenBeside, (_, n) {
+                // The conversation's column, as a file from the panel opens.
+                if (showBeside(
+                  ArtifactViewer(artifactId: artifactId, revision: n, sessionId: sessionId, title: title),
+                  app,
+                )) {
+                  nav.pop();
+                }
+              }),
+            ],
+          ),
+        ),
+      );
+      nav.push(route).then((_) {
+        if (gen != _viewerGen) return;
+        // Closed by the person: it doesn't open by itself again during this visit.
+        autoOpen.closed(artifactId, revision ?? 0);
+        if (_showingArtifact == artifactId) _showingArtifact = null;
+      });
+    });
+  }
+
+  /// The transcript's artifact cards (D23, the Mac only): the newest card that arrived after the first page opens
+  /// in the Artifacts tab, unless the person closed it; while a composer holds a draft a hidden panel stays hidden.
+  void cardsArrived(String sessionId, List<ArtifactMarker> cards, {required bool composing, required AppState app}) {
+    final m = autoOpen.arrived(sessionId, cards, showing: _showingArtifact);
+    if (m == null || !_artifacts || _workspace == null) return;
+    showArtifact(artifactId: m.artifactId, revision: m.revision, title: m.title, app: app, reveal: !composing);
   }
 
   /// The Tasks tab's navigator: a thread or a task opens on it.
@@ -109,6 +192,10 @@ class SessionPanel extends ChangeNotifier {
     _picked = false;
     _gitChanges = 0;
     _tasksKey = GlobalKey<NavigatorState>();
+    _artifactsKey = GlobalKey<NavigatorState>();
+    _showingArtifact = null;
+    _viewerGen++;
+    autoOpen.reset();
     notifyListeners();
   }
 
@@ -197,7 +284,11 @@ class SessionPanel extends ChangeNotifier {
 
   /// Back (⌘[) in the panel: pops what its tab pushed. False when there was nothing.
   bool back() {
-    final nav = _tab == PanelTab.tasks ? _tasksKey.currentState : null;
+    final nav = switch (_tab) {
+      PanelTab.tasks => _tasksKey.currentState,
+      PanelTab.artifacts => _artifactsKey.currentState,
+      _ => null,
+    };
     if (nav == null || !nav.canPop()) return false;
     nav.pop();
     return true;
@@ -269,6 +360,18 @@ class SessionSidePanel extends StatelessWidget {
         PanelTab.git => Scaffold(
           body: WorkspaceGit(ws: w.ref, onStatus: (g) => panel.reportGit(g.files.length)),
         ),
+        PanelTab.artifacts => _TabNavigator(
+          navKey: panel.artifactsKey,
+          page: Builder(
+            builder: (context) => Scaffold(
+              body: SessionArtifacts(
+                sessionId: w.ref.sessionId!,
+                onOpen: (a) =>
+                    panel.showArtifact(artifactId: a.id, title: a.title, app: AppScope.read(context)),
+              ),
+            ),
+          ),
+        ),
         // The list follows the tasks the conversation publishes.
         _ => _TabNavigator(
           navKey: panel.tasksKey,
@@ -311,12 +414,14 @@ class SessionSidePanel extends StatelessWidget {
                           PanelTab.files => AppIcons.accountTreeOutlined,
                           PanelTab.git => AppIcons.commit,
                           PanelTab.tasks => AppIcons.checklist,
+                          PanelTab.artifacts => AppIcons.layersOutlined,
                         },
                         label: switch (t) {
                           PanelTab.sessions => l.tabSessions,
                           PanelTab.files => l.tabFiles,
                           PanelTab.git => l.tabGit,
                           PanelTab.tasks => l.tabTasks,
+                          PanelTab.artifacts => l.tabArtifacts,
                         },
                         badge: switch (t) {
                           PanelTab.tasks => running,

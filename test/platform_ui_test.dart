@@ -378,7 +378,8 @@ void main() {
     expect(nav.panel.main, same(nav.sessionsDetail!.navKey));
     expect(nav.panel.tab, PanelTab.sessions);
     nav.panel.publish(const PanelWorkspace(ref: WorkspaceRef(agentId: 'a1', agentName: 'deploy-bot'), tasks: []));
-    expect(nav.panel.tabs, PanelTab.values);
+    // Artifacts only where the deployment offers them, for a session.
+    expect(nav.panel.tabs, [PanelTab.sessions, PanelTab.files, PanelTab.git, PanelTab.tasks]);
     nav.panel.select(PanelTab.git);
     // A coordinator opens on its tasks, unless the person already picked a tab.
     nav.showConversation(conversation);
@@ -671,7 +672,8 @@ void main() {
     await settings(tester, push: true);
     expect(find.text(en.notificationsOn), findsOneWidget);
     expect(find.text(en.openSettings), findsOneWidget);
-    expect(find.byType(Switch), findsNothing);
+    expect(find.descendant(of: find.byType(NotificationStatus), matching: find.byType(Switch)), findsNothing);
+    expect(find.text('Notify me when agents need me'), findsNothing);
   });
 
   on('iOS: a wrapped status line fits its card at any width', TargetPlatform.iOS, (tester) async {
@@ -689,7 +691,8 @@ void main() {
     expect(find.text(en.notificationsOff), findsOneWidget);
     expect(find.text(en.notificationsOffHint), findsOneWidget);
     expect(find.text(en.openSettings), findsOneWidget);
-    expect(find.byType(Switch), findsNothing);
+    expect(find.descendant(of: find.byType(NotificationStatus), matching: find.byType(Switch)), findsNothing);
+    expect(find.text('Notify me when agents need me'), findsNothing);
   });
 
   on('macOS: Open System Settings; never asked offers to allow', TargetPlatform.macOS, (tester) async {

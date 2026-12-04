@@ -1,0 +1,248 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/api/artifacts.dart';
+import '../../core/api/models.dart';
+import '../../core/artifacts/cache.dart';
+import '../../core/artifacts/cellular.dart';
+import '../../core/artifacts/files.dart';
+import '../../core/auth/account.dart';
+import '../../core/auth/app_state.dart';
+import '../../core/console_links.dart';
+import '../../core/share_links.dart';
+import '../../l10n/app_localizations.dart';
+import '../../ui/adaptive.dart';
+import '../../ui/icons.dart';
+import '../../ui/platform.dart';
+import '../files/file_kind.dart';
+import '../desktop/session_panel.dart';
+import '../nav.dart';
+import 'artifact_viewer.dart';
+
+/// Opens an artifact's viewer: a page of its own (full screen on a phone, a panel over the window on the Mac).
+/// [revision] null opens the latest; [sessionId] is the session whose cards share what the viewer reads.
+/// On the Mac beside a conversation it opens opposite the card (artifacts.md §11.2): a card in the conversation in
+/// the side panel's Artifacts tab, one in the panel (a task's thread) in the conversation's column.
+Future<void> openArtifact(BuildContext context, String artifactId,
+    {int? revision, String? sessionId, String? title}) async {
+  final panel = SessionPanelScope.maybeOf(context);
+  if (panel != null && panel.artifactsEnabled) {
+    final app = AppScope.read(context);
+    if (!SessionPanelScope.isInPanel(context)) {
+      return panel.showArtifact(artifactId: artifactId, revision: revision, title: title, app: app);
+    }
+    final beside = ArtifactViewer(artifactId: artifactId, revision: revision, sessionId: sessionId, title: title);
+    if (panel.showBeside(beside, app)) return;
+  }
+  push<void>(context, ArtifactViewer(artifactId: artifactId, revision: revision, sessionId: sessionId, title: title));
+}
+
+/// The console host an account's links use: the console a QR sign-in recorded, else its server's callback host.
+String? consoleHostOf(AppState app, Account a) {
+  final origin = a.consoleOrigin == null ? null : Uri.tryParse(a.consoleOrigin!);
+  if (origin != null && origin.host.isNotEmpty) return origin.host;
+  return app.envOf(a)?.callbackHost;
+}
+
+/// Every console host an account here signs in through, for recognizing links.
+Set<String> knownConsoleHosts(AppState app) => {
+      for (final a in app.accounts) ?consoleHostOf(app, a),
+    };
+
+/// The account here that is the organization a link's [slug] names on the console [host]; null when none is
+/// signed in. `-` names the open one.
+Future<Account?> accountForSlug(AppState app, String host, String slug) async {
+  final cur = app.current;
+  if (cur == null) return null;
+  bool onHost(Account a) => consoleHostOf(app, a)?.toLowerCase() == host.toLowerCase();
+  if (slug == '-') return onHost(cur) ? cur : null;
+  if (onHost(cur) && await currentOrgSlug(app) == slug) return cur;
+  final Map<String, List<Org>?> orgs;
+  try {
+    orgs = await app.memberOrgs();
+  } catch (_) {
+    return null;
+  }
+  for (final a in app.accounts) {
+    if (!onHost(a)) continue;
+    final match = orgs[a.apiBase]?.any((o) => o.id == a.orgId && o.slug == slug) ?? false;
+    if (match) return a;
+  }
+  return null;
+}
+
+/// A console artifact link: the viewer when its organization is signed in here (switching to it first, as a
+/// notification does), else the browser.
+Future<void> openArtifactLink(BuildContext context, ArtifactLink link) async {
+  final app = AppScope.read(context);
+  final host = link.uri?.host ?? app.currentEnv.callbackHost;
+  final account = await accountForSlug(app, host, link.slug);
+  if (!context.mounted) return;
+  var target = context;
+  if (account != null && account.id != app.current?.id) {
+    // Pages of the other organization would stay under the new one: go back to the shell first.
+    final nav = Navigator.of(context, rootNavigator: true)..popUntil((r) => r.isFirst);
+    if (!await app.showOrg(account.orgId) || !nav.mounted) return;
+    target = nav.context;
+  }
+  // A deployment without artifacts: the console says so better than the app can.
+  if (account == null || !await ArtifactsAvailability.of(app.client)) {
+    final u = link.uri;
+    if (u != null) await launchUrl(u, mode: LaunchMode.externalApplication);
+    return;
+  }
+  if (!target.mounted) return;
+  await openArtifact(target, link.artifactId, revision: link.revision);
+}
+
+/// Opens [uri] in the app when it is an artifact link of a console here; false when it is not one.
+bool openIfArtifactLink(BuildContext context, Uri uri) {
+  final app = AppScope.read(context);
+  if (app.current == null) return false;
+  final link = parseArtifactLink(uri.toString(), app.currentEnv, hosts: knownConsoleHosts(app));
+  if (link == null || ArtifactsAvailability.known(app.client.apiBase) == false) return false;
+  unawaited(openArtifactLink(context, link));
+  return true;
+}
+
+/// The console page of the artifact in the open organization; null when the console isn't known.
+Future<Uri?> artifactPage(AppState app, String artifactId, {int? revision}) async =>
+    artifactConsoleLink(app, await currentOrgSlug(app), artifactId, revision: revision);
+
+/// Opens the console page in the browser.
+Future<void> openArtifactInBrowser(BuildContext context, String artifactId, {int? revision}) async {
+  final l = AppLocalizations.of(context);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final link = await artifactPage(AppScope.read(context), artifactId, revision: revision);
+  if (link == null) {
+    messenger?.showSnackBar(SnackBar(content: Text(l.artifactNoConsole)));
+    return;
+  }
+  await launchUrl(link, mode: LaunchMode.externalApplication);
+}
+
+/// Copies the console link of a revision.
+Future<void> copyArtifactLink(BuildContext context, String artifactId, {int? revision}) async {
+  final l = AppLocalizations.of(context);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final link = await artifactPage(AppScope.read(context), artifactId, revision: revision);
+  if (link == null) {
+    messenger?.showSnackBar(SnackBar(content: Text(l.artifactNoConsole)));
+    return;
+  }
+  await Clipboard.setData(ClipboardData(text: link.toString()));
+  messenger?.showSnackBar(SnackBar(content: Text(l.copied)));
+}
+
+/// Downloads a revision: a single file streams to a temporary file and goes to the system share sheet (save to
+/// Files, AirDrop, another app), then is deleted; a multi-file revision is zipped by the console in the browser.
+Future<void> downloadArtifact(BuildContext context, String artifactId, int revision) async {
+  final app = AppScope.read(context);
+  final l = AppLocalizations.of(context);
+  final org = app.current?.orgId;
+  if (org == null) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final box = context.findRenderObject() as RenderBox?;
+  final origin = box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero) & box.size;
+  final ArtifactRevision rev;
+  try {
+    rev = await app.client.artifactRevision(org, artifactId, revision);
+  } catch (_) {
+    messenger?.showSnackBar(SnackBar(content: Text(l.artifactDownloadFailed)));
+    return;
+  }
+  if (!context.mounted) return;
+  if (rev.files.length > 1) {
+    await openArtifactInBrowser(context, artifactId, revision: revision);
+    return;
+  }
+  final entry = rev.entryFile;
+  if (entry == null) return;
+  if (await CellularAsk.shouldAsk(entry.bytes)) {
+    if (!context.mounted) return;
+    final ok = await confirmDialog(
+      context,
+      title: l.artifactCellularDownloadTitle(formatBytes(entry.bytes)),
+      body: l.artifactCellularDownloadBody,
+      cancel: l.cancel,
+      confirm: l.artifactDownload,
+    );
+    if (ok != true || !context.mounted) return;
+  }
+  if (!context.mounted) return;
+  final files = ArtifactFiles(client: app.client, orgId: org, artifactId: artifactId, revision: revision);
+  try {
+    final file = await _withProgress(context, (cancel) => files.download(entry.path, cancel: cancel));
+    if (file == null) return;
+    await SharePlus.instance.share(ShareParams(
+      files: [XFile(file.path, mimeType: bareMediaType(entry.mediaType), name: artifactFileName(entry.path))],
+      sharePositionOrigin: origin,
+    ));
+  } on DownloadCancelled {
+    // Stopped by the person.
+  } catch (_) {
+    messenger?.showSnackBar(SnackBar(content: Text(l.artifactDownloadFailed)));
+  } finally {
+    await files.dispose();
+  }
+}
+
+/// Runs a download under a small "Downloading…" dialog with Cancel; null when cancelled.
+Future<File?> _withProgress(BuildContext context, Future<File> Function(Future<void> cancel) run) async {
+  final l = AppLocalizations.of(context);
+  final cancel = Completer<void>();
+  final nav = Navigator.of(context, rootNavigator: true);
+  var open = true;
+  unawaited(showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    useRootNavigator: true,
+    builder: (c) => AlertDialog(
+      content: Row(children: [
+        const SizedBox(width: 22, height: 22, child: Spinner(strokeWidth: 2)),
+        const SizedBox(width: 16),
+        Expanded(child: Text(l.artifactDownloading)),
+      ]),
+      actions: [
+        TextButton(
+          onPressed: () {
+            if (!cancel.isCompleted) cancel.complete();
+          },
+          child: Text(l.cancel),
+        ),
+      ],
+    ),
+  ).whenComplete(() => open = false));
+  try {
+    return await run(cancel.future);
+  } on DownloadCancelled {
+    return null;
+  } finally {
+    if (open && nav.mounted) nav.pop();
+  }
+}
+
+/// A card's long-press menu (a right-click on the Mac): Download and Copy link.
+Future<void> showArtifactCardMenu(BuildContext context, ArtifactMarker marker, {required bool canDownload}) async {
+  final l = AppLocalizations.of(context);
+  Haptics.medium();
+  final pick = await showActionMenu<String>(context, cancel: l.cancel, actions: [
+    if (canDownload) MenuAction('download', AppIcons.download, l.artifactDownload),
+    MenuAction('copy', AppIcons.link, l.copyLink),
+    MenuAction('browser', AppIcons.openInNew, l.artifactOpenInBrowser),
+  ]);
+  if (!context.mounted) return;
+  switch (pick) {
+    case 'download':
+      await downloadArtifact(context, marker.artifactId, marker.revision);
+    case 'copy':
+      await copyArtifactLink(context, marker.artifactId, revision: marker.revision);
+    case 'browser':
+      await openArtifactInBrowser(context, marker.artifactId, revision: marker.revision);
+  }
+}

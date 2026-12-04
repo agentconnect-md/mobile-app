@@ -1,3 +1,4 @@
+import 'api/artifacts.dart';
 import 'auth/app_state.dart';
 import 'auth/native.dart';
 import 'console_links.dart';
@@ -40,4 +41,42 @@ Uri? sessionLink(AppState app, String slug, String sessionId, {int? seq, String?
       'sessions/$sessionId',
       query: thread == null ? null : {'thread': thread},
       fragment: seq == null ? null : 'msg=$seq',
+    );
+
+/// A console artifact link: `/<org>/artifacts/<id>[?revision=<n>]` (what an agent's publish returns).
+class ArtifactLink {
+  const ArtifactLink({required this.slug, required this.artifactId, this.revision, this.uri});
+  final String slug;
+  final String artifactId;
+
+  /// The revision the link is pinned to; null opens the latest.
+  final int? revision;
+
+  /// The link as given, for the browser when the app can't open it.
+  final Uri? uri;
+}
+
+/// Parses a console artifact link of this build's console (or of [hosts], the consoles accounts here came
+/// from); null otherwise. Share links (`/share/<token>`) are not artifact links.
+ArtifactLink? parseArtifactLink(String raw, AppEnv env, {Iterable<String> hosts = const []}) {
+  final u = Uri.tryParse(raw);
+  if (u == null || u.scheme != 'https') return null;
+  final host = u.host.toLowerCase();
+  if (host != env.callbackHost.toLowerCase() && !hosts.any((h) => h.toLowerCase() == host)) return null;
+  final segs = u.pathSegments.where((s) => s.isNotEmpty).toList();
+  if (segs.length != 3 || segs[1] != 'artifacts' || !isArtifactId(segs[2])) return null;
+  return ArtifactLink(
+    slug: segs[0],
+    artifactId: segs[2],
+    revision: requestedRevision(u.queryParameters['revision']),
+    uri: u,
+  );
+}
+
+/// The console page of an artifact, pinned to [revision] when given; null when the console isn't known.
+Uri? artifactConsoleLink(AppState app, String slug, String artifactId, {int? revision}) => consoleUri(
+      app,
+      slug,
+      'artifacts/$artifactId',
+      query: revision == null ? null : {'revision': '$revision'},
     );
