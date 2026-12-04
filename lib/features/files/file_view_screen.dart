@@ -270,7 +270,7 @@ class _FileViewScreenState extends State<FileViewScreen> {
           if (code != null) ...[const SizedBox(width: 8), ChangeTag(code)],
           if (md) ...[
             const SizedBox(width: 10),
-            _MiniToggle(
+            MiniToggle(
               items: [(true, l.filePreview), (false, l.fileSource)],
               value: _preview,
               onChanged: (v) => setState(() => _preview = v),
@@ -322,7 +322,7 @@ class _FileViewScreenState extends State<FileViewScreen> {
           children: [
             MarkdownBody(
               data: f.text,
-              styleSheet: _markdownStyle(context),
+              styleSheet: documentMarkdownStyle(context),
               onTapLink: (text, href, title) => _openLink(href),
               imageBuilder: (uri, title, alt) => _markdownImage(context, uri, alt),
             ),
@@ -422,44 +422,6 @@ class _FileViewScreenState extends State<FileViewScreen> {
     if (target == null || FileKind.of(target).preview != FilePreview.image) return fallback;
     return _WorkspaceImage(ws: widget.ws, path: target, fallback: fallback);
   }
-
-  MarkdownStyleSheet _markdownStyle(BuildContext context) {
-    final p = context.pal;
-    final body = TextStyle(fontSize: 15, height: 1.55, color: p.ink);
-    final code = mono(context, size: 13, color: p.ink);
-    return MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-      p: body,
-      a: TextStyle(color: p.link),
-      h1: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, height: 1.3),
-      h2: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, height: 1.3),
-      h3: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, height: 1.35),
-      h4: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-      h1Padding: const EdgeInsets.only(top: 4, bottom: 4),
-      h2Padding: const EdgeInsets.only(top: 12, bottom: 2),
-      h3Padding: const EdgeInsets.only(top: 10),
-      listBullet: body,
-      blockSpacing: 12,
-      code: code.copyWith(backgroundColor: p.sunken, fontSize: 13.5),
-      codeblockPadding: const EdgeInsets.all(12),
-      codeblockDecoration: BoxDecoration(
-        color: p.sunken,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: p.hairline),
-      ),
-      blockquote: TextStyle(fontSize: 15, height: 1.55, color: p.secondary),
-      blockquotePadding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
-      blockquoteDecoration: BoxDecoration(
-        border: Border(left: BorderSide(color: p.borderStrong, width: 3)),
-      ),
-      horizontalRuleDecoration: BoxDecoration(
-        border: Border(top: BorderSide(color: p.hairline)),
-      ),
-      tableHead: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-      tableBody: TextStyle(fontSize: 14, color: p.ink),
-      tableBorder: TableBorder.all(color: p.border),
-      tableCellsPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-    );
-  }
 }
 
 /// An image a Markdown file links by relative path, read from the workspace.
@@ -505,8 +467,8 @@ class _WorkspaceImageState extends State<_WorkspaceImage> {
 }
 
 /// Two-option switch sized for a header row (Preview / Code).
-class _MiniToggle<T> extends StatelessWidget {
-  const _MiniToggle({required this.items, required this.value, required this.onChanged});
+class MiniToggle<T> extends StatelessWidget {
+  const MiniToggle({super.key, required this.items, required this.value, required this.onChanged});
   final List<(T, String)> items;
   final T value;
   final ValueChanged<T> onChanged;
@@ -555,4 +517,43 @@ class _MiniToggle<T> extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The roomy document typography of a Markdown file or artifact (unlike the chat's compact one).
+MarkdownStyleSheet documentMarkdownStyle(BuildContext context) {
+  final p = context.pal;
+  final body = TextStyle(fontSize: 15, height: 1.55, color: p.ink);
+  final code = mono(context, size: 13, color: p.ink);
+  return MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+    p: body,
+    a: TextStyle(color: p.link),
+    h1: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, height: 1.3),
+    h2: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, height: 1.3),
+    h3: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, height: 1.35),
+    h4: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+    h1Padding: const EdgeInsets.only(top: 4, bottom: 4),
+    h2Padding: const EdgeInsets.only(top: 12, bottom: 2),
+    h3Padding: const EdgeInsets.only(top: 10),
+    listBullet: body,
+    blockSpacing: 12,
+    code: code.copyWith(backgroundColor: p.sunken, fontSize: 13.5),
+    codeblockPadding: const EdgeInsets.all(12),
+    codeblockDecoration: BoxDecoration(
+      color: p.sunken,
+      borderRadius: BorderRadius.circular(8),
+      border: Border.all(color: p.hairline),
+    ),
+    blockquote: TextStyle(fontSize: 15, height: 1.55, color: p.secondary),
+    blockquotePadding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
+    blockquoteDecoration: BoxDecoration(
+      border: Border(left: BorderSide(color: p.borderStrong, width: 3)),
+    ),
+    horizontalRuleDecoration: BoxDecoration(
+      border: Border(top: BorderSide(color: p.hairline)),
+    ),
+    tableHead: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+    tableBody: TextStyle(fontSize: 14, color: p.ink),
+    tableBorder: TableBorder.all(color: p.border),
+    tableCellsPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+  );
 }

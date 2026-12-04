@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../core/api/artifacts.dart';
 import '../../core/api/capability_requests.dart';
 import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
@@ -17,6 +18,7 @@ import '../../l10n/app_localizations.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../../core/api/workspace.dart';
+import '../artifacts/artifact_card.dart';
 import '../sessions/task_widgets.dart';
 import '../sessions/thread_widgets.dart';
 import 'attachment_views.dart';
@@ -345,7 +347,7 @@ class EntryView extends StatelessWidget {
       UserEntry() => _message(context, e.text, e.onReplyInThread,
           _UserBubble(text: e.text, name: e.name, images: e.images, files: e.files, steered: e.steered)),
       AgentEntry() => _message(context, e.text, e.onReplyInThread,
-          _AgentMessage(text: e.text, agent: agent, images: e.images, files: e.files)),
+          _AgentMessage(text: e.text, agent: agent, images: e.images, files: e.files, sessionId: sessionId)),
       ThreadFooterEntry() => ThreadFooter(summary: e.summary, agent: agent, onOpen: e.onOpen),
       HandedEntry() => ThreadLink(icon: AppIcons.subdirectoryArrowRight, text: l.repliedToThread(e.title ?? l.untitled), onOpen: e.onOpen),
       InThreadEntry() => ThreadLink(icon: AppIcons.forumOutlined, text: l.inThread(e.excerpt ?? '…'), onOpen: e.onOpen),
@@ -447,15 +449,22 @@ class SteerTag extends StatelessWidget {
 }
 
 class _AgentMessage extends StatelessWidget {
-  const _AgentMessage({required this.text, required this.agent, this.images = const [], this.files = const []});
+  const _AgentMessage(
+      {required this.text, required this.agent, this.images = const [], this.files = const [], this.sessionId});
   final String text;
   final Agent? agent;
   final List<ImageAttachment> images;
   final List<MarkedFile> files;
+
+  /// The session the message is in: its artifact cards share one read per artifact.
+  final String? sessionId;
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
     final a = agent;
+    // A publication ends in an artifact marker: the text before it is the caption, the marker a card.
+    final published = parseArtifactMarker(text);
+    final caption = published == null ? text : published.caption.trimRight();
     return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 4),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -466,7 +475,7 @@ class _AgentMessage extends StatelessWidget {
             Text(a?.label ?? '',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.agentName)),
             const SizedBox(height: 4),
-            if (text.isNotEmpty)
+            if (caption.isNotEmpty)
               ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: bubbleWidth(context, 0.78)),
                 child: Container(
@@ -476,7 +485,19 @@ class _AgentMessage extends StatelessWidget {
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(color: p.agentBubbleBorder),
                   ),
-                  child: MessageMarkdown(text),
+                  child: MessageMarkdown(caption),
+                ),
+              ),
+            if (published != null)
+              Padding(
+                padding: EdgeInsets.only(top: caption.isEmpty ? 0 : 6),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: bubbleWidth(context, 0.78)),
+                  child: ArtifactCard(
+                    key: ValueKey('artifact:${published.artifact.artifactId}:${published.artifact.revision}'),
+                    marker: published.artifact,
+                    sessionId: sessionId,
+                  ),
                 ),
               ),
             AttachmentCards(images: images, files: files),

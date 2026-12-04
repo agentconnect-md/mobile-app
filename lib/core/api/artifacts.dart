@@ -1,0 +1,482 @@
+import 'dart:convert';
+
+import 'models.dart';
+
+// Artifacts (agentconnect `artifacts.md`, `mobile-artifacts.md`): the transcript marker, the CP's DTOs, how an entry
+// opens, and paths inside a revision. Ported from the console's `lib/artifact.ts`.
+
+/// The card a publication leaves in a transcript: `[artifact: <id> r<n> "<title>"]`.
+class ArtifactMarker {
+  const ArtifactMarker({required this.artifactId, required this.revision, required this.title});
+  final String artifactId;
+  final int revision;
+  final String title;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ArtifactMarker && other.artifactId == artifactId && other.revision == revision && other.title == title;
+  @override
+  int get hashCode => Object.hash(artifactId, revision, title);
+  @override
+  String toString() => 'ArtifactMarker($artifactId r$revision)';
+}
+
+final _uuid = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');
+final _markerRe = RegExp(r'(?:^|\n)\[artifact: ([0-9a-f-]{36}) r([1-9]\d{0,8}) ("(?:[^"\\\n]|\\.)*")\]$');
+
+/// The marker on a text's last line and the caption before it, or null when the text ends in none (the protocol's
+/// `parseArtifactMarker`: the title is a JSON string).
+({String caption, ArtifactMarker artifact})? parseArtifactMarker(String text) {
+  if (!text.contains('[artifact: ')) return null;
+  final m = _markerRe.firstMatch(text);
+  if (m == null) return null;
+  final id = m.group(1)!;
+  if (!_uuid.hasMatch(id)) return null;
+  final Object? title;
+  try {
+    title = jsonDecode(m.group(3)!);
+  } on FormatException {
+    return null;
+  }
+  if (title is! String) return null;
+  final whole = m.group(0)!;
+  return (
+    caption: text.substring(0, text.length - whole.length),
+    artifact: ArtifactMarker(artifactId: id, revision: int.parse(m.group(2)!), title: title),
+  );
+}
+
+/// Whether a string has the shape of an artifact id.
+bool isArtifactId(String value) => _uuid.hasMatch(value);
+
+/// The revision a `?revision=` value asks for, or null when it names none.
+int? requestedRevision(String? value) {
+  if (value == null || !RegExp(r'^[1-9]\d{0,8}$').hasMatch(value)) return null;
+  return int.parse(value);
+}
+
+/// How an entry opens (artifacts.md §9), which also picks the card's icon.
+enum ArtifactKind { page, document, slides, spreadsheet, image, pdf, code, other }
+
+/// The document, deck and table formats the console's viewers open.
+enum OfficeFormat { docx, pptx, xlsx, xls, ods, csv, tsv }
+
+const _textTypes = {
+  'application/json',
+  'application/ld+json',
+  'application/xml',
+  'application/javascript',
+  'application/ecmascript',
+  'application/typescript',
+  'application/x-sh',
+  'application/x-yaml',
+  'application/yaml',
+  'application/toml',
+  'application/sql',
+  'application/x-ndjson',
+};
+final _markdownName = RegExp(r'\.(md|markdown)$', caseSensitive: false);
+final _officeFormats = <OfficeFormat, (String, RegExp)>{
+  OfficeFormat.docx: (
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    RegExp(r'\.docx$', caseSensitive: false),
+  ),
+  OfficeFormat.pptx: (
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    RegExp(r'\.pptx$', caseSensitive: false),
+  ),
+  OfficeFormat.xlsx: (
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    RegExp(r'\.xlsx$', caseSensitive: false),
+  ),
+  OfficeFormat.xls: ('application/vnd.ms-excel', RegExp(r'\.xls$', caseSensitive: false)),
+  OfficeFormat.ods: ('application/vnd.oasis.opendocument.spreadsheet', RegExp(r'\.ods$', caseSensitive: false)),
+  OfficeFormat.csv: ('text/csv', RegExp(r'\.csv$', caseSensitive: false)),
+  OfficeFormat.tsv: ('text/tab-separated-values', RegExp(r'\.tsv$', caseSensitive: false)),
+};
+
+/// The types a publisher gives a file it does not know, where the name decides.
+const _genericTypes = {'', 'application/octet-stream', 'application/zip'};
+
+String bareMediaType(String mediaType) => mediaType.toLowerCase().split(';').first.trim();
+
+/// Which office or delimited format an entry is, by its media type or, under a generic one, its name.
+OfficeFormat? officeFormat(String mediaType, String path) {
+  final type = bareMediaType(mediaType);
+  final generic = _genericTypes.contains(type);
+  for (final e in _officeFormats.entries) {
+    final (formatType, ext) = e.value;
+    if (type == formatType || (generic && ext.hasMatch(path))) return e.key;
+  }
+  return null;
+}
+
+ArtifactKind artifactKind(String mediaType, String path) {
+  final type = bareMediaType(mediaType);
+  if (type == 'text/html' || type == 'application/xhtml+xml') return ArtifactKind.page;
+  if (type == 'text/markdown' || type == 'text/x-markdown' || _markdownName.hasMatch(path)) {
+    return ArtifactKind.document;
+  }
+  final office = officeFormat(type, path);
+  if (office != null) {
+    return switch (office) {
+      OfficeFormat.docx => ArtifactKind.document,
+      OfficeFormat.pptx => ArtifactKind.slides,
+      _ => ArtifactKind.spreadsheet,
+    };
+  }
+  if (type.startsWith('image/')) return ArtifactKind.image;
+  if (type == 'application/pdf') return ArtifactKind.pdf;
+  if (type.startsWith('text/') || _textTypes.contains(type) || type.endsWith('+json') || type.endsWith('+xml')) {
+    return ArtifactKind.code;
+  }
+  return ArtifactKind.other;
+}
+
+/// How the app draws an entry: the console's kinds split by what renders natively.
+enum ArtifactRender { markdown, image, svg, pdf, text, csv, web, other }
+
+ArtifactRender artifactRender(String mediaType, String path) {
+  final type = bareMediaType(mediaType);
+  if (type == 'image/svg+xml') return ArtifactRender.svg;
+  final office = officeFormat(type, path);
+  if (office == OfficeFormat.csv || office == OfficeFormat.tsv) return ArtifactRender.csv;
+  return switch (artifactKind(mediaType, path)) {
+    ArtifactKind.page => ArtifactRender.web,
+    ArtifactKind.document => office == null ? ArtifactRender.markdown : ArtifactRender.web,
+    ArtifactKind.slides || ArtifactKind.spreadsheet => ArtifactRender.web,
+    ArtifactKind.image => ArtifactRender.image,
+    ArtifactKind.pdf => ArtifactRender.pdf,
+    ArtifactKind.code => ArtifactRender.text,
+    ArtifactKind.other => ArtifactRender.other,
+  };
+}
+
+/// The last segment of a manifest path, the name a single-file download saves under.
+String artifactFileName(String path) {
+  final last = path.split('/').last;
+  return last.isEmpty ? path : last;
+}
+
+/// A reference inside an entry resolved to a manifest path beside it, or null for an absolute, external or
+/// escaping one (the console's `resolveArtifactRef`).
+String? resolveArtifactRef(String entry, String ref) {
+  final bare = ref.split(RegExp(r'[?#]')).first;
+  if (bare.isEmpty ||
+      bare.startsWith('/') ||
+      bare.startsWith(r'\') ||
+      RegExp(r'^[a-z][a-z0-9+.-]*:', caseSensitive: false).hasMatch(bare)) {
+    return null;
+  }
+  final String decoded;
+  try {
+    decoded = Uri.decodeComponent(bare);
+  } on ArgumentError {
+    return null;
+  } on FormatException {
+    return null;
+  }
+  final segments = entry.split('/')..removeLast();
+  for (final s in decoded.split('/')) {
+    if (s.isEmpty || s == '.') continue;
+    if (s == '..') {
+      if (segments.isEmpty) return null;
+      segments.removeLast();
+    } else {
+      segments.add(s);
+    }
+  }
+  return segments.isEmpty ? null : segments.join('/');
+}
+
+int _int(dynamic v) => v is num && v.isFinite ? v.round() : 0;
+
+/// One revision's file, as the manifest lists it.
+class ArtifactFile {
+  const ArtifactFile({required this.path, required this.bytes, required this.mediaType, this.sha256 = ''});
+  final String path;
+  final String sha256;
+  final int bytes;
+  final String mediaType;
+
+  static ArtifactFile? fromJson(dynamic j) {
+    final m = asMap(j);
+    final path = asStr(m['path']);
+    if (path == null || path.isEmpty) return null;
+    return ArtifactFile(
+      path: path,
+      sha256: asStr(m['sha256']) ?? '',
+      bytes: _int(m['bytes']),
+      mediaType: asStr(m['mediaType']) ?? 'application/octet-stream',
+    );
+  }
+}
+
+/// A ready revision: entry, size and the agent that produced it.
+class ArtifactRevisionSummary {
+  const ArtifactRevisionSummary({
+    required this.number,
+    required this.entry,
+    required this.entryMediaType,
+    this.fileCount = 1,
+    this.totalBytes = 0,
+    this.agentId,
+    this.agentName,
+    this.sessionId,
+    this.createdAt,
+  });
+  final int number;
+  final String entry;
+  final String entryMediaType;
+  final int fileCount;
+  final int totalBytes;
+  final String? agentId;
+  final String? agentName;
+
+  /// Null for revision 1 of a fork made at the click, which no session published.
+  final String? sessionId;
+  final DateTime? createdAt;
+
+  ArtifactKind get kind => artifactKind(entryMediaType, entry);
+  ArtifactRender get render => artifactRender(entryMediaType, entry);
+
+  static ArtifactRevisionSummary? fromJson(dynamic j) {
+    final m = asMap(j);
+    final n = _int(m['number']);
+    final entry = asStr(m['entry']);
+    if (n < 1 || entry == null) return null;
+    final by = asMap(m['producedBy']);
+    return ArtifactRevisionSummary(
+      number: n,
+      entry: entry,
+      entryMediaType: asStr(m['entryMediaType']) ?? 'application/octet-stream',
+      fileCount: _int(m['fileCount']),
+      totalBytes: _int(m['totalBytes']),
+      agentId: asStr(by['agentId']),
+      agentName: asStr(by['name']),
+      sessionId: asStr(m['producedInSessionId']),
+      createdAt: asDate(m['createdAt']),
+    );
+  }
+}
+
+/// The Edit with agent button for the caller on the latest revision (D29); read now, offered in a later phase.
+class ArtifactEdit {
+  const ArtifactEdit({this.action = 'none', this.reason, this.agentId, this.sessionId, this.conversationId});
+  final String action;
+  final String? reason;
+  final String? agentId;
+  final String? sessionId;
+  final String? conversationId;
+
+  static ArtifactEdit fromJson(dynamic j) {
+    final m = asMap(j);
+    final s = asMap(m['session']);
+    final action = asStr(m['action']);
+    return ArtifactEdit(
+      action: const {'edit', 'fork', 'none'}.contains(action) ? action! : 'none',
+      reason: asStr(m['reason']),
+      agentId: asStr(m['agentId']),
+      sessionId: asStr(s['id']),
+      conversationId: asStr(s['conversationId']),
+    );
+  }
+}
+
+/// What the caller may do (artifacts.md §6.3); only some routes send it.
+class ArtifactPermissions {
+  const ArtifactPermissions({
+    this.rename = false,
+    this.changeAudience = false,
+    this.sharePublic = false,
+    this.revokeShares = false,
+  });
+  final bool rename, changeAudience, sharePublic, revokeShares;
+
+  static ArtifactPermissions? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    final m = asMap(j);
+    return ArtifactPermissions(
+      rename: m['rename'] == true,
+      changeAudience: m['changeAudience'] == true,
+      sharePublic: m['sharePublic'] == true,
+      revokeShares: m['revokeShares'] == true,
+    );
+  }
+}
+
+/// `GET /artifacts/:id` (with every kept revision, newest first) or a row of a session's list (with its latest).
+class Artifact {
+  const Artifact({
+    required this.id,
+    required this.title,
+    required this.latestRevision,
+    this.visibility = 'private',
+    this.ownerName,
+    this.viewerIsOwner = false,
+    this.originSessionId,
+    this.forkedFromId,
+    this.createdAt,
+    this.updatedAt,
+    this.edit = const ArtifactEdit(),
+    this.permissions,
+    this.revisions,
+    this.latest,
+  });
+  final String id;
+  final String title;
+  final int latestRevision;
+
+  /// `private`, `org`, `external` or `editors`.
+  final String visibility;
+  final String? ownerName;
+  final bool viewerIsOwner;
+  final String? originSessionId;
+  final String? forkedFromId;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+  final ArtifactEdit edit;
+  final ArtifactPermissions? permissions;
+
+  /// Every kept ready revision, newest first; null for a list row.
+  final List<ArtifactRevisionSummary>? revisions;
+
+  /// The latest ready revision of a list row.
+  final ArtifactRevisionSummary? latest;
+
+  /// The newest revision known here.
+  ArtifactRevisionSummary? get newest => latest ?? revisions?.firstOrNull;
+
+  ArtifactRevisionSummary? revision(int n) =>
+      revisions?.where((r) => r.number == n).firstOrNull ?? (latest?.number == n ? latest : null);
+
+  static Artifact? fromJson(dynamic j) {
+    final m = asMap(j);
+    final id = asStr(m['id']);
+    if (id == null || id.isEmpty) return null;
+    final owner = asMap(m['owner']);
+    final revs = m['revisions'] is List
+        ? asList(m['revisions']).map(ArtifactRevisionSummary.fromJson).whereType<ArtifactRevisionSummary>().toList()
+        : null;
+    return Artifact(
+      id: id,
+      title: asStr(m['title']) ?? '',
+      latestRevision: _int(m['latestRevision']),
+      visibility: asStr(asMap(m['audience'])['visibility']) ?? 'private',
+      ownerName: asStr(owner['displayName']) ?? asStr(owner['email']),
+      viewerIsOwner: m['viewerIsOwner'] == true,
+      originSessionId: asStr(m['originSessionId']),
+      forkedFromId: asStr(asMap(m['forkedFrom'])['artifactId']),
+      createdAt: asDate(m['createdAt']),
+      updatedAt: asDate(m['updatedAt']),
+      edit: ArtifactEdit.fromJson(m['edit']),
+      permissions: ArtifactPermissions.fromJson(m['permissions']),
+      revisions: revs,
+      latest: ArtifactRevisionSummary.fromJson(m['latest']),
+    );
+  }
+}
+
+/// A page of a session's artifacts, most recently updated first; it may hold fewer than asked for while
+/// [nextCursor] names more.
+class ArtifactPage {
+  const ArtifactPage(this.artifacts, this.nextCursor);
+  final List<Artifact> artifacts;
+  final String? nextCursor;
+
+  static ArtifactPage fromJson(dynamic j) {
+    final m = asMap(j);
+    return ArtifactPage(
+      asList(m['artifacts']).map(Artifact.fromJson).whereType<Artifact>().toList(),
+      asStr(m['nextCursor']),
+    );
+  }
+}
+
+/// `GET /artifacts/:id/revisions/:n`: one ready revision with its manifest.
+class ArtifactRevision {
+  const ArtifactRevision({required this.summary, required this.latestRevision, required this.files});
+  final ArtifactRevisionSummary summary;
+  final int latestRevision;
+  final List<ArtifactFile> files;
+
+  String get entry => summary.entry;
+  ArtifactFile? file(String path) => files.where((f) => f.path == path).firstOrNull;
+  ArtifactFile? get entryFile => file(entry);
+
+  static ArtifactRevision? fromJson(dynamic j) {
+    final m = asMap(j);
+    final s = ArtifactRevisionSummary.fromJson(m);
+    if (s == null) return null;
+    final manifest = asMap(m['manifest']);
+    final entry = asStr(manifest['entry']);
+    return ArtifactRevision(
+      summary: entry == null || entry == s.entry
+          ? s
+          : ArtifactRevisionSummary(
+              number: s.number,
+              entry: entry,
+              entryMediaType: s.entryMediaType,
+              fileCount: s.fileCount,
+              totalBytes: s.totalBytes,
+              agentId: s.agentId,
+              agentName: s.agentName,
+              sessionId: s.sessionId,
+              createdAt: s.createdAt,
+            ),
+      latestRevision: _int(m['latestRevision']),
+      files: asList(manifest['files']).map(ArtifactFile.fromJson).whereType<ArtifactFile>().toList(),
+    );
+  }
+}
+
+/// A short-lived GET for one file, signed as an `octet-stream` attachment (30 minutes by default).
+class ArtifactFileUrl {
+  const ArtifactFileUrl({required this.file, required this.url, this.expiresAt});
+  final ArtifactFile file;
+  final Uri url;
+  final DateTime? expiresAt;
+
+  /// Expired, or about to: sign again before using it.
+  bool stale(DateTime now) => expiresAt != null && now.isAfter(expiresAt!.subtract(const Duration(minutes: 1)));
+
+  static ArtifactFileUrl? fromJson(dynamic j) {
+    final m = asMap(j);
+    final f = ArtifactFile.fromJson(m);
+    final url = Uri.tryParse(asStr(m['url']) ?? '');
+    if (f == null || url == null || !url.hasScheme) return null;
+    return ArtifactFileUrl(file: f, url: url, expiresAt: asDate(m['expiresAt']));
+  }
+}
+
+/// The CP's refusal on a deployment that does not offer artifacts, told apart from a 404 by its code.
+const artifactsNotEnabled = 'ARTIFACTS_NOT_ENABLED';
+
+/// The deployment's public runtime configuration (`GET /runtime-config`), the parts the app reads.
+class RuntimeConfig {
+  const RuntimeConfig({this.fileTransfer, this.artifactsEnabled = false, this.artifactsContentDomain});
+  final FileTransferConfig? fileTransfer;
+
+  /// Whether the deployment offers artifacts (a transfer bucket and a content domain); absent on older servers.
+  final bool artifactsEnabled;
+  final String? artifactsContentDomain;
+
+  static RuntimeConfig fromJson(dynamic j) {
+    final m = asMap(j);
+    final a = asMap(m['artifacts']);
+    return RuntimeConfig(
+      fileTransfer: FileTransferConfig.fromJson(m['fileTransfer']),
+      artifactsEnabled: a['enabled'] == true,
+      artifactsContentDomain: asStr(a['contentDomain']),
+    );
+  }
+}
+
+/// The revision a viewer shows for an asked one: that revision while kept, else the newest kept, with the asked
+/// one as `missing` (the console's `shownRevision`).
+({int shown, int? missing}) shownRevision(Artifact a, int? asked) {
+  final revs = a.revisions ?? [?a.latest];
+  if (asked != null && revs.any((r) => r.number == asked)) return (shown: asked, missing: null);
+  final shown = revs.firstOrNull?.number ?? a.latestRevision;
+  return (shown: shown, missing: asked);
+}

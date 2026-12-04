@@ -8,6 +8,7 @@ import '../core/auth/app_state.dart';
 import '../core/auth/qr_link.dart';
 import '../core/share_links.dart';
 import 'agents/agents_screen.dart';
+import 'artifacts/artifact_open.dart';
 import 'nav.dart';
 import 'home/home_screen.dart';
 import 'infra/infra_screen.dart';
@@ -31,8 +32,14 @@ class _HomeShellState extends State<HomeShell> {
   /// A console session link (universal link): open that session.
   void _onLink(String raw) {
     if (!mounted) return;
-    final link = parseConsoleLink(raw, AppScope.read(context).currentEnv);
-    if (link != null) openConsoleLink(context, link);
+    final app = AppScope.read(context);
+    final link = parseConsoleLink(raw, app.currentEnv);
+    if (link != null) {
+      openConsoleLink(context, link);
+      return;
+    }
+    final artifact = parseArtifactLink(raw, app.currentEnv, hosts: knownConsoleHosts(app));
+    if (artifact != null) openArtifactLink(context, artifact);
   }
 
   /// A tapped notification: open that conversation (or agent). A server push

@@ -10,6 +10,7 @@ export '../auth/http_fetch.dart' show NetworkException;
 import '../push/push.dart';
 import '../webchat/attachments.dart';
 import 'approvals.dart';
+import 'artifacts.dart';
 import 'assistant_drafts.dart';
 import 'capability_requests.dart';
 import 'mcp_operations.dart';
@@ -630,6 +631,41 @@ class ApiClient {
   /// has none, and uploads aren't offered.
   Future<FileTransferConfig?> fileTransfer() async =>
       FileTransferConfig.fromJson(asMap(await request('GET', '/runtime-config'))['fileTransfer']);
+
+  /// The deployment's public configuration (`GET /runtime-config`): file transfer and whether artifacts are offered.
+  Future<RuntimeConfig> runtimeConfig() async => RuntimeConfig.fromJson(await request('GET', '/runtime-config'));
+
+  /// A session's artifacts, most recently updated first (`listSessionArtifacts`). 404 when the session is not
+  /// visible; 409 `ARTIFACTS_NOT_ENABLED` on a deployment without artifacts.
+  Future<ArtifactPage> sessionArtifacts(String org, String sessionId, {String? cursor, int limit = 25}) async =>
+      ArtifactPage.fromJson(await request('GET', '/orgs/$org/sessions/${Uri.encodeComponent(sessionId)}/artifacts',
+          query: {'limit': '$limit', 'cursor': cursor}));
+
+  /// One artifact with its kept revisions, newest first. 404 alike for a deleted artifact and one outside the
+  /// caller's audience.
+  Future<Artifact> artifact(String org, String artifactId) async {
+    final a = Artifact.fromJson(await request('GET', '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}'));
+    if (a == null) throw BadResponseException();
+    return a;
+  }
+
+  /// One ready revision and its manifest.
+  Future<ArtifactRevision> artifactRevision(String org, String artifactId, int revision) async {
+    final r = ArtifactRevision.fromJson(
+        await request('GET', '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}/revisions/$revision'));
+    if (r == null) throw BadResponseException();
+    return r;
+  }
+
+  /// A short-lived signed GET for one manifest path of a revision. The URL is a credential of its own: it is never
+  /// logged or shown.
+  Future<ArtifactFileUrl> artifactFileUrl(String org, String artifactId, int revision, String path) async {
+    final f = ArtifactFileUrl.fromJson(await request(
+        'GET', '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}/revisions/$revision/file',
+        query: {'path': path}));
+    if (f == null) throw BadResponseException();
+    return f;
+  }
 
   /// What a continuation of this session may attach (`continuationAttachments`).
   Future<AttachPolicy> continuationAttachments(String org, String sessionId) async =>

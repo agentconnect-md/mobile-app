@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../artifacts/artifact_open.dart';
 import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/auth/native.dart';
@@ -102,7 +103,12 @@ class _DesktopShellState extends State<DesktopShell> {
     final app = AppScope.read(context);
     if (kDebugMode && _debugCommand(raw, app)) return;
     final link = parseConsoleLink(raw, app.currentEnv);
-    if (link != null) nav.showLink(link);
+    if (link != null) {
+      nav.showLink(link);
+      return;
+    }
+    final artifact = parseArtifactLink(raw, app.currentEnv, hosts: knownConsoleHosts(app));
+    if (artifact != null) openArtifactLink(context, artifact);
   }
 
   /// A row of the menu bar item's menu, or a notification.

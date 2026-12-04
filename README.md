@@ -149,7 +149,28 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   state, age and summary; a task's thread opens its own page from its header), Files (workspace folder,
   branch and change count; rows with a kind icon, size · age and the git M / A tag; folders open with a breadcrumb
   back), Git (branch, base, changes with +/−, tap to view, commit message → stage + commit; needs edit access).
-  The design's Computer tab is not built yet.
+  The design's Computer tab is not built yet. A fourth segment, **Artifacts**, lists what the session published
+  (`GET /sessions/{id}/artifacts`, newest update first, "Show more" pages on) when the deployment offers artifacts.
+- **Artifacts** (agentconnect design `docs/designs/mobile-artifacts.md`, phase 1 "view"; shown only where
+  `GET /runtime-config` says `artifacts.enabled`). An agent message ending in `[artifact: <id> r<n> "<title>"]` (parsed
+  exactly as the console's `parseArtifactMarker`; the title is a JSON string) shows the text before it and a card: type
+  icon, title, `r<n>`, size and a state in words (latest revision / newer revision available / no longer kept /
+  unavailable / not enabled). Cards read `GET /artifacts/{id}` lazily, once per artifact for a session
+  (`lib/core/artifacts/cache.dart`); a card for a newer revision reads it again. Tap opens the viewer, a long press (a
+  right-click on the Mac) offers Download, Copy link and Open in browser. The **viewer** (a full-screen page; a panel
+  over the window on the Mac) has the title, the producing agent · audience · update time, a revision menu, More
+  (Download, Open in browser = the console's `/<org>/artifacts/<id>?revision=n`, Copy link) and the console's notices
+  ("A newer revision (rN) is available." with View latest; "Updated to rN." when it follows a new revision; an aged-out
+  revision opens the latest). Bodies render natively: Markdown (Preview / Code; images the document names by a
+  revision path are signed and shown, external images are not loaded), images (decoded downsampled), SVG
+  (`flutter_svg`, source as the fallback), code, text, JSON and CSV (highlighted; the first 256 KiB by a Range
+  request), PDF (`pdfrx` by range from the signed URL, signed again on failure: signatures last 30 minutes). HTML
+  pages, Office documents and spreadsheets say they open in the browser for now (the in-app web view is a later
+  step); other files show their name and size. Download streams the file to a temporary file, hands it to the system
+  share sheet and deletes it; a multi-file revision is downloaded in the browser. Nothing over 8 MiB is read into
+  memory. Console artifact links (tapped in a message or Markdown, or opened as a link) open the viewer when that
+  organization is signed in here, switching to it as a notification does; otherwise the browser. Code:
+  `lib/core/api/artifacts.dart`, `lib/core/artifacts/`, `lib/features/artifacts/`.
 - **File view** (read-only, in memory only), like the console's viewer: code with line numbers and highlight.js
   colors (`re_highlight`, the console's token palette; wrap toggle, copy), Markdown rendered with a Preview / Code
   switch (relative links and images open from the workspace), images (zoomable, size shown) and PDFs (`pdfrx`) from
@@ -243,7 +264,7 @@ keeps the Material look. Every iOS branch is behind `isIOS` (`lib/ui/platform.da
   sheet), `Spinner` (activity indicator / Material ring).
 - `lib/ui/theme.dart`: on iOS no ink ripple, a 44 pt navigation bar with a centered 17 pt title (`rootTitle` gives
   the tab screens a large left title), floating notices. Pull-to-refresh and the alerts switch use `.adaptive`.
-- The workspace sheet switches Tasks / Files / Git with a segmented control on iOS (underlined tabs on Android).
+- The workspace sheet switches Tasks / Files / Git (/ Artifacts) with a segmented control on iOS (underlined tabs on Android).
 - `Haptics` (iOS only): tab and segment changes, send, long-press menu, approval decisions.
 - Brand colors and the Geist typeface are the same on both. `test/platform_ui_test.dart` checks the split.
 
@@ -630,7 +651,7 @@ only through `TokenProvider`. Personal API key sign-in was removed (out of scope
 ## Dependencies
 Geist and Geist Mono fonts (`assets/fonts`, SIL Open Font License, `OFL-Geist.txt`): the design's typefaces.
 mobile_scanner (QR sign-in camera; on Android the bundled ML Kit barcode model), flutter_secure_storage (Keychain), local_auth (Face ID), shared_preferences (non-secret prefs: current account, alert toggle, read positions, Home's My chats | All),
-crypto (SHA-256 for PKCE). Android: `com.google.firebase:firebase-messaging` (native, no Flutter plugin) for server
+crypto (SHA-256 for PKCE), flutter_svg (artifact SVGs; draws no script). Android: `com.google.firebase:firebase-messaging` (native, no Flutter plugin) for server
 push; inert without a `google-services.json`, no Analytics. `androidx.work:work-runtime-ktx` (native, no Flutter
 plugin) for the background checks: a Kotlin worker starts the Dart check itself, so it shares the app's
 channel, tokens and rules. Notifications use the system APIs through the app's own native bridge
@@ -651,6 +672,10 @@ the app sends the server about reading is session ids (`PUT /sessions/read-state
 as ids and a timestamp.
 
 ## Known limitations
+- Artifacts: HTML, Office documents and spreadsheets open in the browser (the console's page needs its own
+  sign-in there) until the in-app web view lands; sharing, the Artifacts page, rename, delete, Edit with agent and
+  Fork are later phases. Universal links for `/<org>/artifacts/<id>` reach the app only once the associated-domain
+  files list that path. Viewing has been tested against fake servers only, not on a device.
 - iOS server push (APNs) has not been run on a device, and the Control Plane does not send through APNs yet (its
   push worker has FCM only), so registrations answer `delivery: off` and notifications on iOS stay local until it
   does: posted only while the app runs (and up to 3 minutes after it leaves the front, while the system lets it).

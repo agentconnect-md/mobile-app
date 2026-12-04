@@ -7,7 +7,9 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/auth/app_state.dart';
 import '../../ui/icons.dart';
+import '../artifacts/artifact_open.dart';
 import '../../ui/theme.dart';
 
 /// Longer messages skip the Markdown parser and show as plain text (the web
@@ -115,6 +117,8 @@ class _MessageMarkdownState extends State<MessageMarkdown> implements MarkdownBu
       open(uri);
       return;
     }
+    // A console artifact link opens the viewer when its organization is signed in here.
+    if (context.getInheritedWidgetOfExactType<AppScope>() != null && openIfArtifactLink(context, uri)) return;
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
