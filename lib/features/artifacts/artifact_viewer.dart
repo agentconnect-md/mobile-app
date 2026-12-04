@@ -17,6 +17,7 @@ import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import 'artifact_body.dart';
 import 'artifact_card.dart';
+import 'artifact_edit.dart';
 import 'artifact_open.dart';
 import 'artifact_share_sheet.dart';
 
@@ -176,7 +177,10 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     // Office documents and spreadsheets can also go to another app on Android (§4.6), after a warning.
     final office = rev != null && rev.render == ArtifactRender.web && officeFormat(rev.entryMediaType, rev.entry) != null;
     final app = AppScope.read(context);
+    // Edit with agent or Fork comes first (mobile-artifacts.md §5.1); a view-only sign-in gets neither.
+    final edit = a != null && rev != null && n != null ? artifactEditMenuAction<Object>(l, artifactEditButtonFor(app, a, n), 'edit') : null;
     final pick = await showActionMenu<Object>(context, cancel: l.cancel, note: app.canWrite ? null : l.readOnlyGrant, actions: [
+      ?edit,
       // Sharing writes: a view-only sign-in doesn't offer it, and the menu says why.
       if (a != null && rev != null && app.canWrite) MenuAction('share', AppIcons.iosShare, l.artifactShare),
       if (n != null && rev != null)
@@ -189,6 +193,8 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     ]);
     if (!mounted) return;
     switch (pick) {
+      case 'edit' when a != null && n != null:
+        await beginArtifactEdit(context, a, n);
       case 'share' when a != null && n != null:
         await showArtifactShareSheet(context, artifact: a, revision: n, newest: n == (a.newest?.number ?? a.latestRevision));
       case 'download':

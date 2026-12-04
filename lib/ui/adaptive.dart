@@ -77,6 +77,30 @@ Future<bool?> confirmDialog(
   );
 }
 
+/// Something the person must read, with one button to close it. iOS: a system alert. Elsewhere: the Material dialog.
+Future<void> noticeDialog(BuildContext context, {required String title, required String body, required String close}) {
+  if (isIOS) {
+    return showCupertinoDialog<void>(
+      context: context,
+      builder: (c) => CupertinoAlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(c), child: Text(close)),
+        ],
+      ),
+    );
+  }
+  return showDialog<void>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(title),
+      content: Text(body),
+      actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(close))],
+    ),
+  );
+}
+
 /// Asks for one line of text (a new name); returns it trimmed, or null when cancelled or left as it was. iOS: a
 /// system alert with a text field. Elsewhere: the Material dialog.
 Future<String?> textPromptDialog(

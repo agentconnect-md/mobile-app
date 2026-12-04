@@ -98,6 +98,14 @@ Future<void> openNewChat(BuildContext context, Agent a, {String? firstMessage}) 
   push(context, NewChatScreen(agent: a, firstMessage: firstMessage, conversationId: conversationId));
 }
 
+/// A new web chat with [a] whose message box holds [draft], not sent: never the member's coordinator conversation
+/// (an artifact's Edit with agent and Fork open a new web session, artifacts.md §11.7).
+void openNewWebChat(BuildContext context, Agent a, {required String draft}) {
+  final desktop = desktopNav;
+  if (desktop != null) return desktop.showNewChat(a, draft: draft);
+  push(context, NewChatScreen(agent: a, draft: draft));
+}
+
 void openApprovals(BuildContext context) => push(context, const ApprovalsScreen());
 
 /// On the Mac, Settings is a panel over the window (⌘,); a phone pushes it.

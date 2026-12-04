@@ -326,3 +326,15 @@ no new server route.
   `/*/sessions/*` and `/mobile/link`. The hosted consoles' `/.well-known/apple-app-site-association` (app ID
   `46AQM38CPM.md.agentconnect.app`) and `/.well-known/assetlinks.json` (package `md.agentconnect.app`, the signing
   certificate's SHA-256) must list those paths; they are served by the hosted deployment, outside this repository.
+
+## Artifact Edit with agent and Fork (2026-12-04; from agentconnect `artifacts.ts` and `dto/index.ts`, not yet run live)
+- `getArtifact`, `listArtifacts` and `listSessionArtifacts` carry `edit: {action: edit|fork|none, reason:
+  agent-deleted|agent-unavailable|null, agentId, session: {id, conversationId}|null}` for the latest revision. An
+  older revision shown is always Fork (the client decides that from `latestRevision`). `session` is only ever the
+  caller's own web conversation with the producing agent; null means a new web chat.
+- `POST /orgs/{org}/artifacts/{id}/forks` `{revision, agentId?, idempotencyKey (8–128 chars)}` (`mcp:write`) →
+  201 (200 when the key repeats) with `getArtifact`'s body for the fork plus `linkPath` and `agentId`. Refusals: 400
+  `ARTIFACT_FORK_AGENT_FIXED` (another agent than an available producer), `ARTIFACT_FORK_AGENT_INVALID`; 404 (not
+  viewable, revision not ready or kept), 404 `ARTIFACT_FORK_SOURCE_GONE`; 409 `ARTIFACT_FORK_AGENT_REQUIRED` with
+  `details.reason`, `ARTIFACT_ORG_LIMIT`, `ARTIFACT_IDEMPOTENCY_CONFLICT`, `ARTIFACTS_NOT_ENABLED`; 503
+  `ARTIFACT_FORK_COPY_FAILED` (retry with the same key). Error bodies' `details` reach `ApiException.details`.

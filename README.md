@@ -203,10 +203,21 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   phone, or the Mac's sidebar (the list on the left, the viewer on the right). Filters: Organization | Mine, a type
   (All types, Page, Document, …) and Publicly shared, each read from the CP. A row shows the title, type, agent,
   update time, size and, in words, whether it has a public link or is shared with members. Its actions (the ⋯
-  button, a long press, a right-click on the Mac) are Open, Share, Rename, Change who can see it (Private or
+  button, a long press, a right-click on the Mac) are Edit with agent or Fork (see below), Open, Share, Rename, Change who can see it (Private or
   everyone in the organization; existing links stay on) and Delete (confirmed), as the row's `permissions` allow
   and only with write access. A view-only sign-in gets Open alone and the view-only notice. An audience copied
   from a channel or an editors session can't change, and the menu says so. Code: `lib/features/artifacts/artifacts_page.dart`.
+- **Edit with agent / Fork** (`mobile-artifacts.md` §3, §5.1, phase 3; artifacts.md §11.7): the first entry of the
+  viewer's More and of an Artifacts page row's menu, chosen by the CP's `edit` alone, and Fork whenever an older
+  revision shows (the console's `artifactEditButton`). Never in the share viewer, and not with a view-only sign-in.
+  Edit reopens the person's own web conversation when `edit.session` names one; otherwise a new web chat with the
+  producing agent opens with the console's draft in the box, not sent ("Update artifact <id> (latest revision rN): ",
+  the id in backticks), built from the id and revision number only, never the title. Fork asks first, with the console's wording; one
+  idempotency key per confirmation, reused by every retry (a failed copy, a lost answer) and replaced only on
+  `ARTIFACT_IDEMPOTENCY_CONFLICT`. When the producing agent was deleted or isn't the person's to use (the verdict,
+  or the CP's `ARTIFACT_FORK_AGENT_REQUIRED`), the person picks an agent. Once made, the fork opens as a new web chat
+  with the returned agent and the fork's draft. Code: `lib/core/artifacts/edit.dart`,
+  `lib/features/artifacts/artifact_edit.dart`.
 - **Artifact web view** (`mobile-artifacts.md` §4.2, §4.3; Android, iOS, the Mac): a `webview_flutter` view whose only top level is
   the console's host page (`runtime-config` `artifacts.mobileHost`: its path and bridge version; nothing loads when
   the console advertises none, or a version other than 1, or the account's console isn't known: the browser
