@@ -10,7 +10,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
 import 'artifact_fakes.dart';
 import 'artifact_web_fakes.dart';
@@ -175,6 +177,67 @@ void main() {
     expect(preview, findsOneWidget);
     expect(find.widgetWithText(OutlinedButton, 'Open in browser'), findsOneWidget);
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('on iOS a server among the App-Bound Domains uses the host page', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    ArtifactsAvailability.debugSet(_base, true, mobileHost: _v1, contentDomain: 'content.example.test');
+    driver.appBound = ['console.example.test', 'content.example.test'];
+    await viewer(tester, api());
+    expect(find.byType(ArtifactWebHost), findsOneWidget);
+    expect(platform.controllers.single.loaded.single.toString(), '$_console/artifact-host');
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('on iOS another server opens pages in the browser', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    ArtifactsAvailability.debugSet(_base, true, mobileHost: _v1, contentDomain: 'content.self-hosted.example.org');
+    driver.appBound = ['console.example.test', 'content.example.test'];
+    await viewer(tester, api());
+    expect(find.text('Opens outside the app'), findsOneWidget);
+    expect(find.textContaining('only from the servers it was built for'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Open in browser'), findsOneWidget);
+    expect(platform.controllers, isEmpty);
+    expect(driver.attached, isEmpty);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('on iOS another server shows Office files in the system preview first', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    ArtifactsAvailability.debugSet(_base, true, mobileHost: _v1, contentDomain: 'content.example.test');
+    driver.appBound = ['app.example.test', 'content.example.test'];
+    await viewer(tester, api(entry: 'deck.pptx', type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'));
+    expect(find.widgetWithText(FilledButton, 'Open in system preview'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Open in browser'), findsOneWidget);
+    expect(platform.controllers, isEmpty);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  for (final p in [TargetPlatform.iOS, TargetPlatform.macOS]) {
+    test('WebKit plays media inline; only iOS limits the web view to the App-Bound Domains (${p.name})', () async {
+      // The WebKit configuration is a native object: record the calls made to set it up.
+      final calls = <String>[];
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.allMessagesHandler = (channel, handler, message) async {
+        calls.add(channel.split('.').last);
+        return const StandardMessageCodec().encodeMessage(<Object?>[null]);
+      };
+      addTearDown(() => messenger.allMessagesHandler = null);
+      WebViewPlatform.instance = WebKitWebViewPlatform();
+      debugDefaultTargetPlatformOverride = p;
+      final params = artifactWebViewParams() as WebKitWebViewControllerCreationParams;
+      debugDefaultTargetPlatformOverride = null;
+      await Future<void>.delayed(Duration.zero);
+      final ios = p == TargetPlatform.iOS;
+      expect(params.limitsNavigationsToAppBoundDomains, ios);
+      expect(params.allowsInlineMediaPlayback, isTrue);
+      expect(calls.contains('setLimitsNavigationsToAppBoundDomains'), ios);
+      expect(calls, contains('setAllowsInlineMediaPlayback'));
+    });
+  }
+
+  test('other platforms get no WebKit settings', () {
+    expect(artifactWebViewParams(), isNot(isA<WebKitWebViewControllerCreationParams>()));
   });
 
   for (final p in [TargetPlatform.iOS, TargetPlatform.macOS]) {

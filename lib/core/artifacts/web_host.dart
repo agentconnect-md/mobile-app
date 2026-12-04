@@ -57,6 +57,22 @@ Uri? artifactHostPage(Uri? consoleOrigin, ArtifactMobileHost? host) {
   );
 }
 
+/// iOS: whether a web view limited to the build's App-Bound Domains ([domains], Info.plist `WKAppBoundDomains`) can
+/// run the host page on [consoleHost] with artifact frames on [contentDomain]: the console host is listed, and the
+/// content domain is listed or under a listed domain (WebKit lets a listed domain cover its subdomains).
+bool appBoundCovers(List<String> domains, String consoleHost, String? contentDomain) {
+  String norm(String d) {
+    final t = d.trim().toLowerCase();
+    return t.endsWith('.') ? t.substring(0, t.length - 1) : t;
+  }
+
+  final listed = {for (final d in domains) norm(d)}..remove('');
+  final console = norm(consoleHost);
+  final content = norm(contentDomain ?? '');
+  if (console.isEmpty || content.isEmpty || !listed.contains(console)) return false;
+  return listed.any((d) => content == d || content.endsWith('.$d'));
+}
+
 /// The origin string a bridge accepts messages from: `https://host[:port]`.
 String hostOrigin(Uri page) => page.hasPort && page.port != 443 ? 'https://${page.host}:${page.port}' : 'https://${page.host}';
 

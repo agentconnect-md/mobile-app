@@ -35,6 +35,12 @@ AC_ALT_URL_SCHEME = agentconnect
 // inside the app (falling back at run time when the web view can't run it), `browser`
 // in Safari View Controller for pages and QuickLook for Office files.
 AC_ARTIFACT_WEB_HOST = webview
+// Artifact content domains of AC_CALLBACK_HOST's and AC_ALT_CALLBACK_HOST's deployments (runtime-config
+// `artifacts.contentDomain`). With both console hosts they become Info.plist WKAppBoundDomains (empty values
+// skipped): iOS runs the artifact web view's service workers only on app-bound domains, so another server's
+// artifacts open in the browser. A listed domain covers its subdomains; leave empty for none.
+AC_CONTENT_DOMAIN = test.agentcontent.md
+AC_ALT_CONTENT_DOMAIN = agentcontent.md
 
 // Optional local override (not committed), e.g. for a self-hosted server.
 #include? "Environment.local.xcconfig"

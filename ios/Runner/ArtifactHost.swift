@@ -12,7 +12,9 @@ import webview_flutter_wkwebview
 ///
 /// `ACArtifactWebHost` (Info.plist, from AC_ARTIFACT_WEB_HOST in Environment.xcconfig) picks the iOS
 /// path: `webview` shows pages and Office files in the host page; `browser` keeps the web view off, so
-/// pages open in SFSafariViewController and Office files in QuickLook.
+/// pages open in SFSafariViewController and Office files in QuickLook. Service workers run only in a web view
+/// limited to Info.plist `WKAppBoundDomains` (agentconnect #4633 phase 0), so Dart opens another server's
+/// artifacts in the browser; `appBoundDomains` tells it which domains the build lists.
 final class ArtifactHost: NSObject, FlutterPlugin, QLPreviewControllerDataSource,
   QLPreviewControllerDelegate
 {
@@ -43,6 +45,8 @@ final class ArtifactHost: NSObject, FlutterPlugin, QLPreviewControllerDataSource
     switch call.method {
     case "mode":
       result(Self.webViewEnabled ? "webview" : "browser")
+    case "appBoundDomains":
+      result(Bundle.main.object(forInfoDictionaryKey: "WKAppBoundDomains") as? [String] ?? [])
     case "attach":
       guard let id = (args["id"] as? NSNumber)?.int64Value,
         let origin = (args["origin"] as? String).flatMap(Bridge.origin(of:))

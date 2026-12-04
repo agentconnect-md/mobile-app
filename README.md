@@ -200,8 +200,17 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   `AC_ARTIFACT_WEB_HOST` in `ios/Flutter/Environment.xcconfig` (Info.plist `ACArtifactWebHost`): `webview` (the
   default) uses the host page, falling back at run time on the page's own `fallback` (`no-service-worker`,
   `registration-failed`) with Open in browser; `browser` loads no web view, opens pages in Safari View Controller and
-  Office files in QuickLook first. `WKAppBoundDomains` is not declared. iOS media plays inline; host-page pinch zoom
-  is off so pinches reach the page; remote inspection (`isInspectable`) only in debug builds.
+  Office files in QuickLook first. WKWebView on iOS runs service workers only in a web view created with
+  `limitsNavigationsToAppBoundDomains` whose console and content domain are in Info.plist `WKAppBoundDomains`
+  (agentconnect #4633 phase 0, iOS 27.2: without the key only the page's single-page `srcdoc` fallback works; a listed
+  content domain covers its `a<id>r<n>.` subdomains, a listed subdomain alone does not; once the key exists, an
+  unlimited web view loses service workers and script messaging). So the artifact web view is created limited, and the
+  build phase `ios/scripts/app-bound-domains.sh` writes `WKAppBoundDomains` from `AC_CALLBACK_HOST`,
+  `AC_CONTENT_DOMAIN`, `AC_ALT_CALLBACK_HOST` and `AC_ALT_CONTENT_DOMAIN` (empty values skipped, at most 10). Before
+  loading, the app checks that the account's console host is listed and runtime-config's `artifacts.contentDomain` is
+  listed or under a listed domain; another server (self-hosted) takes the `browser` path for that artifact. The Mac's
+  WKWebView passes everything without App-Bound Domains and is not limited. iOS media plays inline; host-page pinch
+  zoom is off so pinches reach the page; remote inspection (`isInspectable`) only in debug builds.
   Signing out of the last account deletes everything artifact pages stored (web storage, service workers, cookies,
   cache). Code: `lib/core/artifacts/web_host.dart` (the protocol), `web_host_native.dart` (the channel),
   `lib/features/artifacts/artifact_web_view.dart`.
@@ -728,9 +737,9 @@ as ids and a timestamp.
 - Artifacts: sharing, the Artifacts page, rename, delete, Edit with agent and Fork are later phases. Universal links for `/<org>/artifacts/<id>` reach the app only once the associated-domain files list that
   path. Viewing has been tested against fake servers only, not on a device.
 - Artifact web view on iOS and the Mac: it uses WebKit's default website data store (webview_flutter can't hand it
-  a separate one), cleared when the last account signs out. Whether service workers run in WKWebView without
-  App-Bound Domains is not settled (agentconnect #4633 phase 0); until then the page's own fallback decides at run
-  time. A WebKit renderer that ends shows Reload.
+  a separate one), cleared when the last account signs out. On iOS, artifacts of a server other than the build's two
+  (console and content domain in `WKAppBoundDomains`) open in the browser or QuickLook, since WKWebView runs no
+  service workers there. A WebKit renderer that ends shows Reload.
 - Artifact web view: the "Desktop layout" toggle (§4.7) is not offered: the host page lays the artifact
   out at the view's width and has no scaled desktop layout yet. Android 7 (API 24–25) has no `onRenderProcessGone`,
   so a renderer crash there can still end the app (its renderer runs in the app's process). A WebView without

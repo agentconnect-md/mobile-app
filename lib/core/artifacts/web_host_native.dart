@@ -41,6 +41,10 @@ abstract class ArtifactHostDriver {
   /// Whether this platform (and, on iOS, this build: `AC_ARTIFACT_WEB_HOST`) shows artifacts in the web view.
   Future<bool> supported();
 
+  /// iOS: the domains the web view is limited to (Info.plist `WKAppBoundDomains`); null where there is no such
+  /// limit (Android, the Mac).
+  Future<List<String>?> appBoundDomains();
+
   /// Injects the bridge for [origin] into [controller]'s web view and applies the §4.3 settings natively; null on
   /// success. Must run before the host page loads.
   Future<HostAttachFailure?> attach(
@@ -84,6 +88,22 @@ class MethodChannelArtifactHost extends ArtifactHostDriver {
       return _supported = await _ch.invokeMethod<String>('mode') != 'browser';
     } catch (_) {
       return false;
+    }
+  }
+
+  List<String>? _appBound;
+
+  @override
+  Future<List<String>?> appBoundDomains() async {
+    if (!isIOS) return null;
+    final known = _appBound;
+    if (known != null) return known;
+    // A build that can't say lists nothing: its artifacts open in the browser.
+    try {
+      final r = await _ch.invokeMethod<List<Object?>>('appBoundDomains');
+      return _appBound = [...?r?.whereType<String>()];
+    } catch (_) {
+      return const [];
     }
   }
 

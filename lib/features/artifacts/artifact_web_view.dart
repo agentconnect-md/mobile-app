@@ -19,6 +19,13 @@ import '../../ui/adaptive.dart';
 /// How long the host page has to ask for its revision before the viewer gives up on it.
 const hostHelloTimeout = Duration(seconds: 20);
 
+/// The artifact web view's creation settings. WebKit plays media inline, as a page does in the browser; on iOS the
+/// view is limited to the App-Bound Domains, the only web view where WebKit runs service workers and the bridge once
+/// the app declares `WKAppBoundDomains` (agentconnect #4633 phase 0). The Mac needs no limit.
+PlatformWebViewControllerCreationParams artifactWebViewParams() => WebViewPlatform.instance is WebKitWebViewPlatform
+    ? WebKitWebViewControllerCreationParams(limitsNavigationsToAppBoundDomains: isIOS, allowsInlineMediaPlayback: true)
+    : const PlatformWebViewControllerCreationParams();
+
 /// One revision in the console's artifact host page (agentconnect `mobile-artifacts.md` §4.2, §4.3): the page is the
 /// web view's only top level, native feeds it the revision and signed file URLs over the bridge, and every other
 /// main-frame navigation, popup, download and permission is refused. A fallback the page reports is explained above
@@ -146,10 +153,7 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
   Future<void> _start() async {
     final page = widget.page;
     final controller = WebViewController.fromPlatformCreationParams(
-      // iOS plays media inline, as a page does in the browser.
-      WebViewPlatform.instance is WebKitWebViewPlatform
-          ? WebKitWebViewControllerCreationParams(allowsInlineMediaPlayback: true)
-          : const PlatformWebViewControllerCreationParams(),
+      artifactWebViewParams(),
       // Camera, microphone and the like are never granted to artifact content.
       onPermissionRequest: (request) => request.deny(),
     );

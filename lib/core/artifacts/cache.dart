@@ -11,6 +11,7 @@ class ArtifactsAvailability {
   ArtifactsAvailability._();
   static final Map<String, bool> _known = {};
   static final Map<String, ArtifactMobileHost?> _hosts = {};
+  static final Map<String, String?> _contentDomains = {};
   static final Map<String, Future<bool>> _asking = {};
 
   /// What is known about [apiBase] without asking; null until asked.
@@ -25,6 +26,7 @@ class ArtifactsAvailability {
         final config = await client.runtimeConfig();
         _known[base] = config.artifactsEnabled;
         _hosts[base] = config.artifactsMobileHost;
+        _contentDomains[base] = config.artifactsContentDomain;
         return config.artifactsEnabled;
       } catch (_) {
         // Not remembered: the next entry point asks again.
@@ -41,12 +43,19 @@ class ArtifactsAvailability {
     return _hosts[client.apiBase];
   }
 
+  /// The deployment's artifact content domain, as the same read reported it; null when it has none.
+  static Future<String?> contentDomain(ApiClient client) async {
+    if (!await of(client)) return null;
+    return _contentDomains[client.apiBase];
+  }
+
   /// A refusal that says the deployment has no artifacts (409 `ARTIFACTS_NOT_ENABLED`) settles it for that server.
   static void sawNotEnabled(String apiBase) => _known[apiBase] = false;
 
   @visibleForTesting
-  static void debugSet(String apiBase, bool? enabled, {ArtifactMobileHost? mobileHost}) {
+  static void debugSet(String apiBase, bool? enabled, {ArtifactMobileHost? mobileHost, String? contentDomain}) {
     _hosts[apiBase] = mobileHost;
+    _contentDomains[apiBase] = contentDomain;
     if (enabled == null) {
       _known.remove(apiBase);
     } else {
