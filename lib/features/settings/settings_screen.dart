@@ -151,34 +151,63 @@ class NotificationStatus extends StatelessWidget {
       padding: EdgeInsets.zero,
       child: Column(
         children: [
-          ListTile(
-            leading: Icon(app.notificationsAllowed ? AppIcons.notificationsNoneOutlined : AppIcons.notificationsOffOutlined,
-                color: p.secondary),
-            title: Text(app.notificationsAllowed
-                ? l.notificationsOn
-                : unasked
-                    ? l.notificationsNotAllowedYet
-                    : l.notificationsOff),
-            subtitle: Text(
-              app.notificationsAllowed
-                  ? l.notificationsOnHint
-                  : unasked
-                      ? l.notificationsUnaskedHint
-                      : l.notificationsOffHint,
-              style: TextStyle(color: p.secondary, fontSize: 13),
+          // Plain rows, not ListTiles: AppCard sizes itself by intrinsic
+          // height, which a ListTile underestimates once its text wraps.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              children: [
+                Icon(app.notificationsAllowed ? AppIcons.notificationsNoneOutlined : AppIcons.notificationsOffOutlined,
+                    color: p.secondary),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        app.notificationsAllowed
+                            ? l.notificationsOn
+                            : unasked
+                                ? l.notificationsNotAllowedYet
+                                : l.notificationsOff,
+                        style: const TextStyle(fontSize: 16),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        app.notificationsAllowed
+                            ? l.notificationsOnHint
+                            : unasked
+                                ? l.notificationsUnaskedHint
+                                : l.notificationsOffHint,
+                        style: TextStyle(color: p.secondary, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
           Divider(height: 1, color: p.hairline),
-          unasked
-              ? ListTile(
-                  title: Text(l.notificationsAllow),
-                  onTap: () => _allow(context),
-                )
-              : ListTile(
-                  title: Text(isMacOS ? l.macOpenSystemSettings : l.openSettings),
-                  trailing: Icon(AppIcons.openInNew, size: 18),
-                  onTap: openNotificationSettings,
+          InkWell(
+            onTap: unasked ? () => _allow(context) : openNotificationSettings,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        unasked ? l.notificationsAllow : (isMacOS ? l.macOpenSystemSettings : l.openSettings),
+                        style: const TextStyle(fontSize: 16),
+                      ),
+                    ),
+                    if (!unasked) Icon(AppIcons.openInNew, size: 18),
+                  ],
                 ),
+              ),
+            ),
+          ),
         ],
       ),
     );

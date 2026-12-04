@@ -674,6 +674,16 @@ void main() {
     expect(find.byType(Switch), findsNothing);
   });
 
+  on('iOS: a wrapped status line fits its card at any width', TargetPlatform.iOS, (tester) async {
+    await settings(tester, push: true, permission: 'denied');
+    for (var w = 300.0; w <= 800; w += 7) {
+      await tester.binding.setSurfaceSize(Size(w, 1600));
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'width $w');
+    }
+    expect(find.text(en.notificationsOff), findsOneWidget);
+  });
+
   on('Android: blocked in the system settings says so', TargetPlatform.android, (tester) async {
     await settings(tester, push: true, permission: 'denied');
     expect(find.text(en.notificationsOff), findsOneWidget);
