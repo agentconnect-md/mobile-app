@@ -12,7 +12,9 @@ import webview_flutter_wkwebview
 ///
 /// `ACArtifactWebHost` (Info.plist, from AC_ARTIFACT_WEB_HOST in Environment.xcconfig) picks the iOS
 /// path: `webview` shows pages and Office files in the host page; `browser` keeps the web view off, so
-/// pages open in SFSafariViewController and Office files in QuickLook.
+/// pages open in SFSafariViewController and Office files in QuickLook. Service workers run only in a web view
+/// limited to Info.plist `WKAppBoundDomains` (agentconnect #4633 phase 0), so Dart opens another server's
+/// artifacts in the browser; `appBoundDomains` tells it which domains the build lists.
 final class ArtifactHost: NSObject, FlutterPlugin, QLPreviewControllerDataSource,
   QLPreviewControllerDelegate
 {
@@ -43,6 +45,8 @@ final class ArtifactHost: NSObject, FlutterPlugin, QLPreviewControllerDataSource
     switch call.method {
     case "mode":
       result(Self.webViewEnabled ? "webview" : "browser")
+    case "appBoundDomains":
+      result(Bundle.main.object(forInfoDictionaryKey: "WKAppBoundDomains") as? [String] ?? [])
     case "attach":
       guard let id = (args["id"] as? NSNumber)?.int64Value,
         let origin = (args["origin"] as? String).flatMap(Bridge.origin(of:))
@@ -141,6 +145,17 @@ final class ArtifactHost: NSObject, FlutterPlugin, QLPreviewControllerDataSource
   }
 }
 
+/// Which frame the bridge answers: the main frame, only on the console origin of the account whose artifact is open
+/// (set per web view at attach; never any other app-bound host). Mirrored and tested in Dart as `acceptsHostFrame`.
+enum HostFrameRule {
+  /// `port` is WKSecurityOrigin's (0 for the scheme's default); `origin` is `https://host[:port]`.
+  static func accepts(isMainFrame: Bool, scheme: String, host: String, port: Int, origin: String) -> Bool {
+    guard isMainFrame, scheme.lowercased() == "https", !host.isEmpty else { return false }
+    let p = port == 0 || port == 443 ? "" : ":\(port)"
+    return "https://\(host.lowercased())\(p)" == origin
+  }
+}
+
 /// One web view's bridge: answers the host page's own top level only.
 private final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
   static let name = "acArtifactHost"
@@ -169,9 +184,8 @@ private final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
 
   private func fromHost(_ frame: WKFrameInfo) -> Bool {
     let o = frame.securityOrigin
-    guard frame.isMainFrame, o.protocol.lowercased() == "https" else { return false }
-    let port = o.port == 0 || o.port == 443 ? "" : ":\(o.port)"
-    return "https://\(o.host.lowercased())\(port)" == origin
+    return HostFrameRule.accepts(
+      isMainFrame: frame.isMainFrame, scheme: o.protocol, host: o.host, port: o.port, origin: origin)
   }
 
   func userContentController(

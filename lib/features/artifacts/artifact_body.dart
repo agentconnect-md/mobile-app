@@ -115,6 +115,14 @@ enum WebFallback {
 
   /// The open account's console isn't known.
   noConsole,
+
+  /// iOS: the server is not one of this build's App-Bound Domains (a self-hosted one), where WebKit runs no service
+  /// workers.
+  notAppBound;
+
+  /// Pages go to the browser inside the app and Office files to the system preview first, as a build without the
+  /// web view does.
+  bool get outsideApp => this == unsupported || this == notAppBound;
 }
 
 /// Where a web entry shows: the host page, or the reason it can't.
@@ -128,7 +136,12 @@ Future<WebHostPlan> webHostPlanFor(Uri? origin, ApiClient client) async {
   if (!await ArtifactHostDriver.instance.supported()) return (page: null, fallback: WebFallback.unsupported);
   if (origin == null) return (page: null, fallback: WebFallback.noConsole);
   final page = artifactHostPage(origin, await ArtifactsAvailability.mobileHost(client));
-  return page == null ? (page: null, fallback: WebFallback.console) : (page: page, fallback: null);
+  if (page == null) return (page: null, fallback: WebFallback.console);
+  final bound = await ArtifactHostDriver.instance.appBoundDomains();
+  if (bound != null && !appBoundCovers(bound, page.host, await ArtifactsAvailability.contentDomain(client))) {
+    return (page: null, fallback: WebFallback.notAppBound);
+  }
+  return (page: page, fallback: null);
 }
 
 /// A page, Office document or spreadsheet: the host page when the plan has one, else the browser with the reason.
@@ -189,12 +202,14 @@ class _WebBodyState extends State<_WebBody> {
         }
         final (title, body) = switch (plan.fallback!) {
           WebFallback.unsupported => (l.artifactInBrowserTitle, l.artifactInBrowserBody),
+          WebFallback.notAppBound => (l.artifactInBrowserTitle, l.artifactNotAppBoundBody),
           WebFallback.console => (l.artifactHostConsoleTitle, l.artifactHostConsoleBody),
           WebFallback.noConsole => (l.artifactHostConsoleTitle, l.artifactNoConsole),
         };
-        // Where this build has no web view, Office files go to the system preview first and pages to the browser
-        // inside the app.
-        final preview = plan.fallback == WebFallback.unsupported ? widget.onSystemPreview : null;
+        // Where the web view can't be used, Office files go to the system preview first and pages to the browser inside
+        // the app.
+        final outside = plan.fallback!.outsideApp;
+        final preview = outside ? widget.onSystemPreview : null;
         final download = widget.onDownload == null ? null : (l.artifactDownload, widget.onDownload!);
         return _Placeholder(
           icon: artifactKindIcon(widget.revision.summary.kind),
@@ -203,7 +218,7 @@ class _WebBodyState extends State<_WebBody> {
           entry: widget.entry,
           primary: preview != null
               ? (l.artifactSystemPreview, preview)
-              : (l.artifactOpenInBrowser, plan.fallback == WebFallback.unsupported ? widget.onOpenPage : widget.onOpenInBrowser),
+              : (l.artifactOpenInBrowser, outside ? widget.onOpenPage : widget.onOpenInBrowser),
           secondary: preview != null ? (l.artifactOpenInBrowser, widget.onOpenInBrowser) : download,
         );
       },

@@ -302,6 +302,10 @@ no new server route.
 - Android transport: the page posts JSON strings to `window.acArtifactHost`; replies go back through the listener's
   `JavaScriptReplyProxy` as JSON strings, matched by `id`. Events (`path`, `viewer`, `fallback`, `rendered`, `failed`)
   get no reply. The page waits 30 s for an answer.
+- iOS transport: the same calls through a `WKScriptMessageHandlerWithReply`. The app also reads `artifacts.contentDomain`
+  from runtime-config: on iOS the web view is limited to the build's `WKAppBoundDomains` (agentconnect #4633 phase 0:
+  WKWebView runs service workers only there), so a console host not listed, or a content domain not listed nor under a
+  listed domain, opens that artifact in the browser instead.
 
 ## Artifact share links (2026-12-04; from agentconnect `artifacts.ts`, `artifact-shares.ts` and `dto/index.ts`, not yet run live)
 - Org routes (`mcp:write` for every write; a view-only grant gets 403 "read-only"): `GET /orgs/{org}/artifacts/{id}/shares`

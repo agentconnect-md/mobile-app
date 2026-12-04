@@ -21,6 +21,68 @@ ArtifactRevision _revision() => ArtifactRevision.fromJson({
     })!;
 
 void main() {
+  group('App-Bound Domains coverage (iOS)', () {
+    const built = ['console.example.test', 'content.example.test', 'app.example.test', 'example.net'];
+
+    test('a listed console host with its listed content domain is covered', () {
+      expect(appBoundCovers(built, 'console.example.test', 'content.example.test'), isTrue);
+      expect(appBoundCovers(built, 'Console.Example.Test', 'content.example.test.'), isTrue);
+    });
+
+    test('a content domain under a listed domain is covered', () {
+      expect(appBoundCovers(built, 'app.example.test', 'example.net'), isTrue);
+      expect(appBoundCovers(built, 'app.example.test', 'test.example.net'), isTrue);
+      expect(appBoundCovers(built, 'console.example.test', 'a1r2.content.example.test'), isTrue);
+    });
+
+    test('a console host must be listed exactly', () {
+      expect(appBoundCovers(built, 'eu.console.example.test', 'content.example.test'), isFalse);
+      expect(appBoundCovers(built, 'example.test', 'content.example.test'), isFalse);
+    });
+
+    test('a custom server is not covered', () {
+      expect(appBoundCovers(built, 'ac.self-hosted.example.org', 'content.self-hosted.example.org'), isFalse);
+      expect(appBoundCovers(built, 'console.example.test', 'content.self-hosted.example.org'), isFalse);
+      expect(appBoundCovers(built, 'console.example.test', 'notexample.net'), isFalse);
+    });
+
+    test('empty values cover nothing', () {
+      expect(appBoundCovers(const [], 'console.example.test', 'content.example.test'), isFalse);
+      expect(appBoundCovers(const ['', ' '], '', ''), isFalse);
+      expect(appBoundCovers(const ['', 'console.example.test'], 'console.example.test', null), isFalse);
+      expect(appBoundCovers(const ['', 'console.example.test'], 'console.example.test', ''), isFalse);
+      expect(appBoundCovers(const ['', 'console.example.test'], 'console.example.test', 'x.console.example.test'),
+          isTrue);
+    });
+  });
+
+  group('the frame the bridge answers (mirrors native)', () {
+    const console = 'https://console.example.test';
+    bool accepts(bool main, String scheme, String host, int port, [String origin = console]) =>
+        acceptsHostFrame(isMainFrame: main, scheme: scheme, host: host, port: port, origin: origin);
+
+    test('the main frame on the console origin', () {
+      expect(accepts(true, 'https', 'console.example.test', 0), isTrue);
+      expect(accepts(true, 'HTTPS', 'Console.Example.Test', 443), isTrue);
+      expect(accepts(true, 'https', 'console.example.test', 8443, 'https://console.example.test:8443'), isTrue);
+    });
+
+    test('not a main frame on another origin, e.g. an app-bound content domain', () {
+      expect(accepts(true, 'https', 'a1r2.content.example.test', 0), isFalse);
+      expect(accepts(true, 'https', 'content.example.test', 0), isFalse);
+      // Another app-bound console (the build lists test and production) is not the open account's console.
+      expect(accepts(true, 'https', 'other-console.example.test', 0), isFalse);
+      expect(accepts(true, 'http', 'console.example.test', 0), isFalse);
+      expect(accepts(true, 'https', 'console.example.test', 8443), isFalse);
+      expect(accepts(true, 'https', '', 0), isFalse);
+    });
+
+    test('never a subframe, even on the console origin', () {
+      expect(accepts(false, 'https', 'console.example.test', 0), isFalse);
+      expect(accepts(false, 'https', 'a1r2.content.example.test', 0), isFalse);
+    });
+  });
+
   group('the host page address', () {
     final origin = Uri.parse('https://console.example.test');
     const v1 = ArtifactMobileHost(path: '/artifact-host', version: 1);

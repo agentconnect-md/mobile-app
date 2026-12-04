@@ -963,6 +963,7 @@
   "artifactNoPreview": "No preview for this file type",
   "artifactInBrowserTitle": "Opens outside the app",
   "artifactInBrowserBody": "This build of the app shows pages in the browser and documents, slides and spreadsheets in the system preview.",
+  "artifactNotAppBoundBody": "On iPhone and iPad, the app shows artifacts in place only from the servers it was built for. On this server, pages open in the browser and documents, slides and spreadsheets in the system preview.",
   "artifactTextTruncated": "Showing the first {size}. Download the file to see all of it.",
   "@artifactTextTruncated": {"placeholders": {"size": {"type": "String"}}},
   "artifactsEmptyTitle": "No artifacts yet",

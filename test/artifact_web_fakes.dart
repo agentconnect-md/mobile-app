@@ -90,8 +90,14 @@ class FakeHostDriver extends ArtifactHostDriver {
   int cleared = 0;
   ArtifactHostHandler? handler;
 
+  /// iOS's App-Bound Domains; null: no limit.
+  List<String>? appBound;
+
   @override
   Future<bool> supported() async => isSupported;
+
+  @override
+  Future<List<String>?> appBoundDomains() async => appBound;
 
   @override
   Future<HostAttachFailure?> attach(
