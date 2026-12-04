@@ -290,8 +290,9 @@ no new server route.
 
 
 ## Artifact host page (Android client built 2026-12-04; from agentconnect #4634 and the CP source, not yet run live)
-- `GET /runtime-config` → `artifacts.mobileHost: {path, version}` while artifacts are enabled (`/mobile/artifact-host`,
-  version 1). Absent on consoles from before the host page: the app then opens pages and Office files in the browser
+- `GET /runtime-config` → `artifacts.mobileHost: {path, version}` while artifacts are enabled (`/artifact-host`,
+  version 1; it moved off `/mobile/` because hosted gateways route `/mobile/*` elsewhere, so the app never assumes
+  a path). Absent on consoles from before the host page: the app then opens pages and Office files in the browser
   and loads nothing. A version other than 1 is treated the same way.
 - The page is public, does no sign-in and calls no CP route; everything it shows comes from the app over the bridge
   (web `lib/artifact-content/mobile-host-protocol.ts`, `mobile-host-bridge.ts`). Its `sign` requests are answered with

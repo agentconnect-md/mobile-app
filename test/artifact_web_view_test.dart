@@ -18,7 +18,7 @@ import 'artifacts_test.dart' show id;
 
 const _base = 'https://example.test/v1';
 const _console = 'https://console.example.test';
-const _v1 = ArtifactMobileHost(path: '/mobile/artifact-host', version: 1);
+const _v1 = ArtifactMobileHost(path: '/artifact-host', version: 1);
 
 void main() {
   late FakeWebViewPlatform platform;
@@ -61,9 +61,9 @@ void main() {
     await viewer(tester, api());
     expect(find.byType(ArtifactWebHost), findsOneWidget);
     expect(find.text('Opens in the browser for now'), findsNothing);
-    expect(driver.attached.single, (origin: _console, hostPath: '/mobile/artifact-host'));
+    expect(driver.attached.single, (origin: _console, hostPath: '/artifact-host'));
     final c = platform.controllers.single;
-    expect(c.loaded.single.toString(), '$_console/mobile/artifact-host');
+    expect(c.loaded.single.toString(), '$_console/artifact-host');
     expect(c.mode, JavaScriptMode.unrestricted);
 
     final open = await page({'v': 1, 'id': 'h1', 't': 'hello'});
@@ -82,7 +82,7 @@ void main() {
     final nav = platform.delegates.single.onNavigationRequest!;
     Future<NavigationDecision> go(String url, {bool main = true}) async =>
         await nav(NavigationRequest(url: url, isMainFrame: main));
-    expect(await go('$_console/mobile/artifact-host'), NavigationDecision.navigate);
+    expect(await go('$_console/artifact-host'), NavigationDecision.navigate);
     expect(await go('$_console/org/sessions/1'), NavigationDecision.prevent);
     expect(await go('https://evil.example.test/'), NavigationDecision.prevent);
     expect(await go('https://a1r3.content.example.test/__ac/shim', main: false), NavigationDecision.navigate);
@@ -142,7 +142,7 @@ void main() {
   });
 
   testWidgets('a console without a host page this app speaks loads nothing', (tester) async {
-    for (final host in [null, const ArtifactMobileHost(path: '/mobile/artifact-host', version: 2)]) {
+    for (final host in [null, const ArtifactMobileHost(path: '/artifact-host', version: 2)]) {
       ArtifactCache.debugReset();
       ArtifactsAvailability.debugSet(_base, true, mobileHost: host);
       await viewer(tester, api());

@@ -23,17 +23,17 @@ ArtifactRevision _revision() => ArtifactRevision.fromJson({
 void main() {
   group('the host page address', () {
     final origin = Uri.parse('https://console.example.test');
-    const v1 = ArtifactMobileHost(path: '/mobile/artifact-host', version: 1);
+    const v1 = ArtifactMobileHost(path: '/artifact-host', version: 1);
 
     test('is the advertised path on the console origin', () {
-      expect(artifactHostPage(origin, v1).toString(), 'https://console.example.test/mobile/artifact-host');
+      expect(artifactHostPage(origin, v1).toString(), 'https://console.example.test/artifact-host');
       expect(artifactHostPage(Uri.parse('https://console.example.test:8443'), v1).toString(),
-          'https://console.example.test:8443/mobile/artifact-host');
+          'https://console.example.test:8443/artifact-host');
     });
 
     test('is none for a console without a host page, another version, or no https console', () {
       expect(artifactHostPage(origin, null), isNull);
-      expect(artifactHostPage(origin, const ArtifactMobileHost(path: '/mobile/artifact-host', version: 2)), isNull);
+      expect(artifactHostPage(origin, const ArtifactMobileHost(path: '/artifact-host', version: 2)), isNull);
       expect(artifactHostPage(null, v1), isNull);
       expect(artifactHostPage(Uri.parse('http://console.example.test'), v1), isNull);
     });
@@ -49,10 +49,10 @@ void main() {
         'artifacts': {
           'enabled': true,
           'contentDomain': 'content.example.test',
-          'mobileHost': {'path': '/mobile/artifact-host', 'version': 1},
+          'mobileHost': {'path': '/artifact-host', 'version': 1},
         },
       });
-      expect(c.artifactsMobileHost?.path, '/mobile/artifact-host');
+      expect(c.artifactsMobileHost?.path, '/artifact-host');
       expect(c.artifactsMobileHost?.version, 1);
       expect(RuntimeConfig.fromJson({'artifacts': {'enabled': true}}).artifactsMobileHost, isNull);
       expect(RuntimeConfig.fromJson({'artifacts': {'enabled': true, 'mobileHost': {'path': '/x'}}}).artifactsMobileHost,
@@ -60,14 +60,14 @@ void main() {
     });
 
     test('the bridge origin and the top-level rule', () {
-      final page = Uri.parse('https://console.example.test/mobile/artifact-host');
+      final page = Uri.parse('https://console.example.test/artifact-host');
       expect(hostOrigin(page), 'https://console.example.test');
       expect(hostOrigin(Uri.parse('https://console.example.test:8443/x')), 'https://console.example.test:8443');
-      expect(isHostPageUrl(page, Uri.parse('https://console.example.test/mobile/artifact-host')), isTrue);
-      expect(isHostPageUrl(page, Uri.parse('https://console.example.test/mobile/artifact-host?x#y')), isTrue);
+      expect(isHostPageUrl(page, Uri.parse('https://console.example.test/artifact-host')), isTrue);
+      expect(isHostPageUrl(page, Uri.parse('https://console.example.test/artifact-host?x#y')), isTrue);
       expect(isHostPageUrl(page, Uri.parse('https://console.example.test/org/sessions')), isFalse);
-      expect(isHostPageUrl(page, Uri.parse('https://evil.example.test/mobile/artifact-host')), isFalse);
-      expect(isHostPageUrl(page, Uri.parse('http://console.example.test/mobile/artifact-host')), isFalse);
+      expect(isHostPageUrl(page, Uri.parse('https://evil.example.test/artifact-host')), isFalse);
+      expect(isHostPageUrl(page, Uri.parse('http://console.example.test/artifact-host')), isFalse);
     });
   });
 
