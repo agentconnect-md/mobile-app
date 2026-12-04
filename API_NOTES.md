@@ -262,7 +262,10 @@ no new server route.
   app's live lists update the same record, so neither announces what the other already did.
 - **Tokens**: the stored grant, refreshed with the rotation rules above and written back before use. One isolate
   at a time: while the app's engine runs the check runs in it; otherwise the headless one does, and an app
-  started meanwhile waits (`pollIdle`, at most 30 s) before reading its tokens.
+  started meanwhile asks for `pollIdle` before reading its tokens: the headless check is told to stop
+  (`pollStop`, it ends after the account in hand) and its engine is destroyed after 20 s at the latest, and only
+  then does the app get its answer. A refresh cut off there leaves the previous refresh token, which the server
+  accepts once more (lost-response retry).
 - **401** after the refresh (revoked, expired, superseded): the account is marked stopped and nothing is shown;
   the app clears the mark on its next start and handles the ended sign-in itself. A 5xx or no network: nothing
   changes, the next check tries again.

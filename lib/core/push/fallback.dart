@@ -241,12 +241,21 @@ enum PollOutcome { checked, failed, stopped, skipped }
 
 /// One background check over the accounts on the fallback.
 class FallbackPoller {
-  FallbackPoller({required this.withClient, required this.ledgers, required this.post, required this.clear});
+  FallbackPoller({
+    required this.withClient,
+    required this.ledgers,
+    required this.post,
+    required this.clear,
+    this.stopped,
+  });
 
   final WithClient withClient;
   final PollLedgers ledgers;
   final PollPost post;
   final Future<void> Function(List<String> tags) clear;
+
+  /// True once the check should end (the app is starting): no further account is asked.
+  final bool Function()? stopped;
 
   /// Checks each of [accounts] except [skip] (the open one while the app is
   /// in front: its live lists cover it) and those stopped by a 401.
@@ -255,6 +264,7 @@ class FallbackPoller {
     final out = <String, PollOutcome>{};
     final steps = <(Account, PollStep)>[];
     for (final a in accounts) {
+      if (stopped?.call() ?? false) break;
       if (skip.contains(a.id) || ledgers[a.id]?.stopped == true) {
         out[a.id] = PollOutcome.skipped;
         continue;
@@ -405,6 +415,7 @@ Future<void> runHeadlessPoll({SecretStore? secrets}) async {
       ledgers: PollLedgers(),
       post: postPollNotice,
       clear: Native.clearNotifications,
+      stopped: () => Native.backgroundPollStopped,
     ).poll([for (final a in polled) if (sessions.containsKey(a.id)) a]);
   } catch (_) {
     // Nothing to show: the next check tries again.

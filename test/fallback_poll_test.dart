@@ -351,6 +351,30 @@ void main() {
       expect(posted, [('finished', 'conv:s1', 'o1', 1)]);
     });
 
+    test('a check asked to stop asks no further account', () async {
+      final a = _account('acc1', 'o1', server.base);
+      final b = _account('acc2', 'o2', server.base);
+      var stop = false;
+      final p = FallbackPoller(
+        withClient: <T>(Account acc, Future<T> Function(ApiClient c) body) async {
+          final c = ApiClient(acc.apiBase, _Tokens());
+          try {
+            return await body(c);
+          } finally {
+            c.close();
+            stop = true;
+          }
+        },
+        ledgers: PollLedgers(),
+        post: (n, org, badge) async {},
+        clear: (tags) async {},
+        stopped: () => stop,
+      );
+      final outcome = await p.poll([a, b]);
+      expect(outcome.keys, ['acc1']);
+      expect(server.requests.where((r) => r.contains('/orgs/o2/')), isEmpty);
+    });
+
     test('the account open in front is skipped (its live lists announce it)', () async {
       final a = _account('acc1', 'o1', server.base);
       expect(await poller(PollLedgers()).poll([a], skip: {'acc1'}), {'acc1': PollOutcome.skipped});

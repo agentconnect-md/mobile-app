@@ -210,8 +210,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   stops checking that account and shows nothing; the app deals with the sign-out when it is next opened. Tokens
   are the app's (Keystore), refreshed and rotated the same way; a check never runs beside the app's own Dart:
   while the app runs, the check runs inside it (the open organization is skipped while the app is in front),
-  otherwise in a headless engine (`backgroundPoll` in `lib/main.dart`), and an app opened meanwhile waits for it
-  to finish before it reads its tokens. Settings → Notifications says when real-time push isn't available and
+  otherwise in a headless engine (`backgroundPoll` in `lib/main.dart`); an app opened meanwhile stops it and
+  reads its tokens only once that engine is gone (20 s at the latest). Settings → Notifications says when real-time push isn't available and
   that the app checks about every 15 minutes (later while the phone is idle).
 
 Design decisions that replace the original task document: tabs are Home / Agents / Sessions / Infra (no Inbox

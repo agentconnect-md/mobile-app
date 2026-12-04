@@ -1,6 +1,8 @@
 package com.yulong.agentconnect
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -30,9 +32,12 @@ import java.util.concurrent.TimeUnit
  * A check never runs beside the app's own Dart: while [MainActivity]'s engine
  * is up, the check is handed to it (`backgroundPoll` on its channel), so one
  * isolate refreshes tokens at a time. Otherwise a headless engine runs the
- * Dart entry point `backgroundPoll` (lib/main.dart); an app started meanwhile
- * waits for it to end (`pollIdle`) before it reads its tokens. Everything here
- * runs on the main thread.
+ * Dart entry point `backgroundPoll` (lib/main.dart). An app started meanwhile
+ * asks for `pollIdle` before it reads its tokens: the headless check is told
+ * to stop (`pollStop`, it ends after the account in hand) and its engine is
+ * destroyed after [STOP_GRACE_MS] at the latest, so no Dart of the check can
+ * use a token once the app gets its answer. Everything here runs on the main
+ * thread.
  */
 object BackgroundPoll {
     private const val WORK_NAME = "agentconnect.poll"
@@ -40,12 +45,20 @@ object BackgroundPoll {
     /** How long one check may take before it is given up (WorkManager allows 10 minutes). */
     private const val TIMEOUT_MS = 3 * 60 * 1000L
 
+    /** How long a headless check may finish its current account once the app wants to start. */
+    private const val STOP_GRACE_MS = 20 * 1000L
+
     /** The app's own channel while its engine runs (set by [MainActivity]). */
     var foreground: MethodChannel? = null
 
     /** A headless check is running. */
     private var headless = false
     private val idleWaiters = mutableListOf<MethodChannel.Result>()
+
+    /** The running headless check: its channel and what ends it. */
+    private var headlessChannel: MethodChannel? = null
+    private var headlessDone: CompletableDeferred<Unit>? = null
+    private val main = Handler(Looper.getMainLooper())
 
     /**
      * Periodic work at WorkManager's shortest interval, only with a network,
@@ -64,9 +77,21 @@ object BackgroundPoll {
         work.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
     }
 
-    /** Answers once no headless check is running. */
+    /**
+     * Answers once no headless check is running. One that is running is asked
+     * to stop and, if it has not within [STOP_GRACE_MS], its engine is destroyed
+     * (a refresh cut off there leaves the previous refresh token, which the
+     * server accepts once more).
+     */
     fun whenIdle(result: MethodChannel.Result) {
-        if (!headless) result.success(true) else idleWaiters.add(result)
+        if (!headless) {
+            result.success(true)
+            return
+        }
+        idleWaiters.add(result)
+        headlessChannel?.invokeMethod("pollStop", null)
+        val done = headlessDone
+        main.postDelayed({ done?.complete(Unit) }, STOP_GRACE_MS)
     }
 
     suspend fun run(context: Context) {
@@ -114,6 +139,8 @@ object BackgroundPoll {
         val done = CompletableDeferred<Unit>()
         // The part of the app's channel a check needs; the rest answers not implemented.
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "agentconnect/native")
+        headlessChannel = channel
+        headlessDone = done
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "notifyStatus" -> result.success(if (Notices.allowed(context)) "granted" else "denied")
@@ -151,6 +178,8 @@ object BackgroundPoll {
             )
             withTimeoutOrNull(TIMEOUT_MS) { done.await() }
         } finally {
+            headlessChannel = null
+            headlessDone = null
             channel.setMethodCallHandler(null)
             engine.destroy()
         }

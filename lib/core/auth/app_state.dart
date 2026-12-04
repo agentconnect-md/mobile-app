@@ -229,9 +229,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> init() async {
     WidgetsBinding.instance.addObserver(this);
     // A background check may be refreshing tokens right now: never beside it.
+    // The native side stops it and answers once its engine is gone (within
+    // about 20 s); the timeout is only a guard against a bridge that never answers.
     if (isAndroid) {
       try {
-        await Native.backgroundPollIdle().timeout(const Duration(seconds: 30));
+        await Native.backgroundPollIdle().timeout(const Duration(minutes: 2));
       } catch (_) {}
       Native.onBackgroundPoll = pollInBackground;
     }

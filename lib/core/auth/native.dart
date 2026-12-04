@@ -178,6 +178,8 @@ class Native {
       if (call.method == 'windowFront' && call.arguments is bool) {
         windowFront.value = call.arguments as bool;
       }
+      // Android, in a headless check: the app wants to start; stop soon.
+      if (call.method == 'pollStop') backgroundPollStopped = true;
       // Android: a background check is due while the app's engine runs.
       if (call.method == 'backgroundPoll') {
         try {
@@ -377,6 +379,10 @@ class Native {
   // --- Background checks (Android, where server push can't be used; see
   // `lib/core/push/fallback.dart`). Elsewhere these do nothing.
 
+  /// In a headless check: the app asked to start, so the check ends after the
+  /// account in hand (its engine is destroyed shortly after anyway).
+  static bool backgroundPollStopped = false;
+
   /// Runs a background check in this isolate: set by the app while it runs.
   static Future<void> Function()? onBackgroundPoll;
 
@@ -384,7 +390,9 @@ class Native {
   static Future<void> setBackgroundPoll(bool on) => _try<void>('pollSchedule', {'on': on});
 
   /// Completes once no background check runs beside the app (it may be
-  /// refreshing tokens), so the app's own refresh never races it.
+  /// refreshing tokens), so the app's own refresh never races it. A running
+  /// one is stopped: the native side answers within about 20 s, once its
+  /// engine (and every token it held) is gone.
   static Future<void> backgroundPollIdle() => _try<Object?>('pollIdle');
 
   /// The headless check is over: the native side ends its engine.
