@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/api/api_client.dart';
-import '../../core/api/artifact_shares.dart';
 import '../../core/api/artifacts.dart';
 import '../../core/artifacts/cache.dart';
 import '../../core/auth/app_state.dart';
@@ -20,6 +19,7 @@ import '../nav.dart';
 import 'artifact_card.dart';
 import 'artifact_edit.dart';
 import 'artifact_list.dart';
+import 'artifact_manage.dart';
 import 'artifact_open.dart';
 import 'artifact_share_sheet.dart';
 
@@ -55,21 +55,6 @@ class _ArtifactsEnabledState extends State<ArtifactsEnabled> {
   Widget build(BuildContext context) => _enabled == true ? widget.builder(context) : const SizedBox.shrink();
 }
 
-/// What a row may offer the open account: the CP's `permissions` on the row, and write access for any change.
-({bool share, bool rename, bool audience, bool audienceFixed, bool delete}) artifactRowActions(AppState app, Artifact a) {
-  final r = ArtifactRights.of(a, userId: app.current?.userId);
-  final w = app.canWrite;
-  final fixed = a.visibility == 'external' || a.visibility == 'editors';
-  return (
-    share: w,
-    rename: w && r.rename,
-    audience: w && r.changeAudience,
-    // The rename right is the audience right minus the audience's kind, so a renamer of a fixed artifact is told why.
-    audienceFixed: w && !r.changeAudience && r.rename && fixed,
-    delete: w && r.delete,
-  );
-}
-
 /// The Artifacts page (artifacts.md §11.5, `mobile-artifacts.md` §5.1, §5.2): every artifact the account can view,
 /// most recently updated first, filtered by mine / the organization's, type and publicly shared. A row shows its
 /// title, type, agent, update time, size and whether it is shared; its actions are Open, Share, Rename, Change who
@@ -99,10 +84,34 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
   Object? _error;
   int _generation = 0;
 
+  StreamSubscription<ArtifactChange>? _changes;
+
   @override
   void initState() {
     super.initState();
+    // A rename, audience change or delete made here or in a viewer.
+    _changes = ArtifactCache.changes.listen(_changed);
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _changes?.cancel();
+    super.dispose();
+  }
+
+  void _changed(ArtifactChange c) {
+    final i = _rows.indexWhere((r) => r.id == c.artifactId);
+    if (i < 0 || !mounted) return;
+    final a = c.artifact;
+    setState(() {
+      if (a == null) {
+        _rows.removeAt(i);
+      } else {
+        _rows[i] = a.keeping(_rows[i]);
+      }
+    });
+    if (a == null) widget.onDeleted?.call(c.artifactId);
   }
 
   Future<void> _load({bool more = false}) async {
@@ -174,44 +183,6 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
     openArtifact(context, a.id, title: a.title);
   }
 
-  void _replace(Artifact a) {
-    final i = _rows.indexWhere((r) => r.id == a.id);
-    if (i < 0) return;
-    final old = _rows[i];
-    // `updateArtifact` answers `getArtifact`'s body: the row keeps what only the list says.
-    setState(() => _rows[i] = Artifact(
-          id: a.id,
-          title: a.title,
-          latestRevision: a.latestRevision,
-          visibility: a.visibility,
-          ownerName: a.ownerName,
-          viewerIsOwner: a.viewerIsOwner,
-          originSessionId: a.originSessionId,
-          forkedFromId: a.forkedFromId,
-          createdAt: a.createdAt,
-          updatedAt: a.updatedAt,
-          edit: a.edit,
-          permissions: a.permissions ?? old.permissions,
-          latest: old.latest,
-          listedKind: old.listedKind,
-          sharedAny: old.sharedAny,
-          sharedPublic: old.sharedPublic,
-        ));
-  }
-
-  String _refusal(AppLocalizations l, Object e) {
-    if (e is ApiException) {
-      if (e.readOnlyGrant) return l.readOnlyGrant;
-      if (e.code == 'ARTIFACT_AUDIENCE_FIXED') return l.artifactAudienceFixed;
-      if (e.code == 'ARTIFACT_CHANGED') return l.artifactChanged;
-      if (e.status == 403) return l.shareForbidden;
-      if (e.status == 404) return l.artifactGone;
-    }
-    return l.shareFailed;
-  }
-
-  void _say(String text) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
-
   Future<void> _menu(Artifact a) async {
     final l = AppLocalizations.of(context);
     final app = AppScope.read(context);
@@ -225,9 +196,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
         ?artifactEditMenuAction(l, artifactEditButtonFor(app, a, a.latestRevision), 'edit'),
         MenuAction('open', AppIcons.openInNew, l.artifactOpen),
         if (can.share) MenuAction('share', AppIcons.iosShare, l.artifactShare),
-        if (can.rename) MenuAction('rename', AppIcons.driveFileRenameOutline, l.artifactRename),
-        if (can.audience) MenuAction('audience', AppIcons.groupOutlined, l.artifactChangeAudience),
-        if (can.delete) MenuAction('delete', AppIcons.deleteOutline, l.artifactDelete),
+        ...artifactManageMenuActions(l, app, a),
       ],
     );
     if (!mounted) return;
@@ -239,84 +208,9 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
       case 'share':
         await showArtifactShareSheet(context, artifact: a, revision: a.latestRevision, newest: true);
         if (mounted) unawaited(_load());
-      case 'rename':
-        await _rename(a);
-      case 'audience':
-        await _audience(a);
-      case 'delete':
-        await _delete(a);
+      case final String pick:
+        await runArtifactManageAction(context, pick, a);
     }
-  }
-
-  Future<void> _rename(Artifact a) async {
-    final l = AppLocalizations.of(context);
-    final app = AppScope.read(context);
-    final title = await textPromptDialog(
-      context,
-      title: l.artifactRenameTitle,
-      initial: a.title,
-      label: l.artifactRenameLabel,
-      cancel: l.cancel,
-      confirm: l.artifactRenameSave,
-    );
-    if (title == null || !mounted) return;
-    try {
-      _replace(await app.client.updateArtifact(app.current!.orgId, a.id, title: title));
-    } catch (e) {
-      if (mounted) _say(_refusal(l, e));
-    }
-  }
-
-  Future<void> _audience(Artifact a) async {
-    final l = AppLocalizations.of(context);
-    final app = AppScope.read(context);
-    final org = app.current!.orgName;
-    final current = a.visibility == 'org' ? 'org' : 'private';
-    final pick = await showActionMenu<String>(
-      context,
-      cancel: l.cancel,
-      note: l.artifactAudienceSharesKept,
-      actions: [
-        MenuAction('private', current == 'private' ? AppIcons.check : AppIcons.lockOutline, l.artifactAudiencePrivateChoice),
-        MenuAction('org', current == 'org' ? AppIcons.check : AppIcons.groupOutlined, l.shareAudienceOrg(org)),
-      ],
-    );
-    if (pick == null || pick == current || !mounted) return;
-    try {
-      _replace(await app.client.updateArtifact(app.current!.orgId, a.id, audience: pick));
-    } catch (e) {
-      if (mounted) _say(_refusal(l, e));
-    }
-  }
-
-  Future<void> _delete(Artifact a) async {
-    final l = AppLocalizations.of(context);
-    final app = AppScope.read(context);
-    final ok = await confirmDialog(
-      context,
-      title: l.artifactDeleteTitle(a.title.isEmpty ? l.untitled : a.title),
-      body: l.artifactDeleteBody,
-      cancel: l.cancel,
-      confirm: l.artifactDelete,
-      destructive: true,
-    );
-    if (ok != true || !mounted) return;
-    try {
-      await app.client.deleteArtifact(app.current!.orgId, a.id);
-    } on ApiException catch (e) {
-      // Already gone: it leaves the list all the same.
-      if (e.status != 404) {
-        if (mounted) _say(_refusal(l, e));
-        return;
-      }
-    } catch (e) {
-      if (mounted) _say(_refusal(l, e));
-      return;
-    }
-    if (!mounted) return;
-    Haptics.medium();
-    setState(() => _rows.removeWhere((r) => r.id == a.id));
-    widget.onDeleted?.call(a.id);
   }
 
   @override
@@ -486,6 +380,10 @@ class ArtifactPageRow extends StatelessWidget {
                   if (meta.isNotEmpty) ...[
                     const SizedBox(height: 2),
                     Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.tertiary)),
+                  ],
+                  if (a.forkedFromId != null) ...[
+                    const SizedBox(height: 2),
+                    Text(artifactForkOf(l, a), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.tertiary)),
                   ],
                   if (a.sharedAny) ...[
                     const SizedBox(height: 4),

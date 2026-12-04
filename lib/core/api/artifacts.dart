@@ -316,6 +316,7 @@ class Artifact {
     this.viewerIsOwner = false,
     this.originSessionId,
     this.forkedFromId,
+    this.forkedFromTitle,
     this.createdAt,
     this.updatedAt,
     this.edit = const ArtifactEdit(),
@@ -336,6 +337,9 @@ class Artifact {
   final bool viewerIsOwner;
   final String? originSessionId;
   final String? forkedFromId;
+
+  /// The fork source's title, only when the caller can view it.
+  final String? forkedFromTitle;
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final ArtifactEdit edit;
@@ -360,6 +364,31 @@ class Artifact {
   /// The newest revision known here.
   ArtifactRevisionSummary? get newest => latest ?? revisions?.firstOrNull;
 
+  /// This artifact as a change answered it, with what only [old] knew: a list row's kind, latest and shares, a read's revisions.
+  Artifact keeping(Artifact old) {
+    final row = listedKind != null;
+    return Artifact(
+      id: id,
+      title: title,
+      latestRevision: latestRevision,
+      visibility: visibility,
+      ownerName: ownerName,
+      viewerIsOwner: viewerIsOwner,
+      originSessionId: originSessionId,
+      forkedFromId: forkedFromId,
+      forkedFromTitle: forkedFromTitle,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+      edit: edit,
+      permissions: permissions ?? old.permissions,
+      revisions: revisions ?? old.revisions,
+      latest: latest ?? old.latest,
+      listedKind: listedKind ?? old.listedKind,
+      sharedAny: row ? sharedAny : old.sharedAny,
+      sharedPublic: row ? sharedPublic : old.sharedPublic,
+    );
+  }
+
   ArtifactRevisionSummary? revision(int n) =>
       revisions?.where((r) => r.number == n).firstOrNull ?? (latest?.number == n ? latest : null);
 
@@ -380,6 +409,7 @@ class Artifact {
       viewerIsOwner: m['viewerIsOwner'] == true,
       originSessionId: asStr(m['originSessionId']),
       forkedFromId: asStr(asMap(m['forkedFrom'])['artifactId']),
+      forkedFromTitle: asStr(asMap(m['forkedFrom'])['title']),
       createdAt: asDate(m['createdAt']),
       updatedAt: asDate(m['updatedAt']),
       edit: ArtifactEdit.fromJson(m['edit']),

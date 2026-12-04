@@ -3,9 +3,10 @@ import 'package:intl/intl.dart';
 
 import '../core/api/models.dart';
 
-String relativeTime(DateTime? t) {
+/// "5m", "3h", "2d" within a week, otherwise the date ("2026-11-27"); "now" under a minute.
+String relativeTime(DateTime? t, {DateTime? now}) {
   if (t == null) return '';
-  final d = DateTime.now().difference(t);
+  final d = (now ?? DateTime.now()).difference(t);
   if (d.inMinutes < 1) return 'now';
   if (d.inMinutes < 60) return '${d.inMinutes}m';
   if (d.inHours < 24) return '${d.inHours}h';
@@ -13,10 +14,12 @@ String relativeTime(DateTime? t) {
   return '${t.year}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')}';
 }
 
-/// "10m ago", or "just now" under a minute.
-String agoText(AppLocalizations l, DateTime t) {
-  final r = relativeTime(t);
-  return r == 'now' ? l.justNow : l.ago(r);
+/// "10m ago", "just now" under a minute, or the date alone past the relative window ("2026-11-27", never "… ago").
+String agoText(AppLocalizations l, DateTime t, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  final r = relativeTime(t, now: n);
+  if (r == 'now') return l.justNow;
+  return n.difference(t).inDays < 7 ? l.ago(r) : r;
 }
 
 /// A count as the web console shows it: 60, 1.2K, 45K, 2.32M, 1.23B.

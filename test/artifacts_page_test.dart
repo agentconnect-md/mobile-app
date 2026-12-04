@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:agentconnect/core/api/artifacts.dart';
 import 'package:agentconnect/core/artifacts/cache.dart';
+import 'package:agentconnect/features/artifacts/artifact_manage.dart';
 import 'package:agentconnect/features/artifacts/artifacts_page.dart';
 import 'package:agentconnect/features/desktop/desktop_nav.dart';
 import 'package:agentconnect/features/desktop/desktop_shell.dart';
@@ -163,6 +164,40 @@ void main() {
       await tester.tap(find.text('All types').last);
       await tester.pumpAndSettle();
       expect(api.calls.last.query?['type'], isNull);
+    });
+
+    testWidgets('a rename or delete made in a viewer reaches the rows', (tester) async {
+      String? deleted;
+      tester.view.physicalSize = const Size(375, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(wrapArtifactApp(_App(_PageApi()), ArtifactsPage(onDeleted: (id) => deleted = id)));
+      await tester.pumpAndSettle();
+      ArtifactCache.changed('a-2', Artifact.fromJson({...artifactJson(), 'id': 'a-2', 'title': 'Launch notes v2'}));
+      ArtifactCache.changed('a-4', null);
+      await tester.pumpAndSettle();
+      expect(find.text('Launch notes v2'), findsOneWidget);
+      // The row keeps what only the list said.
+      expect(find.text('Shared with members'), findsOneWidget);
+      expect(find.text('Ops runbook'), findsNothing);
+      expect(deleted, 'a-4');
+    });
+
+    testWidgets('a fork row says what it was forked from', (tester) async {
+      tester.view.physicalSize = const Size(375, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final api = _PageApi()
+        ..rows = [
+          {...rowJson('a-1', 'Plan copy'), 'forkedFrom': {'artifactId': 'src', 'revision': 2, 'title': 'Source plan'}},
+          {...rowJson('a-2', 'Hidden copy'), 'forkedFrom': {'artifactId': 'src2', 'revision': 1, 'title': null}},
+          rowJson('a-3', 'Original'),
+        ];
+      await tester.pumpWidget(wrapArtifactApp(_App(api), const ArtifactsPage()));
+      await tester.pumpAndSettle();
+      expect(find.text('Fork of Source plan'), findsOneWidget);
+      expect(find.text('Fork of an artifact'), findsOneWidget);
+      expect(find.textContaining('Fork of'), findsNWidgets(2));
     });
 
     testWidgets("the row menu offers what the row's permissions allow", (tester) async {

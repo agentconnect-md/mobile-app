@@ -129,7 +129,7 @@ class ThreadFooter extends StatelessWidget {
                 if (s.lastReplyAt != null) ...[
                   const SizedBox(width: 8),
                   Flexible(
-                    child: Text(l.lastReplyAgo(relativeTime(s.lastReplyAt)),
+                    child: Text(l.lastReplyAgo(agoText(l, s.lastReplyAt!)),
                         maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.tertiary)),
                   ),
                 ],

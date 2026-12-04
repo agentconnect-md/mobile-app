@@ -189,7 +189,7 @@ class PointerTracker extends StatelessWidget {
 /// when dismissed. iOS: an action sheet with a Cancel button. The Mac: a menu
 /// at the pointer (what a right-click or a "+" button opens there).
 /// Elsewhere: a bottom sheet of rows with icons. [note] is a line of
-/// explanation.
+/// explanation. A list too long for the screen scrolls on every platform.
 Future<T?> showActionMenu<T>(
   BuildContext context, {
   required List<MenuAction<T>> actions,
@@ -256,13 +256,20 @@ Future<T?> showActionMenu<T>(
     context: context,
     showDragHandle: true,
     useSafeArea: true,
+    // Up to three quarters of the screen; a longer list scrolls in it, the note stays below.
+    isScrollControlled: true,
+    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.75),
     builder: (ctx) => Column(mainAxisSize: MainAxisSize.min, children: [
-      for (final a in actions)
-        ListTile(
-          leading: Icon(a.icon),
-          title: Text(a.label),
-          onTap: () => Navigator.pop(ctx, a.value),
-        ),
+      Flexible(
+        child: ListView(shrinkWrap: true, children: [
+          for (final a in actions)
+            ListTile(
+              leading: Icon(a.icon),
+              title: Text(a.label),
+              onTap: () => Navigator.pop(ctx, a.value),
+            ),
+        ]),
+      ),
       if (note != null)
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
