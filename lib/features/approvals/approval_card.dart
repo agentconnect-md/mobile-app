@@ -141,7 +141,7 @@ class ApprovalCard extends StatelessWidget {
                 style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
           ),
           const SizedBox(width: 6),
-          Text(l.ago(relativeTime(a.createdAt)), style: mono(context, size: 12)),
+          Text(a.createdAt == null ? '' : agoText(l, a.createdAt!), style: mono(context, size: 12)),
           const Spacer(),
           if (a.isJoin) Pill(l.joinPill, fg: p.info, bg: p.infoSoft),
           if (onDismiss != null)

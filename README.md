@@ -161,7 +161,9 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   (`lib/core/artifacts/cache.dart`); a card for a newer revision reads it again. Tap opens the viewer, a long press (a
   right-click on the Mac) offers Download, Copy link and Open in browser. The **viewer** (a full-screen page on a
   phone; on the Mac opposite the card, see the macOS app) has the title, the producing agent · audience · update time, a revision menu, More
-  (Download, Open in browser = the console's `/<org>/artifacts/<id>?revision=n`, Copy link) and the console's notices
+  (Download, Open in browser = the console's `/<org>/artifacts/<id>?revision=n`, Copy link, and the Artifacts page
+  row's Rename, Change who can see it and Delete as its `permissions` allow; Delete closes the viewer), "Fork of
+  <title>" under the header for a fork ("Fork of an artifact" when the source can't be viewed) and the console's notices
   ("A newer revision (rN) is available." with View latest; "Updated to rN." when it follows a new revision; an aged-out
   revision opens the latest). Bodies render natively: Markdown (Preview / Code; images the document names by a
   revision path are signed and shown, external images are not loaded), images (decoded downsampled), SVG
@@ -202,7 +204,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   account can view, most recently updated first, from Home's Recent artifacts and a session's All artifacts on a
   phone, or the Mac's sidebar (the list on the left, the viewer on the right). Filters: Organization | Mine, a type
   (All types, Page, Document, …) and Publicly shared, each read from the CP. A row shows the title, type, agent,
-  update time, size and, in words, whether it has a public link or is shared with members. Its actions (the ⋯
+  update time, size, "Fork of <title>" for a fork and, in words, whether it has a public link or is shared with
+  members. A rename, audience change or delete made in a viewer reaches the rows (`ArtifactCache.changed`). Its actions (the ⋯
   button, a long press, a right-click on the Mac) are Edit with agent or Fork (see below), Open, Share, Rename, Change who can see it (Private or
   everyone in the organization; existing links stay on) and Delete (confirmed), as the row's `permissions` allow
   and only with write access. A view-only sign-in gets Open alone and the view-only notice. An audience copied

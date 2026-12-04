@@ -64,6 +64,9 @@ class ArtifactsAvailability {
   }
 }
 
+/// A rename, an audience change ([artifact] as the CP answered it) or a delete ([artifact] null), made in the app.
+typedef ArtifactChange = ({String artifactId, Artifact? artifact});
+
 /// What a card knows about its artifact.
 enum ArtifactLookupState { loading, ready, unavailable, notEnabled, failed }
 
@@ -121,6 +124,17 @@ class ArtifactCache extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Follows a change made here ([a] null: deleted), for an artifact this cache has read.
+  void apply(String artifactId, Artifact? a) {
+    final have = _entries[artifactId];
+    if (have == null || _disposed) return;
+    final old = have.artifact;
+    _entries[artifactId] = a == null
+        ? const ArtifactLookup(ArtifactLookupState.unavailable)
+        : ArtifactLookup(ArtifactLookupState.ready, old == null ? a : a.keeping(old));
+    notifyListeners();
+  }
+
   bool _disposed = false;
   @override
   void dispose() {
@@ -143,6 +157,19 @@ class ArtifactCache extends ChangeNotifier {
       _sessions.remove(_sessions.keys.first);
     }
     return cache;
+  }
+
+  static final _changes = StreamController<ArtifactChange>.broadcast(sync: true);
+
+  /// Changes made in the app (rename, audience, delete), for lists that hold their own rows.
+  static Stream<ArtifactChange> get changes => _changes.stream;
+
+  /// A change made here ([a] null: deleted): every kept cache that read the artifact follows it, and [changes] says so.
+  static void changed(String artifactId, Artifact? a) {
+    for (final c in [..._sessions.values]) {
+      c.apply(artifactId, a);
+    }
+    _changes.add((artifactId: artifactId, artifact: a));
   }
 
   @visibleForTesting

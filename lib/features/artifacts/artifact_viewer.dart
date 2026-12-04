@@ -15,15 +15,18 @@ import '../../ui/icons.dart';
 import '../../ui/platform.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
+import '../desktop/desktop_nav.dart';
 import 'artifact_body.dart';
 import 'artifact_card.dart';
 import 'artifact_edit.dart';
+import 'artifact_manage.dart';
 import 'artifact_open.dart';
 import 'artifact_share_sheet.dart';
 
 /// One artifact, one revision at a time (artifacts.md §11.3, §11.4): title and info line, a revision menu, More
-/// (Share, Download, Open in browser, Copy link) and the notices about newer or aged-out revisions. The body renders
-/// natively where the app can (Markdown, images, SVG, text, PDF); pages and Office files open in the browser for now.
+/// (Share, Download, Open in browser, Copy link, Rename, Change who can see it, Delete) and the notices about newer or
+/// aged-out revisions. The body renders natively where the app can (Markdown, images, SVG, text, PDF); pages and
+/// Office files open in the browser for now.
 class ArtifactViewer extends StatefulWidget {
   const ArtifactViewer({
     super.key,
@@ -179,7 +182,9 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     final app = AppScope.read(context);
     // Edit with agent or Fork comes first (mobile-artifacts.md §5.1); a view-only sign-in gets neither.
     final edit = a != null && rev != null && n != null ? artifactEditMenuAction<Object>(l, artifactEditButtonFor(app, a, n), 'edit') : null;
-    final pick = await showActionMenu<Object>(context, cancel: l.cancel, note: app.canWrite ? null : l.readOnlyGrant, actions: [
+    final fixed = a != null && artifactRowActions(app, a).audienceFixed;
+    final note = !app.canWrite ? l.readOnlyGrant : (fixed ? l.artifactAudienceFixed : null);
+    final pick = await showActionMenu<Object>(context, cancel: l.cancel, note: note, actions: [
       ?edit,
       // Sharing writes: a view-only sign-in doesn't offer it, and the menu says why.
       if (a != null && rev != null && app.canWrite) MenuAction('share', AppIcons.iosShare, l.artifactShare),
@@ -190,6 +195,8 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       MenuAction('browser', AppIcons.openInNew, l.artifactOpenInBrowser),
       MenuAction('copy', AppIcons.link, l.copyLink),
       for (final x in widget.extraActions) MenuAction(x, x.icon, x.label),
+      // The Artifacts page row's owner actions (mobile-artifacts.md §5.1), as its `permissions` allow.
+      if (a != null) ...artifactManageMenuActions(l, app, a),
     ]);
     if (!mounted) return;
     switch (pick) {
@@ -211,7 +218,17 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
         if (files != null) await openArtifactInSystemPreview(context, files, title: a?.title);
       case ArtifactViewerAction x when n != null:
         x.run(context, n);
+      case final String manage when a != null:
+        final done = await runArtifactManageAction(context, manage, a);
+        if (done && manage == 'delete' && mounted) _close();
     }
+  }
+
+  /// Leaves a deleted artifact: the Mac's Artifacts list alone again, otherwise back to where it was opened from.
+  void _close() {
+    final nav = desktopNav;
+    if (nav?.artifactsDetail?.artifactId == widget.artifactId) return nav!.closeArtifact(widget.artifactId);
+    Navigator.maybePop(context);
   }
 
   String _audience(AppLocalizations l, String v) => switch (v) {
@@ -269,9 +286,12 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
         ]),
       );
     }
+    final forkOf = a?.forkedFromId == null ? null : artifactForkOf(l, a!);
     return Scaffold(
       appBar: AppBar(
         titleSpacing: navTitleSpacing(context),
+        // A fork's "Fork of" line needs a little more height than the bar's.
+        toolbarHeight: forkOf == null ? null : (AppBarTheme.of(context).toolbarHeight ?? kToolbarHeight) + 16,
         title: Column(crossAxisAlignment: navTitleAlign, children: [
           Text(title.isEmpty ? l.untitled : title,
               maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
@@ -279,6 +299,8 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
             const SizedBox(height: 2),
             Text(info, maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 12)),
           ],
+          if (forkOf != null)
+            Text(forkOf, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.tertiary)),
         ]),
         actions: [
           if (a != null && _shown != null)

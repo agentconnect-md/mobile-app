@@ -865,7 +865,7 @@
   "taskIdle": "Idle",
   "taskFailed": "Failed",
   "taskDone": "Done",
-  "startedAgo": "started {time} ago",
+  "startedAgo": "started {time}",
   "@startedAgo": {
     "placeholders": {
       "time": {
@@ -873,7 +873,7 @@
       }
     }
   },
-  "summaryAgo": "summary {time} ago",
+  "summaryAgo": "summary {time}",
   "@summaryAgo": {
     "placeholders": {
       "time": {
@@ -1680,7 +1680,7 @@
       }
     }
   },
-  "lastReplyAgo": "last reply {time} ago",
+  "lastReplyAgo": "last reply {time}",
   "@lastReplyAgo": {
     "placeholders": {
       "time": {
@@ -2016,6 +2016,9 @@
   "artifactsPageEmptyBody": "When an agent publishes a page, document or file, it appears here.",
   "artifactActionsFor": "Actions for “{title}”",
   "@artifactActionsFor": {"placeholders": {"title": {"type": "String"}}},
+  "artifactForkOf": "Fork of {title}",
+  "@artifactForkOf": {"placeholders": {"title": {"type": "String"}}},
+  "artifactForkOfHidden": "Fork of an artifact",
   "artifactRename": "Rename",
   "artifactRenameTitle": "Rename artifact",
   "artifactRenameLabel": "Title",

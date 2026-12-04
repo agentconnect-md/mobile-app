@@ -247,8 +247,8 @@ class WorkspaceTasks extends StatelessWidget {
                               Text(
                                 [
                                   taskStateLabel(l, t),
-                                  if (t.startedAt != null) l.startedAgo(relativeTime(t.startedAt)),
-                                  if (t.summaryAt != null) l.summaryAgo(relativeTime(t.summaryAt)),
+                                  if (t.startedAt != null) l.startedAgo(agoText(l, t.startedAt!)),
+                                  if (t.summaryAt != null) l.summaryAgo(agoText(l, t.summaryAt!)),
                                 ].join(' · '),
                                 style: TextStyle(fontSize: 12, color: p.tertiary),
                               ),
