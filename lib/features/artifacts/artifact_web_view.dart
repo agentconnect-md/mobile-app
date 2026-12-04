@@ -33,6 +33,7 @@ class ArtifactWebHost extends StatefulWidget {
     required this.files,
     required this.onOpenInBrowser,
     this.onDownload,
+    this.onSystemPreview,
   });
 
   /// The host page on the open account's console.
@@ -45,6 +46,9 @@ class ArtifactWebHost extends StatefulWidget {
 
   /// Null for a multi-file revision, which downloads in the browser.
   final VoidCallback? onDownload;
+
+  /// iOS and the Mac, Office files: QuickLook, offered with every fallback.
+  final VoidCallback? onSystemPreview;
 
   @override
   State<ArtifactWebHost> createState() => _ArtifactWebHostState();
@@ -142,7 +146,8 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
   Future<void> _start() async {
     final page = widget.page;
     final controller = WebViewController.fromPlatformCreationParams(
-      isApple
+      // iOS plays media inline, as a page does in the browser.
+      WebViewPlatform.instance is WebKitWebViewPlatform
           ? WebKitWebViewControllerCreationParams(allowsInlineMediaPlayback: true)
           : const PlatformWebViewControllerCreationParams(),
       // Camera, microphone and the like are never granted to artifact content.
@@ -223,6 +228,7 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
           text: notice,
           onOpenInBrowser: widget.onOpenInBrowser,
           onDownload: widget.onDownload,
+          onSystemPreview: widget.onSystemPreview,
           onDismiss: () => setState(() => _noticeDismissed = true),
         ),
       Expanded(
@@ -284,6 +290,10 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
             OutlinedButton(onPressed: widget.onOpenInBrowser, child: Text(l.artifactOpenInBrowser)),
           ] else
             FilledButton(onPressed: widget.onOpenInBrowser, child: Text(l.artifactOpenInBrowser)),
+          if (widget.onSystemPreview != null) ...[
+            const SizedBox(height: 8),
+            TextButton(onPressed: widget.onSystemPreview, child: Text(l.artifactSystemPreview)),
+          ],
           if (widget.onDownload != null) ...[
             const SizedBox(height: 8),
             TextButton(onPressed: widget.onDownload, child: Text(l.artifactDownload)),
@@ -296,10 +306,18 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
 
 /// Why the page shows less than the revision, with what to do instead (never color alone: a sentence and buttons).
 class HostNoticeBar extends StatelessWidget {
-  const HostNoticeBar({super.key, required this.text, required this.onOpenInBrowser, this.onDownload, this.onDismiss});
+  const HostNoticeBar({
+    super.key,
+    required this.text,
+    required this.onOpenInBrowser,
+    this.onDownload,
+    this.onSystemPreview,
+    this.onDismiss,
+  });
   final String text;
   final VoidCallback onOpenInBrowser;
   final VoidCallback? onDownload;
+  final VoidCallback? onSystemPreview;
   final VoidCallback? onDismiss;
 
   @override
@@ -329,6 +347,7 @@ class HostNoticeBar extends StatelessWidget {
               ),
           ]),
           Wrap(spacing: 4, children: [
+            if (onSystemPreview != null) TextButton(onPressed: onSystemPreview, child: Text(l.artifactSystemPreview)),
             TextButton(onPressed: onOpenInBrowser, child: Text(l.artifactOpenInBrowser)),
             if (onDownload != null) TextButton(onPressed: onDownload, child: Text(l.artifactDownload)),
           ]),

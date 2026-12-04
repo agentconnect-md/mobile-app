@@ -115,8 +115,9 @@ bool openIfArtifactLink(BuildContext context, Uri uri) {
 Future<Uri?> artifactPage(AppState app, String artifactId, {int? revision}) async =>
     artifactConsoleLink(app, await currentOrgSlug(app), artifactId, revision: revision);
 
-/// Opens the console page in the browser.
-Future<void> openArtifactInBrowser(BuildContext context, String artifactId, {int? revision}) async {
+/// Opens the console page in the browser; [inApp] uses Safari View Controller on iOS (§4.9, pages where the web view
+/// is off in this build).
+Future<void> openArtifactInBrowser(BuildContext context, String artifactId, {int? revision, bool inApp = false}) async {
   final l = AppLocalizations.of(context);
   final messenger = ScaffoldMessenger.maybeOf(context);
   final link = await artifactPage(AppScope.read(context), artifactId, revision: revision);
@@ -124,7 +125,7 @@ Future<void> openArtifactInBrowser(BuildContext context, String artifactId, {int
     messenger?.showSnackBar(SnackBar(content: Text(l.artifactNoConsole)));
     return;
   }
-  await launchUrl(link, mode: LaunchMode.externalApplication);
+  await launchUrl(link, mode: inApp && isIOS ? LaunchMode.inAppBrowserView : LaunchMode.externalApplication);
 }
 
 /// Copies the console link of a revision.
@@ -241,6 +242,49 @@ Future<void> openArtifactWithApp(BuildContext context, ArtifactFiles files) asyn
     // Stopped by the person.
   } catch (_) {
     messenger?.showSnackBar(SnackBar(content: Text(l.artifactDownloadFailed)));
+  }
+}
+
+/// iOS and the Mac (mobile-artifacts.md §4.6): shows a revision's entry in QuickLook. The whole file is downloaded to a
+/// temporary file (complete file protection on iOS) and deleted when the preview closes.
+Future<void> openArtifactInSystemPreview(BuildContext context, ArtifactFiles files, {String? title}) async {
+  final app = AppScope.read(context);
+  final l = AppLocalizations.of(context);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final ArtifactRevision rev;
+  try {
+    rev = await app.client.artifactRevision(files.orgId, files.artifactId, files.revision);
+  } catch (_) {
+    messenger?.showSnackBar(SnackBar(content: Text(l.artifactDownloadFailed)));
+    return;
+  }
+  final entry = rev.entryFile;
+  if (entry == null || !context.mounted) return;
+  if (await CellularAsk.shouldAsk(entry.bytes)) {
+    if (!context.mounted) return;
+    final go = await confirmDialog(
+      context,
+      title: l.artifactCellularDownloadTitle(formatBytes(entry.bytes)),
+      body: l.artifactCellularDownloadBody,
+      cancel: l.cancel,
+      confirm: l.artifactCellularLoad,
+    );
+    if (go != true) return;
+  }
+  if (!context.mounted) return;
+  File? file;
+  try {
+    file = await _withProgress(context, (cancel) => files.download(entry.path, cancel: cancel));
+    if (file == null) return;
+    if (!await ArtifactHostDriver.instance.quickLook(file, title: title)) {
+      messenger?.showSnackBar(SnackBar(content: Text(l.artifactPreviewFailed)));
+    }
+  } on DownloadCancelled {
+    // Stopped by the person.
+  } catch (_) {
+    messenger?.showSnackBar(SnackBar(content: Text(l.artifactDownloadFailed)));
+  } finally {
+    if (file != null) await files.discard(file);
   }
 }
 
