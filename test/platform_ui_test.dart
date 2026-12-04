@@ -54,7 +54,7 @@ void main() {
   on('iOS: system tab bar, filled selected glyph, no ripple, centered 17 pt title', TargetPlatform.iOS, (tester) async {
     int? picked;
     await tester.pumpWidget(app((_) => const Spinner(), onTab: (i) => picked = i));
-    expect(find.byType(CupertinoTabBar), findsOneWidget);
+    expect(find.byType(IosTabBar), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
     expect(find.byIcon(CupertinoIcons.house_fill), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
@@ -70,7 +70,7 @@ void main() {
   on('Android: Material navigation bar, ripple, left 20 pt title', TargetPlatform.android, (tester) async {
     await tester.pumpWidget(app((_) => const Spinner()));
     expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.byType(CupertinoTabBar), findsNothing);
+    expect(find.byType(IosTabBar), findsNothing);
     expect(find.byIcon(Icons.home_outlined), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     final theme = Theme.of(tester.element(find.byType(Scaffold)));
@@ -311,7 +311,7 @@ void main() {
 
   on('macOS: a sidebar with the four destinations in place of the tab bar', TargetPlatform.macOS, (tester) async {
     final nav = await sidebar(tester, compact: false);
-    expect(find.byType(CupertinoTabBar), findsNothing);
+    expect(find.byType(IosTabBar), findsNothing);
     expect(find.byType(NavigationBar), findsNothing);
     for (final label in ['Home', 'Agents', 'Sessions', 'Infra', 'Settings']) {
       expect(find.text(label), findsOneWidget);
