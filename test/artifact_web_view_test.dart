@@ -92,6 +92,8 @@ void main() {
     expect(await go('$_console/artifact-host'), NavigationDecision.navigate);
     expect(await go('$_console/org/sessions/1'), NavigationDecision.prevent);
     expect(await go('https://evil.example.test/'), NavigationDecision.prevent);
+    // An app-bound content domain never takes the top level.
+    expect(await go('https://a1r3.content.example.test/'), NavigationDecision.prevent);
     expect(await go('https://a1r3.content.example.test/__ac/shim', main: false), NavigationDecision.navigate);
   });
 

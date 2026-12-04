@@ -76,6 +76,21 @@ bool appBoundCovers(List<String> domains, String consoleHost, String? contentDom
 /// The origin string a bridge accepts messages from: `https://host[:port]`.
 String hostOrigin(Uri page) => page.hasPort && page.port != 443 ? 'https://${page.host}:${page.port}' : 'https://${page.host}';
 
+/// Native's rule for which frame the bridge answers (`HostFrameRule` in iOS and macOS `ArtifactHost.swift`, `receive`
+/// in Android `ArtifactHost.kt`), kept here to be unit tested: the main frame on the console [origin] only; a main frame
+/// on any other origin (an app-bound content domain) and every subframe are refused. [port] 0 is the default port.
+bool acceptsHostFrame({
+  required bool isMainFrame,
+  required String scheme,
+  required String host,
+  required int port,
+  required String origin,
+}) {
+  if (!isMainFrame || scheme.toLowerCase() != 'https' || host.isEmpty) return false;
+  final p = port == 0 || port == 443 ? '' : ':$port';
+  return 'https://${host.toLowerCase()}$p' == origin;
+}
+
 /// Whether a main-frame navigation stays on the host page (the only top level the artifact web view may show).
 bool isHostPageUrl(Uri page, Uri url) =>
     url.scheme == 'https' &&

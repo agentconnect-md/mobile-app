@@ -56,6 +56,31 @@ void main() {
     });
   });
 
+  group('the frame the bridge answers (mirrors native)', () {
+    const console = 'https://console.example.test';
+    bool accepts(bool main, String scheme, String host, int port, [String origin = console]) =>
+        acceptsHostFrame(isMainFrame: main, scheme: scheme, host: host, port: port, origin: origin);
+
+    test('the main frame on the console origin', () {
+      expect(accepts(true, 'https', 'console.example.test', 0), isTrue);
+      expect(accepts(true, 'HTTPS', 'Console.Example.Test', 443), isTrue);
+      expect(accepts(true, 'https', 'console.example.test', 8443, 'https://console.example.test:8443'), isTrue);
+    });
+
+    test('not a main frame on another origin, e.g. an app-bound content domain', () {
+      expect(accepts(true, 'https', 'a1r2.content.example.test', 0), isFalse);
+      expect(accepts(true, 'https', 'content.example.test', 0), isFalse);
+      expect(accepts(true, 'http', 'console.example.test', 0), isFalse);
+      expect(accepts(true, 'https', 'console.example.test', 8443), isFalse);
+      expect(accepts(true, 'https', '', 0), isFalse);
+    });
+
+    test('never a subframe, even on the console origin', () {
+      expect(accepts(false, 'https', 'console.example.test', 0), isFalse);
+      expect(accepts(false, 'https', 'a1r2.content.example.test', 0), isFalse);
+    });
+  });
+
   group('the host page address', () {
     final origin = Uri.parse('https://console.example.test');
     const v1 = ArtifactMobileHost(path: '/artifact-host', version: 1);

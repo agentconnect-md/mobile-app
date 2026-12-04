@@ -111,6 +111,17 @@ final class ArtifactHost: NSObject, FlutterPlugin, NSWindowDelegate {
   }
 }
 
+/// Which frame the bridge answers: the main frame, and only while it is on the console origin (an app-bound content
+/// domain could hold the top level too). Mirrored and unit tested in Dart as `acceptsHostFrame` (web_host.dart).
+enum HostFrameRule {
+  /// `port` is WKSecurityOrigin's (0 for the scheme's default); `origin` is `https://host[:port]`.
+  static func accepts(isMainFrame: Bool, scheme: String, host: String, port: Int, origin: String) -> Bool {
+    guard isMainFrame, scheme.lowercased() == "https", !host.isEmpty else { return false }
+    let p = port == 0 || port == 443 ? "" : ":\(port)"
+    return "https://\(host.lowercased())\(p)" == origin
+  }
+}
+
 /// One web view's bridge: answers the host page's own top level only.
 private final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
   static let name = "acArtifactHost"
@@ -138,9 +149,8 @@ private final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
 
   private func fromHost(_ frame: WKFrameInfo) -> Bool {
     let o = frame.securityOrigin
-    guard frame.isMainFrame, o.protocol.lowercased() == "https" else { return false }
-    let port = o.port == 0 || o.port == 443 ? "" : ":\(o.port)"
-    return "https://\(o.host.lowercased())\(port)" == origin
+    return HostFrameRule.accepts(
+      isMainFrame: frame.isMainFrame, scheme: o.protocol, host: o.host, port: o.port, origin: origin)
   }
 
   func userContentController(
