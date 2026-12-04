@@ -74,38 +74,30 @@ class SignedFetch {
   }
 
   /// Streams the body into [dest] and returns its length; [onProgress] gets the bytes so far and the total when
-  /// known. A [cancel] that completes stops the download and deletes the partial file.
+  /// known. Each chunk is written before the next is read, so a slow disk holds the network back rather than
+  /// letting chunks pile up in memory. A [cancel] that completes stops the download and deletes the partial file.
   Future<int> toFile(Uri url, File dest, {void Function(int received, int? total)? onProgress, Future<void>? cancel}) async {
     final res = await _open(url);
     final total = res.contentLength >= 0 ? res.contentLength : null;
-    final sink = dest.openWrite();
-    var received = 0;
     var cancelled = false;
-    StreamSubscription<List<int>>? sub;
-    final done = Completer<void>();
-    cancel?.then((_) {
-      cancelled = true;
-      sub?.cancel();
-      if (!done.isCompleted) done.complete();
-    });
-    sub = res.listen(
-      (chunk) {
-        received += chunk.length;
-        sink.add(chunk);
-        onProgress?.call(received, total);
-      },
-      onError: (Object e) {
-        if (!done.isCompleted) done.completeError(e is SocketException || e is HttpException ? NetworkException() : e);
-      },
-      onDone: () {
-        if (!done.isCompleted) done.complete();
-      },
-      cancelOnError: true,
-    );
+    cancel?.then((_) => cancelled = true);
+    var received = 0;
+    final out = await dest.open(mode: FileMode.write);
     try {
-      await done.future;
+      await for (final chunk in res.timeout(const Duration(seconds: 60))) {
+        if (cancelled) break;
+        await out.writeFrom(chunk);
+        received += chunk.length;
+        onProgress?.call(received, total);
+      }
+    } on TimeoutException {
+      throw NetworkException();
+    } on SocketException {
+      throw NetworkException();
+    } on HttpException {
+      throw NetworkException();
     } finally {
-      await sink.close();
+      await out.close();
     }
     if (cancelled) {
       await dest.delete().catchError((_) => dest);

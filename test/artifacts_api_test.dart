@@ -189,6 +189,12 @@ void main() {
     expect(f.parent.existsSync(), isFalse);
   });
 
+  test('a cancelled download leaves no file behind', () async {
+    final files = ArtifactFiles(client: s.client, orgId: 'o', artifactId: id, revision: 2);
+    await expectLater(files.download('notes.txt', cancel: Future.value()), throwsA(isA<DownloadCancelled>()));
+    await files.dispose();
+  });
+
   group('the session cache', () {
     setUp(ArtifactCache.debugReset);
 
