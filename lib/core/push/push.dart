@@ -124,7 +124,7 @@ class PushRecord {
   final String installationId;
   final PushDelivery delivery;
 
-  /// Notifications were turned off but the DELETE did not get through; tried
+  /// Notifications were blocked but the DELETE did not get through; tried
   /// again on the next launch.
   final bool pendingDelete;
 
@@ -226,9 +226,10 @@ typedef WithClient = Future<T> Function<T>(Account account, Future<T> Function(A
 /// Keychain / Android Keystore (through [SecretStore]) so an account keeps
 /// its installation id across launches.
 ///
-/// It talks to the server only when told to: [register] (notifications on,
-/// app launch, a new token, a new sign-in), [unregister] (notifications off),
-/// [forget] (sign-out), [attention] (the badge while the app runs).
+/// It talks to the server only when told to: [register] (notifications
+/// allowed: app launch, a new token, a new sign-in), [unregister] and
+/// [withdraw] (notifications blocked in the system settings), [forget]
+/// (sign-out), [attention] (the badge while the app runs).
 class PushClient extends ChangeNotifier {
   PushClient({required this.secrets, required this.withClient, this.random});
 
@@ -281,7 +282,7 @@ class PushClient extends ChangeNotifier {
   /// `PUT …/me/push-devices/:installationId` for each of [accounts] with
   /// [device]'s token. Every PUT is answered on its own; a failure leaves the
   /// others alone. [wanted] is asked again before and after each PUT:
-  /// notifications turned off meanwhile stop the rest, and a registration that
+  /// notifications blocked meanwhile stop the rest, and a registration that
   /// completed after that is removed at once.
   Future<void> register(Iterable<Account> accounts, PushDevice device, {bool Function()? wanted}) {
     final list = accounts.toList();
@@ -309,7 +310,7 @@ class PushClient extends ChangeNotifier {
     });
   }
 
-  /// Notifications turned off: `DELETE` every registration, so the servers
+  /// Notifications blocked: `DELETE` every registration, so the servers
   /// stop pushing. One that fails is tried again by [retryPending].
   Future<void> unregister(Iterable<Account> accounts) {
     final list = accounts.toList();
@@ -332,6 +333,18 @@ class PushClient extends ChangeNotifier {
     final pending = accounts.where((a) => _records[a.id]?.pendingDelete == true).toList();
     if (pending.isEmpty) return;
     await unregister(pending);
+  }
+
+  /// Notifications are not allowed at launch: `DELETE`s what an earlier run
+  /// registered (allowed then, blocked in the system settings since) or
+  /// could not remove. One already removed is not asked about again.
+  Future<void> withdraw(Iterable<Account> accounts) async {
+    final left = accounts.where((a) {
+      final r = _records[a.id];
+      return r != null && (r.pendingDelete || r.delivery != PushDelivery.unknown);
+    }).toList();
+    if (left.isEmpty) return;
+    await unregister(left);
   }
 
   /// Sign-out of [account]: `DELETE` while its token still works, then forget

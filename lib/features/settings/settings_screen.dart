@@ -8,7 +8,6 @@ import '../../l10n/app_localizations.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../../core/auth/native.dart';
-import '../desktop/desktop_shell.dart' show setDesktopAlerts;
 import '../developer/developer_menu.dart';
 import '../signin/signin_screen.dart';
 import 'org_switcher.dart';
@@ -61,16 +60,7 @@ class SettingsScreen extends StatelessWidget {
             label: Text(l.addOrganization),
           ),
           SectionLabel(l.notifications),
-          AppCard(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              // Asks the system for permission when this is first turned on.
-              title: Text(l.macAlerts),
-              value: app.alerts,
-              onChanged: (v) => setAlerts(context, v),
-            ),
-          ),
+          const NotificationStatus(),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
             child: Text(
@@ -149,24 +139,109 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
-/// Turns notifications on or off. Turning them on asks the system for
-/// permission the first time (iOS, Android 13 and later, the Mac); when the
-/// system doesn't allow them, says so and offers its settings. The Mac keeps
-/// its own wording (see [setDesktopAlerts]).
-Future<void> setAlerts(BuildContext context, bool on) async {
-  if (isMacOS) return setDesktopAlerts(context, on);
-  final app = AppScope.read(context);
-  if (!on) return app.setAlerts(false);
-  if (await app.turnOnAlerts() || !context.mounted) return;
-  final l = AppLocalizations.of(context);
-  final open = await confirmDialog(
-    context,
-    title: l.alertsDeniedTitle,
-    body: l.alertsDeniedBody,
-    cancel: l.cancel,
-    confirm: l.openSettings,
-  );
-  if (open == true) await Native.openNotificationSettings();
+/// Settings > Notifications: whether the system allows this app's
+/// notifications, and the way to change that. There is no switch of the
+/// app's own (owner decision 2026-12-04): they are on unless turned off in
+/// the system settings. While the system was never asked (the prompt comes
+/// after the first sign-in), the second row asks.
+class NotificationStatus extends StatelessWidget {
+  const NotificationStatus({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final app = AppScope.of(context);
+    final p = context.pal;
+    final status = app.notificationStatus;
+    final unasked = status == 'undetermined';
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          // Plain rows, not ListTiles: AppCard sizes itself by intrinsic
+          // height, which a ListTile underestimates once its text wraps.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              children: [
+                Icon(app.notificationsAllowed ? AppIcons.notificationsNoneOutlined : AppIcons.notificationsOffOutlined,
+                    color: p.secondary),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        app.notificationsAllowed
+                            ? l.notificationsOn
+                            : unasked
+                                ? l.notificationsNotAllowedYet
+                                : l.notificationsOff,
+                        style: const TextStyle(fontSize: 16),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        app.notificationsAllowed
+                            ? l.notificationsOnHint
+                            : unasked
+                                ? l.notificationsUnaskedHint
+                                : l.notificationsOffHint,
+                        style: TextStyle(color: p.secondary, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: p.hairline),
+          InkWell(
+            onTap: unasked ? () => _allow(context) : openNotificationSettings,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        unasked ? l.notificationsAllow : (isMacOS ? l.macOpenSystemSettings : l.openSettings),
+                        style: const TextStyle(fontSize: 16),
+                      ),
+                    ),
+                    if (!unasked) Icon(AppIcons.openInNew, size: 18),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The system's prompt. macOS can refuse without showing it (the window
+  /// not in front, or a build it can't identify): then says so.
+  Future<void> _allow(BuildContext context) async {
+    final app = AppScope.read(context);
+    if (await app.requestNotifications() != 'undetermined' || !isMacOS || !context.mounted) return;
+    final l = AppLocalizations.of(context);
+    await showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(l.macAlertsUnsignedTitle),
+        content: Text(l.macAlertsUnsignedBody),
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(l.close))],
+      ),
+    );
+  }
+}
+
+/// The system's notification settings for this app (on the Mac, System
+/// Settings > Notifications). Coming back to the app reads the permission again.
+Future<void> openNotificationSettings() async {
+  if (!isMacOS) return Native.openNotificationSettings();
+  await launchUrl(Uri.parse('x-apple.systempreferences:com.apple.Notifications-Settings.extension'));
 }
 
 /// Whether a large artifact file asks first on cellular (on by default).

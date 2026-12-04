@@ -28,7 +28,8 @@ class Presence {
 
   static bool _never() => false;
 
-  /// The person's choice (Settings > Notifications): nothing is posted while off.
+  /// The system allows this app's notifications (there is no switch of the
+  /// app's own): nothing is posted, and the badge is cleared, while it doesn't.
   final bool Function() alertsOn;
 
   /// The open organization's server pushes to this device (Android with
@@ -92,7 +93,7 @@ class Presence {
     _changed();
   }
 
-  /// The alerts setting changed: the badge follows it.
+  /// The notification permission changed: the badge follows it.
   void alertsChanged() => _changed();
 
   /// Debug builds: draws the menu bar item from [sample] instead of the live
