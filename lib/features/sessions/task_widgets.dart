@@ -178,7 +178,7 @@ class _TaskThreadState extends State<TaskThread> {
     final l = AppLocalizations.of(context);
     final p = context.pal;
     final t = widget.task;
-    final meta = [taskStateLabel(l, t), if (t.startedAt != null) l.startedAgo(relativeTime(t.startedAt))].join(' · ');
+    final meta = [taskStateLabel(l, t), if (t.startedAt != null) l.startedAgo(agoText(l, t.startedAt!))].join(' · ');
     Widget body;
     if (_loading) {
       body = const Center(child: Spinner());
