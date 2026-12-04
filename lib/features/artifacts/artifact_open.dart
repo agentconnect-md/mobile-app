@@ -11,6 +11,7 @@ import '../../core/api/models.dart';
 import '../../core/artifacts/cache.dart';
 import '../../core/artifacts/cellular.dart';
 import '../../core/artifacts/files.dart';
+import '../../core/artifacts/web_host_native.dart';
 import '../../core/auth/account.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/console_links.dart';
@@ -189,6 +190,57 @@ Future<void> downloadArtifact(BuildContext context, String artifactId, int revis
     messenger?.showSnackBar(SnackBar(content: Text(l.artifactDownloadFailed)));
   } finally {
     await files.dispose();
+  }
+}
+
+/// Android (mobile-artifacts.md §4.6): hands a revision's entry to an app the person picks, after saying the file
+/// leaves the app. The copy lives in the hand-off folder and goes when [files] is disposed (the viewer closes).
+Future<void> openArtifactWithApp(BuildContext context, ArtifactFiles files) async {
+  final app = AppScope.read(context);
+  final l = AppLocalizations.of(context);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final driver = ArtifactHostDriver.instance;
+  final ArtifactRevision rev;
+  try {
+    rev = await app.client.artifactRevision(files.orgId, files.artifactId, files.revision);
+  } catch (_) {
+    messenger?.showSnackBar(SnackBar(content: Text(l.artifactDownloadFailed)));
+    return;
+  }
+  final entry = rev.entryFile;
+  if (entry == null || !context.mounted) return;
+  final ok = await confirmDialog(
+    context,
+    title: l.artifactOpenWithTitle,
+    body: l.artifactOpenWithBody,
+    cancel: l.cancel,
+    confirm: l.artifactOpenWithConfirm,
+  );
+  if (ok != true || !context.mounted) return;
+  if (await CellularAsk.shouldAsk(entry.bytes)) {
+    if (!context.mounted) return;
+    final go = await confirmDialog(
+      context,
+      title: l.artifactCellularDownloadTitle(formatBytes(entry.bytes)),
+      body: l.artifactCellularDownloadBody,
+      cancel: l.cancel,
+      confirm: l.artifactDownload,
+    );
+    if (go != true || !context.mounted) return;
+  }
+  final dir = await driver.handOffDir();
+  if (dir == null || !context.mounted) return;
+  try {
+    final file = await _withProgress(context, (cancel) => files.download(entry.path, cancel: cancel, into: dir));
+    if (file == null) return;
+    if (!await driver.openWith(file, bareMediaType(entry.mediaType))) {
+      await files.discard(file);
+      messenger?.showSnackBar(SnackBar(content: Text(l.artifactOpenWithFailed)));
+    }
+  } on DownloadCancelled {
+    // Stopped by the person.
+  } catch (_) {
+    messenger?.showSnackBar(SnackBar(content: Text(l.artifactDownloadFailed)));
   }
 }
 

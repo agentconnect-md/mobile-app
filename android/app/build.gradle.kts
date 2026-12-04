@@ -162,4 +162,7 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging:26.0.1")
     // Background checks where push can't be used (BackgroundPoll.kt): periodic, kept across reboots.
     implementation("androidx.work:work-runtime-ktx:2.10.1")
+    // The artifact web view's bridge (addWebMessageListener) and "Open with another app" (FileProvider).
+    implementation("androidx.webkit:webkit:1.15.0")
+    implementation("androidx.core:core:1.13.1")
 }

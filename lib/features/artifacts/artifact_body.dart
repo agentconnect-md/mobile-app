@@ -11,8 +11,13 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api/artifacts.dart';
+import '../../core/artifacts/cache.dart';
 import '../../core/artifacts/cellular.dart';
 import '../../core/artifacts/files.dart';
+import '../../core/artifacts/web_host.dart';
+import '../../core/artifacts/web_host_native.dart';
+import '../../core/auth/app_state.dart';
+import '../../core/console_links.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/icons.dart';
@@ -23,11 +28,13 @@ import '../files/file_kind.dart';
 import '../files/file_view_screen.dart' show MiniToggle, documentMarkdownStyle;
 import 'artifact_card.dart';
 import 'artifact_open.dart';
+import 'artifact_web_view.dart';
 
-/// The body of one revision, by how its entry renders (artifacts.md §9, mobile-artifacts.md §4.5): Markdown, an
-/// image, SVG, text and code, PDF natively; HTML and Office files say they open in the browser for now; anything
-/// else shows its name and size with Download. Nothing over [maxArtifactMemoryBytes] is read into memory: images
-/// stream to a temporary file, PDFs load by range from the signed URL, text reads its first part only.
+/// The body of one revision, by how its entry renders (artifacts.md §9, mobile-artifacts.md §4.5, §4.6): Markdown,
+/// an image, SVG, text and code, PDF natively; HTML pages, Office documents and spreadsheets in the console's host
+/// page (§4.2) where this app and the console have it, else in the browser; anything else shows its name and size
+/// with Download. Nothing over [maxArtifactMemoryBytes] is read into memory: images stream to a temporary file,
+/// PDFs load by range from the signed URL, text reads its first part only.
 class ArtifactBody extends StatelessWidget {
   const ArtifactBody({
     super.key,
@@ -35,11 +42,15 @@ class ArtifactBody extends StatelessWidget {
     required this.files,
     required this.onDownload,
     required this.onOpenInBrowser,
+    this.title = '',
   });
   final ArtifactRevision revision;
   final ArtifactFiles files;
   final VoidCallback onDownload;
   final VoidCallback onOpenInBrowser;
+
+  /// The artifact's title, which the host page shows as its document title.
+  final String title;
 
   @override
   Widget build(BuildContext context) {
@@ -54,13 +65,16 @@ class ArtifactBody extends StatelessWidget {
       ArtifactRender.svg => _TextBody(files: files, revision: revision, entry: entry, svg: true),
       ArtifactRender.image => _CellularGate(entry: entry, child: () => _ImageBody(files: files, entry: entry)),
       ArtifactRender.pdf => _CellularGate(entry: entry, child: () => _PdfBody(files: files, entry: entry)),
-      ArtifactRender.web => _Placeholder(
-          icon: artifactKindIcon(s.kind),
-          title: l.artifactInBrowserTitle,
-          body: l.artifactInBrowserBody,
+      ArtifactRender.web => _CellularGate(
           entry: entry,
-          primary: (l.artifactOpenInBrowser, onOpenInBrowser),
-          secondary: revision.files.length == 1 ? (l.artifactDownload, onDownload) : null,
+          child: () => _WebBody(
+            revision: revision,
+            files: files,
+            title: title,
+            entry: entry,
+            onDownload: revision.files.length == 1 ? onDownload : null,
+            onOpenInBrowser: onOpenInBrowser,
+          ),
         ),
       ArtifactRender.other => _Placeholder(
           icon: AppIcons.insertDriveFileOutlined,
@@ -71,6 +85,94 @@ class ArtifactBody extends StatelessWidget {
               : (l.artifactDownloadInBrowser, onOpenInBrowser),
         ),
     };
+  }
+}
+
+/// Why a page or Office file is not shown in the app.
+enum WebFallback {
+  /// This platform or build has no artifact web view.
+  unsupported,
+
+  /// The console advertises no host page this app speaks (an older or newer console).
+  console,
+
+  /// The open account's console isn't known.
+  noConsole,
+}
+
+/// Where a web entry shows: the host page on the open account's console, or the reason it can't.
+Future<({Uri? page, WebFallback? fallback})> webHostPlan(AppState app) async {
+  if (!ArtifactHostDriver.instance.supported) return (page: null, fallback: WebFallback.unsupported);
+  final origin = consoleOrigin(app);
+  if (origin == null) return (page: null, fallback: WebFallback.noConsole);
+  final page = artifactHostPage(origin, await ArtifactsAvailability.mobileHost(app.client));
+  return page == null ? (page: null, fallback: WebFallback.console) : (page: page, fallback: null);
+}
+
+/// A page, Office document or spreadsheet: the host page when the plan has one, else the browser with the reason.
+class _WebBody extends StatefulWidget {
+  const _WebBody({
+    required this.revision,
+    required this.files,
+    required this.title,
+    required this.entry,
+    required this.onDownload,
+    required this.onOpenInBrowser,
+  });
+  final ArtifactRevision revision;
+  final ArtifactFiles files;
+  final String title;
+  final ArtifactFile entry;
+  final VoidCallback? onDownload;
+  final VoidCallback onOpenInBrowser;
+  @override
+  State<_WebBody> createState() => _WebBodyState();
+}
+
+class _WebBodyState extends State<_WebBody> {
+  Future<({Uri? page, WebFallback? fallback})>? _plan;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _plan ??= webHostPlan(AppScope.read(context));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    return FutureBuilder(
+      future: _plan,
+      builder: (context, snap) {
+        final plan = snap.data;
+        if (plan == null) return const Center(child: Spinner());
+        final page = plan.page;
+        if (page != null) {
+          return ArtifactWebHost(
+            page: page,
+            artifactId: widget.files.artifactId,
+            title: widget.title,
+            revision: widget.revision,
+            files: widget.files,
+            onOpenInBrowser: widget.onOpenInBrowser,
+            onDownload: widget.onDownload,
+          );
+        }
+        final (title, body) = switch (plan.fallback!) {
+          WebFallback.unsupported => (l.artifactInBrowserTitle, l.artifactInBrowserBody),
+          WebFallback.console => (l.artifactHostConsoleTitle, l.artifactHostConsoleBody),
+          WebFallback.noConsole => (l.artifactHostConsoleTitle, l.artifactNoConsole),
+        };
+        return _Placeholder(
+          icon: artifactKindIcon(widget.revision.summary.kind),
+          title: title,
+          body: body,
+          entry: widget.entry,
+          primary: (l.artifactOpenInBrowser, widget.onOpenInBrowser),
+          secondary: widget.onDownload == null ? null : (l.artifactDownload, widget.onDownload!),
+        );
+      },
+    );
   }
 }
 

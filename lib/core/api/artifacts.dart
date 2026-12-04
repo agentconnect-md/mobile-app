@@ -395,10 +395,13 @@ class ArtifactPage {
 
 /// `GET /artifacts/:id/revisions/:n`: one ready revision with its manifest.
 class ArtifactRevision {
-  const ArtifactRevision({required this.summary, required this.latestRevision, required this.files});
+  const ArtifactRevision({required this.summary, required this.latestRevision, required this.files, this.manifest});
   final ArtifactRevisionSummary summary;
   final int latestRevision;
   final List<ArtifactFile> files;
+
+  /// The manifest as the CP sent it, which the artifact host page receives unchanged.
+  final Map<String, dynamic>? manifest;
 
   String get entry => summary.entry;
   ArtifactFile? file(String path) => files.where((f) => f.path == path).firstOrNull;
@@ -426,6 +429,7 @@ class ArtifactRevision {
             ),
       latestRevision: _int(m['latestRevision']),
       files: asList(manifest['files']).map(ArtifactFile.fromJson).whereType<ArtifactFile>().toList(),
+      manifest: m['manifest'] is Map ? manifest : null,
     );
   }
 }
@@ -454,12 +458,20 @@ const artifactsNotEnabled = 'ARTIFACTS_NOT_ENABLED';
 
 /// The deployment's public runtime configuration (`GET /runtime-config`), the parts the app reads.
 class RuntimeConfig {
-  const RuntimeConfig({this.fileTransfer, this.artifactsEnabled = false, this.artifactsContentDomain});
+  const RuntimeConfig({
+    this.fileTransfer,
+    this.artifactsEnabled = false,
+    this.artifactsContentDomain,
+    this.artifactsMobileHost,
+  });
   final FileTransferConfig? fileTransfer;
 
   /// Whether the deployment offers artifacts (a transfer bucket and a content domain); absent on older servers.
   final bool artifactsEnabled;
   final String? artifactsContentDomain;
+
+  /// The console page the artifact web view loads and its bridge version; absent on consoles without one.
+  final ArtifactMobileHost? artifactsMobileHost;
 
   static RuntimeConfig fromJson(dynamic j) {
     final m = asMap(j);
@@ -468,7 +480,24 @@ class RuntimeConfig {
       fileTransfer: FileTransferConfig.fromJson(m['fileTransfer']),
       artifactsEnabled: a['enabled'] == true,
       artifactsContentDomain: asStr(a['contentDomain']),
+      artifactsMobileHost: ArtifactMobileHost.fromJson(a['mobileHost']),
     );
+  }
+}
+
+/// runtime-config's `artifacts.mobileHost`: where the console serves the host page and which bridge it speaks.
+class ArtifactMobileHost {
+  const ArtifactMobileHost({required this.path, required this.version});
+  final String path;
+  final int version;
+
+  static ArtifactMobileHost? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    final m = asMap(j);
+    final path = asStr(m['path']);
+    final version = m['version'];
+    if (path == null || version is! int) return null;
+    return ArtifactMobileHost(path: path, version: version);
   }
 }
 

@@ -10,6 +10,7 @@ import '../api/artifacts.dart';
 class ArtifactsAvailability {
   ArtifactsAvailability._();
   static final Map<String, bool> _known = {};
+  static final Map<String, ArtifactMobileHost?> _hosts = {};
   static final Map<String, Future<bool>> _asking = {};
 
   /// What is known about [apiBase] without asking; null until asked.
@@ -21,9 +22,10 @@ class ArtifactsAvailability {
     if (k != null) return SynchronousFuture(k);
     return _asking.putIfAbsent(base, () async {
       try {
-        final enabled = (await client.runtimeConfig()).artifactsEnabled;
-        _known[base] = enabled;
-        return enabled;
+        final config = await client.runtimeConfig();
+        _known[base] = config.artifactsEnabled;
+        _hosts[base] = config.artifactsMobileHost;
+        return config.artifactsEnabled;
       } catch (_) {
         // Not remembered: the next entry point asks again.
         return false;
@@ -33,11 +35,18 @@ class ArtifactsAvailability {
     });
   }
 
+  /// The console's artifact host page, as the same read reported it; null when it has none.
+  static Future<ArtifactMobileHost?> mobileHost(ApiClient client) async {
+    if (!await of(client)) return null;
+    return _hosts[client.apiBase];
+  }
+
   /// A refusal that says the deployment has no artifacts (409 `ARTIFACTS_NOT_ENABLED`) settles it for that server.
   static void sawNotEnabled(String apiBase) => _known[apiBase] = false;
 
   @visibleForTesting
-  static void debugSet(String apiBase, bool? enabled) {
+  static void debugSet(String apiBase, bool? enabled, {ArtifactMobileHost? mobileHost}) {
+    _hosts[apiBase] = mobileHost;
     if (enabled == null) {
       _known.remove(apiBase);
     } else {

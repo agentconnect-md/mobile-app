@@ -49,6 +49,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        flutterEngine.plugins.add(ArtifactHost(this))
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "agentconnect/native")
         channel = ch
         ch.setMethodCallHandler { call, result ->

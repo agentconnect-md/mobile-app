@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:agentconnect/core/api/api_client.dart';
+import 'package:agentconnect/core/artifacts/web_host_native.dart';
 import 'package:agentconnect/core/auth/account.dart';
 import 'package:agentconnect/core/auth/account_store.dart';
 import 'package:agentconnect/core/auth/app_state.dart';
@@ -12,6 +13,8 @@ import 'package:agentconnect/core/auth/oauth_session.dart';
 import 'package:agentconnect/core/auth/token_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'artifact_web_fakes.dart';
 
 /// One request as the fake Control Plane saw it. Tokens here are fake.
 typedef Seen = ({String method, String path, String? bearer, String body});
@@ -325,8 +328,13 @@ void main() {
       final b = _account('b', 'o2', server.base, server.auth());
       await start([(a, _tokens('a')), (b, _tokens('b'))]);
       final id = await app.devices.ids.ensure(server.base);
+      final host = FakeHostDriver();
+      final realHost = ArtifactHostDriver.instance;
+      ArtifactHostDriver.instance = host;
+      addTearDown(() => ArtifactHostDriver.instance = realHost);
 
       await app.signOut(a);
+      expect(host.cleared, 0);
       expect(server.deviceCalls.where((c) => !c.startsWith('PUT')), ['POST /oauth/revoke']);
       expect(await TokenStore(secrets).read('a'), isNull);
       expect(await app.devices.ids.read(server.base), id);
@@ -340,6 +348,8 @@ void main() {
       expect(await app.devices.ids.read(server.base), isNull);
       expect(app.accounts, isEmpty);
       expect(app.signedIn, isFalse);
+      // What artifact pages stored in the web view goes with the last account.
+      expect(host.cleared, 1);
     });
 
     test('the last organization on one server is not the last of the app', () async {

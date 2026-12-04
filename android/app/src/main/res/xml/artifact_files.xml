@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the artifact FileProvider may hand out: files the viewer wrote for "Open with another app". -->
+<paths>
+    <cache-path name="artifact_open" path="artifact-open/"/>
+</paths>
