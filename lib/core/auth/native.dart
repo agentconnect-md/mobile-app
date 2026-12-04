@@ -411,16 +411,18 @@ class Native {
   /// Phones: opens the system's notification settings for this app.
   static Future<void> openNotificationSettings() => _try<void>('notifySettings');
 
-  // --- Server push (Android: Firebase Cloud Messaging). Elsewhere these
-  // answer nothing and do nothing.
+  // --- Server push (Android: Firebase Cloud Messaging; iOS: APNs). The Mac
+  // answers nothing and does nothing.
 
   /// The build can receive server push (Android: Firebase set up from
-  /// `google-services.json` and Google Play services present). Asks for no token.
+  /// `google-services.json` and Google Play services present; iOS: always).
+  /// Asks for no token.
   static Future<bool> pushSupported() async => await _try<bool>('pushSupported') ?? false;
 
   /// This install's push token and the app it belongs to; null when the
-  /// platform has no push provider set up (iOS and the Mac today, an Android
-  /// build without `google-services.json`) or no token could be had.
+  /// platform has no push provider set up (the Mac, an Android build without
+  /// `google-services.json`) or no token could be had (an iOS build without
+  /// the push entitlement). On iOS this registers for remote notifications.
   static Future<PushDevice?> pushDevice() async => PushDevice.from(await _try<Object?>('pushToken'));
 
   /// The provider issued a new token: register again.
@@ -440,6 +442,10 @@ class Native {
   /// launches there (a push can arrive with no Dart running).
   static Future<void> setPushState({required bool enabled, required Set<String> orgIds}) =>
       _try<void>('pushState', {'enabled': enabled, 'orgs': orgIds.toList()});
+
+  /// Each organization's count as its server gave it (`/me/attention`), so a
+  /// background clear can set the badge to the sum (iOS; elsewhere nothing).
+  static Future<void> setPushBadges(Map<String, int> byOrg) => _try<void>('pushBadges', byOrg);
 
   /// The conversation open in front ([tags] of [orgId]); a push about it is
   /// dropped. Empty when nothing is being read.

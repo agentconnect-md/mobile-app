@@ -1,0 +1,12 @@
+/* Server push (agentconnect docs/designs/mobile-push.md §5.1): the server sends
+   these keys and their arguments in the APNs alert; iOS renders them here.
+   Android has the same keys in android/app/src/main/res/values/strings.xml. */
+
+/* Title of a push: the agent's name. */
+"PUSH_REPLY" = "%@ replied";
+"PUSH_APPROVAL" = "%@ needs your approval";
+"PUSH_CONFIRM" = "%@ wants to make a change";
+"PUSH_REQUEST" = "%@ asked you for access";
+
+/* Subtitle of a push: the conversation's title (left out when the organization hides titles). */
+"PUSH_SUBTITLE" = "%@";

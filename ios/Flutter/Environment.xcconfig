@@ -20,9 +20,11 @@ AC_URL_SCHEME = agentconnect-test
 // package that goes to the App Store.
 AC_DEBUG_MENU = YES
 // A second server the developer menu offers besides this package's own. Its
-// sign-in always completes on its URL scheme (Associated Domains cover only
-// AC_CALLBACK_HOST), which need not be registered in Info.plist. Leave
-// AC_ALT_API_HOST empty for none.
+// sign-in always completes on its URL scheme (only AC_CALLBACK_HOST may use the
+// https callback, see AC_HTTPS_CALLBACK), which need not be registered in
+// Info.plist. Leave AC_ALT_API_HOST empty for none. AC_ALT_CALLBACK_HOST is also
+// in the app's Associated Domains (universal links: session links and
+// /mobile/link from that console), so keep it set to a real host.
 AC_ALT_ENV_NAME = Production
 AC_ALT_API_HOST = api.agentconnect.md
 AC_ALT_API_PATH = /v1

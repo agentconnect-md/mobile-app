@@ -14,6 +14,29 @@ import UserNotifications
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
+  // Server push (Push.swift). Handled here rather than through a plugin: a
+  // clear can wake the app in the back before any engine is running.
+
+  override func application(
+    _ application: UIApplication,
+    didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+  ) {
+    Push.shared.registered(deviceToken)
+  }
+
+  override func application(
+    _ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error
+  ) {
+    Push.shared.failed()
+  }
+
+  override func application(
+    _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+    fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+  ) {
+    Push.shared.received(userInfo, done: completionHandler)
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "AgentConnectNative") {
@@ -44,7 +67,7 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
   /// A console link the app was launched with, until Dart asks for it.
   private var initialLink: String?
   /// A notification tapped before Dart was listening, until it asks for it.
-  private var initialOpen: [String: String]?
+  private var initialOpen: [String: Any]?
   private var dartReady = false
   /// The bridge of the app's one engine, for the window's shake.
   private(set) static weak var shared: NativeBridge?
@@ -58,13 +81,16 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
     registrar.addMethodCallDelegate(instance, channel: channel)
     registrar.addApplicationDelegate(instance)
     registrar.addSceneDelegate(instance)
-    Notifier.shared.onOpen = { [weak instance] kind, id in instance?.open(kind: kind, id: id) }
-    if let early = Notifier.shared.takeEarly() { instance.open(kind: early.0, id: early.1) }
+    Notifier.shared.onOpen = { [weak instance] target in instance?.open(target) }
+    if let early = Notifier.shared.takeEarly() { instance.open(early) }
+    Push.shared.toDart = { [weak instance] method, args in
+      instance?.channel?.invokeMethod(method, arguments: args)
+    }
   }
 
-  /// A notification was tapped: Dart opens that conversation.
-  private func open(kind: String, id: String) {
-    let target = ["kind": kind, "id": id]
+  /// A notification was tapped: Dart opens that conversation (`OpenTarget.from`:
+  /// `kind` and `id` for a local one, `push` with the server's `ac` for a push).
+  private func open(_ target: [String: Any]) {
     if dartReady {
       channel?.invokeMethod("open", arguments: target)
     } else {
@@ -144,6 +170,24 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
       if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
         UIApplication.shared.open(url)
       }
+      result(nil)
+    case "pushSupported":
+      result(true)
+    case "pushToken":
+      Push.shared.token(result)
+    case "pushState":
+      let args = call.arguments as? [String: Any]
+      Push.shared.setState(
+        enabled: args?["enabled"] as? Bool ?? false, orgs: args?["orgs"] as? [String] ?? [])
+      result(nil)
+    case "pushReading":
+      let args = call.arguments as? [String: Any]
+      Push.shared.readingOrg = args?["org"] as? String
+      Push.shared.readingTags = Set(args?["tags"] as? [String] ?? [])
+      result(nil)
+    case "pushBadges":
+      Push.shared.setBadges(
+        ((call.arguments as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.intValue })
       result(nil)
     case "appSettings":
       // This app's page in Settings, where camera access is switched back on.
@@ -242,11 +286,13 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
   }
 
   /// A console session page (`https://<console>/<org>/sessions/<id>…`) or a QR sign-in link
-  /// (`/mobile/link#…`) opened as a universal link. Other console pages (the sign-in callback
-  /// among them) are left alone.
+  /// (`/mobile/link#…`) opened as a universal link, from either console in the app's
+  /// Associated Domains. Other console pages (the sign-in callback among them) are left alone.
   private static func consoleLink(_ activity: NSUserActivity) -> String? {
+    let hosts = [plist("ACCallbackHost"), plist("ACAltCallbackHost")].filter { !$0.isEmpty }
+      .map { $0.lowercased() }
     guard activity.activityType == NSUserActivityTypeBrowsingWeb, let url = activity.webpageURL,
-      url.scheme == "https", url.host?.lowercased() == plist("ACCallbackHost").lowercased(),
+      url.scheme == "https", let host = url.host?.lowercased(), hosts.contains(host),
       url.path.contains("/sessions/") || url.path == "/mobile/link"
     else { return nil }
     return url.absoluteString
@@ -298,15 +344,15 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
 /// decides what is worth one (it compares successive states of the
 /// organization while the app runs) and posts it here; a tap comes back as
 /// (kind, target) and opens that conversation. They carry the agent's name and
-/// the conversation's title only. There is no push: nothing arrives once the
-/// app is suspended.
+/// the conversation's title only. Server pushes (Push.swift) share the
+/// identifiers (`conv:<sessionId>`), the tap and the removal.
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
   static let shared = Notifier()
 
-  /// A notification was tapped: (kind, target).
-  var onOpen: ((String, String) -> Void)?
+  /// A notification was tapped: what `OpenTarget.from` reads in Dart.
+  var onOpen: (([String: Any]) -> Void)?
   /// A tap that came before the bridge was set up.
-  private var early: (String, String)?
+  private var early: [String: Any]?
 
   private var center: UNUserNotificationCenter { .current() }
 
@@ -344,9 +390,21 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { _ in }
   }
 
-  func clear(_ ids: [String]) {
-    guard !ids.isEmpty else { return }
+  /// Removes delivered notifications by identifier, and those whose thread is
+  /// one of [ids] (a push's identifier is its collapse id, its thread the tag).
+  func clear(_ ids: [String], done: (() -> Void)? = nil) {
+    guard !ids.isEmpty else {
+      done?()
+      return
+    }
     center.removeDeliveredNotifications(withIdentifiers: ids)
+    let wanted = Set(ids)
+    center.getDeliveredNotifications { delivered in
+      let more = delivered.filter { wanted.contains($0.request.content.threadIdentifier) }
+        .map { $0.request.identifier }
+      if !more.isEmpty { self.center.removeDeliveredNotifications(withIdentifiers: more) }
+      done?()
+    }
   }
 
   /// The number on the app icon; 0 removes it.
@@ -355,11 +413,17 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
   }
 
   /// Also shown while the app is in front: Dart already leaves out the
-  /// conversation that is open there.
+  /// conversation that is open there, and [Push.shouldPresent] drops a push
+  /// about it.
   func userNotificationCenter(
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
+    let remote = notification.request.trigger is UNPushNotificationTrigger
+    if remote && !Push.shared.shouldPresent(notification) {
+      completionHandler([])
+      return
+    }
     completionHandler([.banner, .list, .sound])
   }
 
@@ -368,18 +432,22 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
     let info = response.notification.request.content.userInfo
-    if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-      let kind = info["kind"] as? String, let target = info["target"] as? String
-    {
+    var target: [String: Any]?
+    if let ac = Push.ac(info) {
+      target = ["push": ac]
+    } else if let kind = info["kind"] as? String, let id = info["target"] as? String {
+      target = ["kind": kind, "id": id]
+    }
+    if response.actionIdentifier == UNNotificationDefaultActionIdentifier, let target {
       DispatchQueue.main.async {
-        if let onOpen = self.onOpen { onOpen(kind, target) } else { self.early = (kind, target) }
+        if let onOpen = self.onOpen { onOpen(target) } else { self.early = target }
       }
     }
     completionHandler()
   }
 
   /// A tap that came before [onOpen] was set, once.
-  func takeEarly() -> (String, String)? {
+  func takeEarly() -> [String: Any]? {
     defer { early = nil }
     return early
   }

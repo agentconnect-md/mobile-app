@@ -654,4 +654,10 @@ void main() {
     expect(find.text(en.alertsFooter), findsOneWidget);
     expect(find.text(en.alertsPollFooter), findsNothing);
   });
+
+  on('iOS with push: Settings describes push without background checks', TargetPlatform.iOS, (tester) async {
+    await settings(tester, push: true);
+    expect(find.text(en.alertsIosPushFooter), findsOneWidget);
+    expect(find.text(en.alertsPushFooter), findsNothing);
+  });
 }
