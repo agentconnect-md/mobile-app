@@ -82,7 +82,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   daemons (409 `DAEMON_FEATURE_MISSING`) keep the flat view and task cards.
 - **Share links**: long press on a message → Copy text / Share link to message (`/<org>/sessions/<id>#msg=<seq>`,
   stored messages only); the conversation header's Share shows the session link, who can open it (`visibility`)
-  and Copy link. Console session links opened on iOS (universal links on the console host, warm or cold start)
+  and Copy link. Console session links opened on iOS (universal links on the Test and Production console hosts, warm or cold start)
   open the session, page back until `#msg=<seq>` is loaded, scroll to it and highlight it; a link this sign-in
   can't read (or another org's) shows a not-found state.
 - **Composer helpers**: the runtime's predicted next prompt (`prompt_suggestion`) shows as a chip above an empty box;
@@ -171,12 +171,13 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   in `ios/Runner/AppDelegate.swift` (`Notifier`), `MainActivity.kt` and `macos/Runner/Notifier.swift`. On a phone
   they come only while the app runs: with notifications on, the live stream is kept for 3 minutes after the app
   leaves the front (iOS usually suspends it sooner), then stops as before. On Android the server can also push
-  them (next item), and where it can't, the app checks about every 15 minutes (background checks, below); iOS has
-  no server push yet.
-- **Server push** (Android, Firebase Cloud Messaging; agentconnect design `docs/designs/mobile-push.md`). With
-  notifications on, the app registers this install with every signed-in organization's server
-  (`PUT /orgs/:orgId/me/push-devices/:installationId`, provider `fcm`, platform `android`, the package name and the
-  FCM token) on launch, when notifications are turned on, after a sign-in and when FCM issues a new token; it
+  them (next item), and where it can't, the app checks about every 15 minutes (background checks, below); on iOS
+  the server pushes through APNs (next item).
+- **Server push** (Android: Firebase Cloud Messaging; iOS: APNs; agentconnect design `docs/designs/mobile-push.md`).
+  With notifications on, the app registers this install with every signed-in organization's server
+  (`PUT /orgs/:orgId/me/push-devices/:installationId`: provider `fcm`, platform `android`, the package name and the
+  FCM token; or provider `apns`, platform `ios`, the bundle id, the device token in hex and `apnsEnvironment`) on
+  launch, when notifications are turned on, after a sign-in and when FCM or APNs issues a new token; it
   `DELETE`s them when notifications are turned off (a failed DELETE is tried again on the next launch) and before
   signing out of an organization. Each organization on each install has its own `installationId` (a UUID kept with
   the tokens in Android's Keystore-backed secure storage, `push.device.v1.<account>`). The server answers
@@ -190,10 +191,23 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   push for the conversation open in front is dropped. Tapping one switches to its organization if needed and opens
   the conversation. While the app runs the badge is the sum of `GET /orgs/:orgId/me/attention` over the
   organizations (the server counts all of the member's chats, not only the newest 50). Code: `lib/core/push/push.dart`
-  (`PushClient`, tested in `test/push_test.dart`), `AppState` (when to register), and `Push.kt` (`PushService`).
-  No token is created until notifications are turned on. A build without Firebase config, or a phone without
+  (`PushClient`, tested in `test/push_test.dart`), `AppState` (when to register), `Push.kt` (`PushService`) and
+  `ios/Runner/Push.swift`. No token is created until notifications are turned on (iOS registers for remote
+  notifications only then). A build without Firebase config, or a phone without
   Google Play services (many phones sold in mainland China), has no push and keeps the local notifications plus
   the background checks (next item); no vendor push services are used.
+  **On iOS** an alert is an ordinary APNs alert whose text iOS renders from the same `PUSH_*` keys in
+  `ios/Runner/en.lproj/Localizable.strings`; its collapse id and thread id are `conv:<sessionId>`, so it replaces a
+  local notice about the same conversation and one removal clears both. Approvals arrive as time-sensitive (the
+  server sets `interruption-level`; the app has the entitlement), so they break through a Focus where the person
+  allows it. A clear is a background push (`content-available`) with `ac.clear` and that organization's
+  `ac.badge`: the app removes those notifications (by identifier and by thread) and, while notifications are on
+  and that organization is registered here, sets the badge to the sum of the registered organizations' last counts (the running app hands each organization's `/me/attention` count to the native
+  side). iOS throttles background pushes and gives none to an app the person swiped away, so a read conversation's
+  notice can stay until the next alert or the app's next start (design §5.4). In front, a push for the
+  conversation open there, for an organization signed out here or with notifications turned off is dropped in
+  `willPresent`. `apnsEnvironment` is read from the app's provisioning profile: `sandbox` for builds run from
+  Xcode (and the simulator), `production` for TestFlight and the App Store.
 - **Background checks** (Android only; the fallback where FCM can't be used, owner decision 2026-12-04). With
   notifications on and allowed, an account is checked about every 15 minutes while the app is closed when this
   phone has no push client (no Google Play services, or a build without Firebase) or its registration did not
@@ -242,7 +256,7 @@ Locally with Flutter: `flutter pub get && flutter gen-l10n && flutter run` (iOS 
 Android is not a target: the sign-in bridge is iOS-only.
 
 ## macOS app
-The same code builds a Mac app (`macos/`, bundle id `com.yulong.agentconnect`, macOS 12 or later) with a desktop
+The same code builds a Mac app (`macos/`, bundle id `md.agentconnect.app` as on iOS, macOS 12 or later) with a desktop
 shell of its own. Every Mac-only choice is behind `isMacOS` (`lib/ui/platform.dart`); iOS and Android are unchanged.
 Build and run: `flutter build macos --debug`, then open `build/macos/Build/Products/Debug/AgentConnect.app`
 (or `flutter run -d macos`).
@@ -324,6 +338,10 @@ Build and run: `flutter build macos --debug`, then open `build/macos/Build/Produ
   app waits on its loading indicator until that is answered (the plugin reads the keychain on the main thread).
   So every update of an **unsigned** DMG asks each person for their password again. Builds signed with one
   Developer ID keep the same identity across updates and should not ask; that has not been tried yet.
+- **Bundle id** (2026-12-04): `md.agentconnect.app`, the iOS app's, so both can share one App Store record (owner
+  decision; Mac App Store distribution itself is not set up). Builds before were `com.yulong.agentconnect`: to macOS
+  that is another app, so the new one starts without the old one's sign-in (keychain items belong to the old
+  app) and preferences (its sandbox container), and the person signs in again. The old app can be deleted.
 - **Plugins on the Mac**: `flutter_secure_storage` (login keychain, as above), `shared_preferences`, `url_launcher`,
   `file_selector`, `pdfrx`, `share_plus` and `local_auth` (Touch ID or the account password before "always allow")
   have macOS implementations. Reduced: `image_picker` has no camera on the Mac (the attach menu leaves it out) and
@@ -373,13 +391,31 @@ update has to be signed with the same Developer ID team and notarized, or Gateke
 `scripts/testflight.sh` builds, signs and checks an App Store IPA (`build/ios/ipa/`); `scripts/testflight.sh --upload`
 also sends it to App Store Connect. `--build-name` defaults to the version in `pubspec.yaml`, `--build-number` to the
 hour as `yyMMddHH` (it must be higher than the last upload of that version).
-- Needs: Xcode, Flutter on PATH, the team's "Apple Distribution" certificate in the keychain, and that team's Apple
-  account signed in to Xcode (Settings > Accounts). The script reads no password or API key.
-- The team is `AC_IOS_TEAM_ID`, or `DEVELOPMENT_TEAM` in the git-ignored `ios/Flutter/Environment.local.xcconfig`.
+- Needs: Xcode, Flutter on PATH, and either the team's "Apple Distribution" certificate in the keychain with that
+  team's Apple account signed in to Xcode (Settings > Accounts), or an App Store Connect API key with the Admin role
+  (`AC_ASC_KEY_PATH` to the `.p8`, `AC_ASC_KEY_ID`, `AC_ASC_ISSUER_ID`): Xcode then signs with a cloud-managed
+  distribution certificate and uploads with the key. The script reads no password and never prints the key.
+- The team is `AC_IOS_TEAM_ID`, or `DEVELOPMENT_TEAM` (`46AQM38CPM` in `ios/Flutter/Signing.xcconfig`, which the
+  git-ignored `ios/Flutter/Environment.local.xcconfig` may override).
+- **From GitHub**: the workflow **TestFlight** (`.github/workflows/testflight.yml`) runs the script with `--upload`
+  on the team's Mac for every published release tagged `vX.Y.Z` (version `X.Y.Z`; a suffix such as `-rc1` is
+  dropped, as App Store versions are numbers only) and by hand ("Run workflow"; untick "upload" to build and check
+  only). Signing is automatic through an App Store Connect API key, so no certificate or profile is exported by
+  hand: Xcode creates the App Store profile and uses a cloud-managed distribution certificate. The job fails with a
+  message naming the secrets while any is missing. Repository secrets (Settings > Secrets and variables > Actions):
+  - `APP_STORE_CONNECT_API_KEY_BASE64`: the key's `.p8` file, base64-encoded (`base64 -i AuthKey_<KEYID>.p8`).
+  - `APP_STORE_CONNECT_KEY_ID`: the key's Key ID (10 characters, shown beside the key).
+  - `APP_STORE_CONNECT_ISSUER_ID`: the Issuer ID (a UUID, at the top of the keys page).
+
+  The key is a **Team key** made in App Store Connect > Users and Access > Integrations > App Store Connect API
+  with the **Admin** role (cloud-managed distribution certificates need Admin; App Manager cannot create them).
+  The team id is not a secret: `ios/Flutter/Signing.xcconfig`. The key file is written to the runner's temp
+  directory and removed at the end of the job; nothing prints it. The build number is the hour (`yyMMddHH`), so
+  a second upload of one version needs the next hour.
 - It builds whatever is checked out, for the environment in `ios/Flutter/Environment.xcconfig` (Test), and prints the
   commit, version, team and environment before it starts.
 - Before uploading it checks the IPA (bundle id, version, distribution signature, every entitlement of
-  `Runner.entitlements` present) and stops if anything is off. Without `--upload` nothing leaves the Mac.
+  `Runner.entitlements` present, `aps-environment` production) and stops if anything is off. Without `--upload` nothing leaves the Mac.
 - The archive is built unsigned and given the app's entitlements with an ad-hoc signature before Xcode's export signs
   it: automatic signing cannot archive for a team with no registered devices, and an unsigned archive would lose
   Associated Domains. The script's header has the details.
@@ -445,9 +481,17 @@ AC_CALLBACK_HOST = console.example.test      // web console: /mobile/oauth/callb
 A production package gets its own xcconfig with the production hosts and `AC_URL_SCHEME = agentconnect`.
 `Environment.local.xcconfig` (git-ignored, optional) can override the values for a local build.
 
-- Associated Domains: `applinks:$(AC_CALLBACK_HOST)`, `webcredentials:$(AC_CALLBACK_HOST)`. The server's
-  `apple-app-site-association` must list `<TEAMID>.com.yulong.agentconnect`; until it does, iOS won't hand the
-  https callback to the app and the callback page's "Return to AgentConnect" button is used instead.
+- iOS app: bundle id `md.agentconnect.app` (tests `md.agentconnect.app.RunnerTests`), team `46AQM38CPM`
+  (`DEVELOPMENT_TEAM` in `ios/Flutter/Signing.xcconfig`, iOS only; `Environment.local.xcconfig` may override it).
+  App Store Connect app "AgentConnect.md", SKU `agentconnect-ios`. One app for the Test and Production servers, as
+  on Android. Builds before this change were `com.yulong.agentconnect`: they do not update in place.
+- Associated Domains: `applinks:` and `webcredentials:` for `$(AC_CALLBACK_HOST)` and `$(AC_ALT_CALLBACK_HOST)`
+  (both consoles). Each console's `apple-app-site-association` must list `46AQM38CPM.md.agentconnect.app`; until
+  it does, iOS won't hand the https callback or console links to the app and the callback page's "Return to
+  AgentConnect" button is used instead.
+- Entitlements (`ios/Runner/Runner.entitlements`): `aps-environment` (`development`; `scripts/testflight.sh` sets
+  `production` for TestFlight and checks the IPA has it), Time Sensitive Notifications, Associated Domains. Info.plist
+  has the background mode `remote-notification` (for the clear pushes).
 - `AC_HTTPS_CALLBACK = NO` until the AASA file is live (iOS closes an `.https` sheet at once without it); the sheet
   then completes on the fallback scheme below. Set `YES` afterwards.
 - Fallback URL scheme: `agentconnect-test` (Test package; a production package would use `agentconnect`).
@@ -466,8 +510,8 @@ sheet is titled "Developer" and also opens from a shake (iOS) and Settings > Dev
 - Organizations already signed in stay on the server they were signed in to; each account records its API base, and
   console links are built from that server's console host. Signing in on another server adds an organization beside
   them.
-- A server other than the package's own always completes sign-in on its URL scheme: Associated Domains cover only
-  `AC_CALLBACK_HOST`, so the https callback and universal links work for the package's own console only. The scheme
+- A server other than the package's own always completes sign-in on its URL scheme: the https callback is used for
+  `AC_CALLBACK_HOST` only (universal links work for both consoles in Associated Domains). The scheme
   is handed to `ASWebAuthenticationSession` and need not be registered in `Info.plist`. The server's console has to
   serve `/mobile/oauth/callback`, and that page's button has to open the scheme.
 - QR sign-in links: every build takes `agentconnect://link#…` (the one scheme of design decision 10.5) beside its
@@ -538,12 +582,13 @@ per-account one) are in the Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDev
 token provider, `device.dart` installation ids, check-in and device sign-out, `native.dart` + `ios/Runner/AppDelegate.swift` sheet/callback bridge). Everything else gets tokens
 only through `TokenProvider`. Personal API key sign-in was removed (out of scope).
 
-## Push setup (Android)
+## Push setup (Android and iOS)
 - **One app.** Every Android build is the package `md.agentconnect.app`, whatever server it was built for: the Test
   and Production servers are chosen on the sign-in page (see "Choosing the server"), so one installed app serves
   both. The Kotlin namespace stays `com.yulong.agentconnect`. Builds before this change were
   `com.yulong.agentconnect`: they do not update in place, so testers install the new app once (and sign in again).
-  App Links (`assetlinks.json` on each console) must name `md.agentconnect.app`. The iOS bundle id is unchanged.
+  App Links (`assetlinks.json` on each console) must name `md.agentconnect.app`. The iOS app is
+  `md.agentconnect.app` too (see "Environment and sign-in setup").
 - **One signing key.** Because test and production builds are the same package, Android installs one over the
   other only when both are signed with the same key. The release secrets (`ANDROID_KEYSTORE_*`, see "CI and
   releases") currently hold a test key: when they move to the production upload key, every build from then on must
@@ -559,6 +604,13 @@ only through `TokenProvider`. Personal API key sign-in was removed (out of scope
 - **Servers.** Each Control Plane that should push needs push `direct` with that Firebase project's service
   account and `md.agentconnect.app` listed (design §7). Each account registers with the server it signed in to;
   a server that is not configured answers `delivery: off` and that organization stays on local notifications.
+- **APNs (iOS).** The App ID `md.agentconnect.app` (team `46AQM38CPM`) needs the capabilities Push Notifications,
+  Time Sensitive Notifications and Associated Domains. One APNs authentication key (`.p8`, Keys > + > Apple Push
+  Notifications service) serves both APNs environments and every bundle id of the team; it goes to each Control
+  Plane's push configuration (design §7.1: team id, key id, topic `md.agentconnect.app`), never into this
+  repository. Debug builds from Xcode register `sandbox` tokens, TestFlight and App Store builds `production`;
+  the server picks the APNs host per device. Until a server sends through APNs it answers `delivery: off` and the
+  iPhone keeps its local notifications.
 
 ## Architecture
 - `lib/core/api`: thin hand-written REST client (`dart:io`; not generated from OpenAPI), models, approvals. Never logs URLs, headers or bodies.
@@ -567,7 +619,7 @@ only through `TokenProvider`. Personal API key sign-in was removed (out of scope
 - `lib/core/webchat`: live chat frames, ordering by index, WebSocket controller. Transcripts are in memory only.
 - `lib/core/org_data.dart` (agents, daemons, recent sessions; refreshed on live events), `lib/core/approvals_controller.dart`.
 - `lib/features/{home,approvals,agents,sessions,infra,chat,settings,signin}`, `lib/ui` (design tokens in `theme.dart`, shared widgets), `lib/l10n/app_en.arb` (all UI strings).
-- Debug builds only, for screenshots: `xcrun simctl launch <device> com.yulong.agentconnect -acDebugTab 2` starts on a
+- Debug builds only, for screenshots: `xcrun simctl launch <device> md.agentconnect.app -acDebugTab 2` starts on a
   tab, `-acDebugOpen 1` opens the first recent conversation (Android: `adb shell am start -e acDebugTab 2 ...`).
 - Android: the same sign-in bridge in `MainActivity.kt` (Custom Tabs + `agentconnect-test://oauth/callback`); hosts are
   read from the same `ios/Flutter/Environment.xcconfig` by `android/app/build.gradle.kts`. Server push: `Push.kt`.
@@ -590,8 +642,8 @@ No analytics or crash SDKs.
 ## Privacy
 Message content and tool arguments are never logged, written to disk or put in notifications. Notifications (every
 platform) and the Mac's menu bar item show an agent's name and a conversation's title only. A server push carries
-the same two in plaintext through Google (an organization can hide titles), plus opaque ids; the FCM token and the
-installation id are sent only to the organization's own server and never logged.
+the same two in plaintext through Google or Apple (an organization can hide titles), plus opaque ids; the FCM or
+APNs token and the installation id are sent only to the organization's own server and never logged.
 Android's background checks keep only session and approval ids of what they last saw (preferences), never a
 title, a name or message text.
 How far a conversation was read is kept on the device as a session id and a transcript seq, nothing else; what
@@ -599,11 +651,13 @@ the app sends the server about reading is session ids (`PUT /sessions/read-state
 as ids and a timestamp.
 
 ## Known limitations
-- Notifications on iOS are local: the phone posts them only while the app runs (and up to 3 minutes after it
-  leaves the front, while the system lets it); the Mac while it runs, also with the window closed. APNs
-  registration is on hold (the push code takes a provider from the native side, so `apns` can be added there). No
-  background refresh (iOS would wake the app at times of its own choosing, minutes to hours apart, which is no
-  help for replies).
+- iOS server push (APNs) has not been run on a device, and the Control Plane does not send through APNs yet (its
+  push worker has FCM only), so registrations answer `delivery: off` and notifications on iOS stay local until it
+  does: posted only while the app runs (and up to 3 minutes after it leaves the front, while the system lets it).
+  The Mac posts them while it runs, also with the window closed. No background refresh (iOS would wake the app at
+  times of its own choosing, minutes to hours apart, which is no help for replies). While the app is in the back a
+  push for an organization whose DELETE did not get through is shown by iOS (the grant revocation removes that
+  device on the server). The badge from an alert is that organization's count until the app or a clear sums them.
 - Android background checks (where FCM can't be used) come about every 15 minutes at best: WorkManager's
   shortest period. In Doze, App Standby buckets and battery saver, Android defers them (an hour or more for a
   phone left idle, less often for an app rarely opened), and some vendors' battery managers (Xiaomi, Huawei,

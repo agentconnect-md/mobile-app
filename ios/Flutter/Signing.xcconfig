@@ -1,0 +1,6 @@
+// The Apple Developer team that signs the iOS app (bundle id md.agentconnect.app).
+// Not a secret: it is part of the app ID every apple-app-site-association lists
+// (46AQM38CPM.md.agentconnect.app). iOS only: the Mac build does not include this
+// file. Environment.local.xcconfig (included after it) may override it, and
+// scripts/testflight.sh takes AC_IOS_TEAM_ID from the environment over both.
+DEVELOPMENT_TEAM = 46AQM38CPM

@@ -125,7 +125,7 @@ Hosts below as roles: API host, MCP host (dedicated MCP origin, also the AS), co
 ### Product decision (2026-11-04)
 - The server address is built in (xcconfig per package); the "Use your own server" entry from the task document was removed at the owner's request. Self-hosted servers need their own build configuration.
 - **Amended 2026-11-20:** packages for testers (`AC_DEBUG_MENU = YES`) have a developer menu (shake, or Settings > Developer) that chooses the server of the next sign-in: the package's own, a second one named in the xcconfig, or a custom one. App Store packages set `NO` and keep the built-in server only. See README, "Developer menu".
-- **https callback needs AASA (measured in the simulator):** with `ASWebAuthenticationSession(callback: .https(host:path:))` and no `apple-app-site-association` on the callback host, iOS opens the sheet and closes it ~60 ms later as "cancelled by user" (no error the app can tell apart). Build flag `AC_HTTPS_CALLBACK` (xcconfig): `NO` (now) completes the sheet on the `agentconnect-test://` URL the callback page's button opens; switch to `YES` once the AASA lists `<TEAMID>.com.yulong.agentconnect`. The registered redirect URI stays https either way.
+- **https callback needs AASA (measured in the simulator):** with `ASWebAuthenticationSession(callback: .https(host:path:))` and no `apple-app-site-association` on the callback host, iOS opens the sheet and closes it ~60 ms later as "cancelled by user" (no error the app can tell apart). Build flag `AC_HTTPS_CALLBACK` (xcconfig): `NO` (now) completes the sheet on the `agentconnect-test://` URL the callback page's button opens; switch to `YES` once the AASA lists `46AQM38CPM.md.agentconnect.app` (the iOS app ID since 2026-12-04; it was `com.yulong.agentconnect` before). The registered redirect URI stays https either way.
 - **Consent page loses its place after a console sign-in (web console, measured 2026-11-04):** when the sheet opens `/oauth/consent` without a console session, the page stores its URL in `sessionStorage['ac.returnTo']` and starts the console sign-in; after signing in, the user lands on the console **home page** instead of the consent page, so the app's sign-in never completes. The deployed code matches `packages/web/src/app/oauth/consent/page.tsx` and `auth/callback/page.tsx` (it does read `returnTo`), so the stored value is lost on the round trip to the sign-in host inside `ASWebAuthenticationSession`. Workaround for users: tap Sign in again — the console session is kept (non-ephemeral sheet), so the consent page shows directly. Web console ask: carry the return path through the sign-in itself (e.g. in the sign-in `state`, or always also in the `ac.returnTo` cookie that `flow-state.ts` already supports), not only in sessionStorage.
 
 ## Verified with an OAuth sign-in (test environment, 2026-11-04)
@@ -242,6 +242,22 @@ What the app relies on:
   two places to change.
 - Tags: `conv:<sessionId>`. Session ids are UUIDs, so the design's short `conv~…` form (for APNs's 64-byte collapse
   id) does not come up; the app computes it (`conversationTags`) only to drop a push for the conversation in front.
+
+### iOS (APNs client built 2026-12-04; the Control Plane has no APNs transport yet, so not run live)
+- **Register**: the same PUT with `{ provider: 'apns', platform: 'ios', appId: 'md.agentconnect.app',
+  apnsEnvironment: 'sandbox' | 'production', token: <device token, lowercase hex>, appVersion }`. The environment
+  comes from the app's embedded provisioning profile (`aps-environment` `development` → `sandbox`); an App Store
+  or TestFlight build (no development profile) and anything unreadable say `production`; the simulator `sandbox`.
+  A server without APNs answers `delivery: off` (or refuses `apns`): local notifications go on.
+- **Alert** as design §5.1: `aps.alert.title-loc-key` / `title-loc-args`, `subtitle-loc-key` / `subtitle-loc-args`
+  (`PUSH_*` in `ios/Runner/en.lproj/Localizable.strings`), `thread-id` and `apns-collapse-id` `conv:<sessionId>`,
+  `aps.badge`, `interruption-level: time-sensitive` for approvals, and `ac` = `{ v, kind, orgId, target: { kind,
+  id } }` as a JSON object (not a string as on FCM). A tap hands `{ push: ac }` to `OpenTarget.from`.
+- **Clear**: `aps.content-available: 1` and `ac.clear` (an array of tags; a JSON array string or a comma list is
+  read too), `ac.orgId`, `ac.badge` (a number or numeric string). Removed by request identifier (the collapse id)
+  and by thread id.
+- If the server settles on other field names, `OpenTarget.fromPush` and `ios/Runner/Push.swift` are the places
+  to change.
 
 ## Background checks where push can't be used (Android, built 2026-12-04; not yet run on a device)
 Owner decision 2026-12-04: FCM stays primary; an account it can't serve is checked periodically. Client side only:

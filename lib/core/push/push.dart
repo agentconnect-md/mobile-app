@@ -15,11 +15,10 @@ import '../auth/token_store.dart';
 /// the app is closed, and takes them back when the conversation is read
 /// anywhere.
 ///
-/// Built for Android (Firebase Cloud Messaging) first. The native side says
-/// which provider it has ([PushDevice]); iOS and the Mac answer none today, so
-/// nothing here runs there and they keep the local notifications of
-/// [Presence]. APNs fits the same shape later (provider `apns`, an
-/// `apnsEnvironment`).
+/// The native side says which provider it has ([PushDevice]): Firebase Cloud
+/// Messaging on Android (`Push.kt`), APNs on iOS (`ios/Runner/Push.swift`, with
+/// the build's `apnsEnvironment`). The Mac answers none (design §8), so nothing
+/// here runs there and it keeps the local notifications of [Presence].
 
 /// What a device registration answered for one account.
 enum PushDelivery {
@@ -46,7 +45,7 @@ class PushDevice {
     this.apnsEnvironment,
   });
 
-  /// `fcm` (Android) or, later, `apns`.
+  /// `fcm` (Android) or `apns` (iOS).
   final String provider;
 
   /// `android`, `ios` or `macos`.
@@ -55,7 +54,8 @@ class PushDevice {
   /// Package name / bundle id; the server checks it against its credentials.
   final String appId;
 
-  /// The provider's registration token. A secret of a sort: never logged.
+  /// The provider's registration token (APNs: the device token in hex). A
+  /// secret of a sort: never logged.
   final String token;
   final String? appVersion;
 
@@ -210,6 +210,14 @@ int? combinedBadge(Map<String, int?> byAccount, {String? current, int local = 0}
   byAccount.forEach((id, v) => sum += v ?? (id == current ? local : 0));
   return sum;
 }
+
+/// The answered counts of [byAccount] by organization, for the native side:
+/// a background clear on iOS sets the badge to the sum over organizations
+/// from these and the count it carries. Accounts with no answer are left out.
+Map<String, int> badgesByOrg(Iterable<Account> accounts, Map<String, int?> byAccount) => {
+      for (final a in accounts)
+        if (byAccount[a.id] case final int n) a.orgId: n,
+    };
 
 /// Runs [body] with an API client signed in as [account].
 typedef WithClient = Future<T> Function<T>(Account account, Future<T> Function(ApiClient c) body);

@@ -76,7 +76,7 @@ class SettingsScreen extends StatelessWidget {
               isMacOS
                   ? l.macAlertsFooter
                   : app.pushSupported
-                      ? l.alertsPushFooter
+                      ? (isAndroid ? l.alertsPushFooter : l.alertsIosPushFooter)
                       // Android without a push client: checks in the background instead.
                       : (isAndroid ? l.alertsPollFooter : l.alertsFooter),
               style: TextStyle(color: p.secondary, fontSize: 13),

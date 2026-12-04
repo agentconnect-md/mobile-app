@@ -243,6 +243,10 @@
   "@alertsPushFooter": {
     "description": "Settings > Notifications footer on a phone that can receive server push (Android with Firebase)."
   },
+  "alertsIosPushFooter": "A notification when an agent replies in a web chat you started, a conversation waits for your approval, or an agent goes offline. Where your organization's server sends notifications, they arrive even when AgentConnect is closed and go away once you read the chat anywhere; otherwise they come while AgentConnect is open or for a few minutes after you leave it. A notification names the agent and the conversation, never message text.",
+  "@alertsIosPushFooter": {
+    "description": "Settings > Notifications footer on an iPhone or iPad (server push through APNs; no background checks there)."
+  },
   "alertsPollFooter": "A notification when an agent replies in a web chat you started, a conversation waits for your approval, or an agent goes offline. Real-time push isn't available on this phone, so while AgentConnect is closed it checks for replies and approval requests about every 15 minutes; a check can come later while the phone is idle or saving battery. A notification goes away on a later check once you read the chat anywhere, and names the agent and the conversation, never message text.",
   "@alertsPollFooter": {
     "description": "Settings > Notifications footer on an Android phone without server push (no Google Play services, or a build without Firebase): the app checks in the background instead."

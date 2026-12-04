@@ -117,12 +117,25 @@ void main() {
         'token': 'abc',
         'appVersion': '1.2.3',
       });
-      // APNs later: the environment goes along.
+      // APNs (ios/Runner/Push.swift answers this shape): the environment goes along.
       expect(
-          const PushDevice(
-                  provider: 'apns', platform: 'ios', appId: 'x', token: 'hex', apnsEnvironment: 'sandbox')
-              .body()['apnsEnvironment'],
-          'sandbox');
+          PushDevice.from({
+            'provider': 'apns',
+            'platform': 'ios',
+            'appId': 'md.agentconnect.app',
+            'token': '0a1b2c',
+            'appVersion': '1.2.3',
+            'apnsEnvironment': 'sandbox',
+          })!
+              .body(),
+          {
+            'provider': 'apns',
+            'platform': 'ios',
+            'appId': 'md.agentconnect.app',
+            'apnsEnvironment': 'sandbox',
+            'token': '0a1b2c',
+            'appVersion': '1.2.3',
+          });
       expect(PushDevice.from(null), isNull);
       expect(PushDevice.from({'provider': 'fcm', 'platform': 'android', 'appId': 'x', 'token': ' '}), isNull);
     });
@@ -184,6 +197,14 @@ void main() {
       expect(combinedBadge({'a': null}, current: 'a', local: 4), isNull);
       expect(combinedBadge({}), isNull);
     });
+
+    test('the counts handed to iOS are by organization, answered ones only', () {
+      final a = _account('a', 'org-a', 'https://one.example/v1');
+      final b = _account('b', 'org-b', 'https://two.example/v1');
+      final c = _account('c', 'org-c', 'https://two.example/v1');
+      expect(badgesByOrg([a, b, c], {'a': 2, 'b': null, 'c': 0}), {'org-a': 2, 'org-c': 0});
+      expect(badgesByOrg([a], {}), isEmpty);
+    });
   });
 
   group('a tapped push', () {
@@ -197,6 +218,18 @@ void main() {
         }
       })!;
       expect((t.kind, t.id, t.orgId), ('conversation', 's-9', 'org-2'));
+    });
+
+    test('an APNs push: the `ac` object as sent, target as an object and v a number', () {
+      final t = OpenTarget.from({
+        'push': {
+          'v': 1,
+          'kind': 'reply',
+          'orgId': 'org-3',
+          'target': {'kind': 'conversation', 'id': 's-4'},
+        }
+      })!;
+      expect((t.kind, t.id, t.orgId), ('conversation', 's-4', 'org-3'));
     });
 
     test('reads the target as separate fields or a session id too', () {

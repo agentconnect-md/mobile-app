@@ -289,7 +289,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     deviceCheckIn = devices.checkIn(accounts, (id) => _sessions[id], force: force).catchError((Object _) {});
   }
 
-  // --- Server push (Android). Registration runs on launch, when
+  // --- Server push (Android, iOS). Registration runs on launch, when
   // notifications are turned on, on a new token and after a sign-in; it is
   // removed when they are turned off and on sign-out. Every step is best
   // effort: without an answer the local notifications go on as before.
@@ -337,7 +337,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// PUTs this device for [only] (default: every account). Without a token
-  /// (no Firebase in the build, no Google Play services) nothing happens.
+  /// (no Firebase in the build, no Google Play services, no APNs entitlement)
+  /// nothing happens.
   Future<void> _registerPush([Iterable<Account>? only]) async {
     final p = push;
     if (p == null || !pushSupported) return;
@@ -481,7 +482,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _attentionTimer = null;
     final p = push;
     if (p == null || !alerts) return;
-    final byAccount = await p.attention(_liveAccounts);
+    final live = _liveAccounts;
+    final byAccount = await p.attention(live);
+    unawaited(Native.setPushBadges(badgesByOrg(live, byAccount)));
     final local = orgData == null ? 0 : AttentionState.of(orgData, approvals).badge;
     presence?.serverBadge = combinedBadge(byAccount, current: current?.id, local: local);
   }

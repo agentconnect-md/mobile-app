@@ -6,13 +6,19 @@
 #   scripts/testflight.sh --upload         the same, then upload it
 #   scripts/testflight.sh --build-name 1.2.0 --build-number 42
 #
-# Needs: macOS with Xcode, Flutter on PATH, the team's "Apple Distribution"
-# certificate in the keychain, and that team's Apple account signed in to Xcode
-# (Settings > Accounts). No password or API key is read by this script: signing
-# and upload go through Xcode's own account.
+# Needs: macOS with Xcode, Flutter on PATH, and one of:
+#   - the team's "Apple Distribution" certificate in the keychain and that
+#     team's Apple account signed in to Xcode (Settings > Accounts); or
+#   - an App Store Connect API key (Admin role): AC_ASC_KEY_PATH (the .p8
+#     file), AC_ASC_KEY_ID and AC_ASC_ISSUER_ID. Xcode then signs with a
+#     cloud-managed distribution certificate and uploads with the key; no
+#     certificate or Apple account is needed on the Mac (the TestFlight
+#     workflow, .github/workflows/testflight.yml, does this).
+# No password is read by this script and the key's contents are never printed.
 #
 # The team comes from AC_IOS_TEAM_ID, or from DEVELOPMENT_TEAM in
-# ios/Flutter/Environment.local.xcconfig (git-ignored).
+# ios/Flutter/Environment.local.xcconfig (git-ignored) or, failing that,
+# ios/Flutter/Signing.xcconfig (the project's team, 46AQM38CPM).
 #
 # Why it is not just `flutter build ipa`:
 #   - Xcode's automatic signing needs a development profile to archive, and a
@@ -21,7 +27,9 @@
 #   - An unsigned archive carries no entitlements, and the export step would
 #     then drop Associated Domains. So the app in the archive is ad-hoc signed
 #     with the app's entitlements first; the export step re-signs everything
-#     with the distribution certificate and keeps them.
+#     with the distribution certificate and keeps them. Its aps-environment is
+#     set to production there (Runner.entitlements says development, for debug
+#     builds from Xcode), and the check below insists on it.
 set -euo pipefail
 
 upload=false
@@ -32,7 +40,7 @@ while [ $# -gt 0 ]; do
     --upload) upload=true ;;
     --build-name) build_name="${2:?--build-name needs a value}"; shift ;;
     --build-number) build_number="${2:?--build-number needs a value}"; shift ;;
-    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -54,7 +62,7 @@ unset CC CXX
 # Reads NAME from the xcconfig files, the local override winning.
 xcconfig() {
   local name="$1" file value=""
-  for file in ios/Flutter/Environment.xcconfig ios/Flutter/Environment.local.xcconfig; do
+  for file in ios/Flutter/Signing.xcconfig ios/Flutter/Environment.xcconfig ios/Flutter/Environment.local.xcconfig; do
     [ -f "$file" ] || continue
     local found
     found="$(sed -n "s|^[[:space:]]*$name[[:space:]]*=[[:space:]]*||p" "$file" | sed 's|[[:space:]]*//.*$||; s|[[:space:]]*$||' | tail -1)"
@@ -64,9 +72,19 @@ xcconfig() {
 }
 
 team="${AC_IOS_TEAM_ID:-$(xcconfig DEVELOPMENT_TEAM)}"
-[ -n "$team" ] || die "no team: set AC_IOS_TEAM_ID, or DEVELOPMENT_TEAM in ios/Flutter/Environment.local.xcconfig"
-security find-identity -v -p codesigning | grep -q "Apple Distribution: .*($team)" \
-  || die "no \"Apple Distribution\" certificate for team $team in the keychain"
+[ -n "$team" ] || die "no team: set AC_IOS_TEAM_ID, or DEVELOPMENT_TEAM in ios/Flutter/Signing.xcconfig"
+# App Store Connect API key: all three, or none.
+auth=()
+if [ -n "${AC_ASC_KEY_PATH:-}${AC_ASC_KEY_ID:-}${AC_ASC_ISSUER_ID:-}" ]; then
+  [ -f "${AC_ASC_KEY_PATH:-}" ] || die "AC_ASC_KEY_PATH is not a file"
+  [ -n "${AC_ASC_KEY_ID:-}" ] && [ -n "${AC_ASC_ISSUER_ID:-}" ] \
+    || die "an App Store Connect API key needs AC_ASC_KEY_PATH, AC_ASC_KEY_ID and AC_ASC_ISSUER_ID"
+  auth=(-authenticationKeyPath "$AC_ASC_KEY_PATH" -authenticationKeyID "$AC_ASC_KEY_ID"
+    -authenticationKeyIssuerID "$AC_ASC_ISSUER_ID")
+else
+  security find-identity -v -p codesigning | grep -q "Apple Distribution: .*($team)" \
+    || die "no \"Apple Distribution\" certificate for team $team in the keychain (or set an App Store Connect API key, see --help)"
+fi
 
 bundle_id="$(sed -n 's/.*PRODUCT_BUNDLE_IDENTIFIER = \([^;]*\);.*/\1/p' ios/Runner.xcodeproj/project.pbxproj | grep -v RunnerTests | sort -u | head -1)"
 [ -n "$bundle_id" ] || die "could not read the bundle identifier from the Xcode project"
@@ -79,6 +97,7 @@ env_name="$(xcconfig AC_ENV_NAME)"
 echo "App:         $bundle_id"
 echo "Version:     $build_name ($build_number)"
 echo "Team:        $team"
+echo "Signing:     $([ ${#auth[@]} -gt 0 ] && echo "App Store Connect API key $AC_ASC_KEY_ID" || echo "Xcode account and keychain")"
 echo "Environment: ${env_name:-?} (API $(xcconfig AC_API_HOST))"
 echo "Commit:      $(git rev-parse --short HEAD 2>/dev/null || echo '?')$(git diff --quiet HEAD -- lib ios pubspec.yaml 2>/dev/null || echo ' + uncommitted changes')"
 $upload && echo "Upload:      yes" || echo "Upload:      no (pass --upload to send it to TestFlight)"
@@ -107,6 +126,8 @@ while grep -q '\$([A-Za-z_][A-Za-z0-9_]*)' "$entitlements"; do
   [ -n "$value" ] || die "Runner.entitlements uses \$($var), which the xcconfig files do not set"
   sed -i '' "s|\$($var)|$value|g" "$entitlements"
 done
+# TestFlight and the App Store use the production APNs environment.
+plutil -replace aps-environment -string production "$entitlements"
 plutil -lint "$entitlements" >/dev/null || die "the resolved entitlements are not a valid plist"
 find "$app/Frameworks" -maxdepth 1 -name '*.framework' -print0 2>/dev/null \
   | while IFS= read -r -d '' framework; do codesign --force --sign - "$framework" 2>/dev/null; done
@@ -133,9 +154,9 @@ EOF
 
 step "Signing and exporting the IPA"
 xcodebuild -exportArchive -archivePath "$archive" -exportPath "$out" \
-  -exportOptionsPlist "$(export_options export)" -allowProvisioningUpdates > "$work/export.log" 2>&1 \
+  -exportOptionsPlist "$(export_options export)" -allowProvisioningUpdates ${auth[@]+"${auth[@]}"} > "$work/export.log" 2>&1 \
   || { grep -E 'error' "$work/export.log" >&2 || tail -20 "$work/export.log" >&2
-       die "export failed (is the team's Apple account signed in to Xcode?)"; }
+       die "export failed (is the team's Apple account signed in to Xcode, or the API key an Admin's?)"; }
 ipa="$(find "$out" -maxdepth 1 -name '*.ipa' | head -1)"
 [ -f "$ipa" ] || die "the export produced no .ipa"
 
@@ -156,6 +177,8 @@ for key in $(/usr/libexec/PlistBuddy -c Print "$entitlements" | sed -n 's/^    \
   echo "$signed_entitlements" | grep -q "\"$key\"" || die "the IPA lost the entitlement $key"
 done
 echo "$signed_entitlements" | grep -q '"get-task-allow" => false' || die "the IPA is debuggable (get-task-allow)"
+echo "$signed_entitlements" | grep -q '"aps-environment" => "production"' \
+  || die "the IPA's aps-environment is not production (is Push Notifications on for $bundle_id?)"
 echo "OK: $ipa ($(du -h "$ipa" | cut -f1 | tr -d ' '))"
 
 if ! $upload; then
@@ -165,7 +188,7 @@ fi
 
 step "Uploading to App Store Connect"
 xcodebuild -exportArchive -archivePath "$archive" -exportPath "$work/upload" \
-  -exportOptionsPlist "$(export_options upload)" -allowProvisioningUpdates > "$work/upload.log" 2>&1 \
+  -exportOptionsPlist "$(export_options upload)" -allowProvisioningUpdates ${auth[@]+"${auth[@]}"} > "$work/upload.log" 2>&1 \
   || { grep -E 'error' "$work/upload.log" >&2 || tail -20 "$work/upload.log" >&2; die "upload failed"; }
 grep -E '^warning: ' "$work/upload.log" | cut -c1-300 || true
 grep -q 'Upload succeeded' "$work/upload.log" || die "xcodebuild finished without reporting a successful upload"

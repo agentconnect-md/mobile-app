@@ -2,10 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>aps-environment</key>
+	<string>development</string>
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:$(AC_CALLBACK_HOST)</string>
 		<string>webcredentials:$(AC_CALLBACK_HOST)</string>
+		<string>applinks:$(AC_ALT_CALLBACK_HOST)</string>
+		<string>webcredentials:$(AC_ALT_CALLBACK_HOST)</string>
 	</array>
+	<key>com.apple.developer.usernotifications.time-sensitive</key>
+	<true/>
 </dict>
 </plist>
