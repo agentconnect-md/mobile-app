@@ -514,7 +514,11 @@ class ArtifactPageRow extends StatelessWidget {
 /// Home's Recent artifacts (phones; Q5): the three last updated, and All for the Artifacts page. Hidden on a
 /// deployment without artifacts, and while there are none.
 class RecentArtifacts extends StatefulWidget {
-  const RecentArtifacts({super.key});
+  const RecentArtifacts({super.key, this.refresh});
+
+  /// Home's pull to refresh, which reads the section again.
+  final ArtifactsRefresh? refresh;
+
   @override
   State<RecentArtifacts> createState() => _RecentArtifactsState();
 }
@@ -525,10 +529,18 @@ class _RecentArtifactsState extends State<RecentArtifacts> {
   @override
   void initState() {
     super.initState();
+    widget.refresh?._loaders.add(_load);
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
+  @override
+  void dispose() {
+    widget.refresh?._loaders.remove(_load);
+    super.dispose();
+  }
+
   Future<void> _load() async {
+    if (!mounted) return;
     final app = AppScope.read(context);
     final org = app.current?.orgId;
     if (org == null) return;
@@ -552,6 +564,13 @@ class _RecentArtifactsState extends State<RecentArtifacts> {
       ]),
     ]);
   }
+}
+
+/// Reads Home's Recent artifacts again (pull to refresh); a no-op while the section isn't shown.
+class ArtifactsRefresh {
+  final Set<Future<void> Function()> _loaders = {};
+  Future<void> run() => Future.wait([for (final l in [..._loaders]) l()]);
+  void dispose() => _loaders.clear();
 }
 
 /// The Artifacts page pushed over the screen (a phone's Home).

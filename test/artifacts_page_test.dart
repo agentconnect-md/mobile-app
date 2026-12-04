@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:agentconnect/core/api/artifacts.dart';
 import 'package:agentconnect/core/artifacts/cache.dart';
 import 'package:agentconnect/features/artifacts/artifacts_page.dart';
@@ -257,6 +259,26 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       }
       expect(find.byType(ArtifactsPage), findsOneWidget);
+    });
+
+    testWidgets('pull to refresh reads Recent artifacts again: a first artifact shows up', (tester) async {
+      tester.view.physicalSize = const Size(375, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final api = _PageApi()..rows = [];
+      await tester.pumpWidget(wrapArtifactApp(_App(api), HomeScreen(onTab: (_) {})));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.text('Recent artifacts'), findsNothing);
+      api.rows = [rowJson('a-9', 'Fresh report')];
+      unawaited(tester.state<RefreshIndicatorState>(find.byType(RefreshIndicator).first).show());
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(api.calls.where((c) => c.path == '/orgs/org/artifacts'), hasLength(2));
+      expect(find.text('Recent artifacts'), findsOneWidget);
+      expect(find.text('Fresh report'), findsOneWidget);
     });
 
     testWidgets('a deployment without artifacts shows no section', (tester) async {
