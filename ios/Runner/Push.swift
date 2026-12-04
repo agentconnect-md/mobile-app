@@ -138,7 +138,7 @@ final class Push {
   }
 
   /// A push arriving while the app is in front: shown unless it is about the
-  /// conversation open there, notifications were turned off here, or its
+  /// conversation open there, notifications are not allowed, or its
   /// organization was signed out here (and the DELETE did not get through).
   func shouldPresent(_ notification: UNNotification) -> Bool {
     let content = notification.request.content
@@ -162,8 +162,8 @@ final class Push {
     let tags = Self.tags(raw)
     let org = ac["orgId"] as? String
     // The badge only for an organization still registered here with
-    // notifications on: a late clear must not bring back a badge that was
-    // removed when notifications were turned off or the org signed out.
+    // notifications allowed: a late clear must not bring back a badge that was
+    // removed when notifications were blocked or the org signed out.
     var total: Int?
     let registered = orgs
     if enabled, let org, registered.contains(org), let n = Self.int(ac["badge"]) {

@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
@@ -12,7 +11,6 @@ import '../../core/desktop/attention.dart';
 import '../../core/desktop/presence.dart';
 import '../../core/share_links.dart';
 import '../../l10n/app_localizations.dart';
-import '../../ui/adaptive.dart';
 import '../../ui/icons.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
@@ -129,7 +127,7 @@ class _DesktopShellState extends State<DesktopShell> {
   /// Debug builds, for screenshots without a pointer:
   /// `open "<scheme>://debug?tab=2&open=1&theme=dark&size=760x520&menu=1"`
   /// (also `agent=N`, `settings=1`, `close=1`, `status=running|waiting|live`,
-  /// `alerts=on|off`, `notify=1`, `to=<agent>&say=<text>`).
+  /// `notify=1`, `to=<agent>&say=<text>`).
   bool _debugCommand(String raw, AppState app) {
     final u = Uri.tryParse(raw);
     if (u == null || u.host != 'debug') return false;
@@ -160,7 +158,6 @@ class _DesktopShellState extends State<DesktopShell> {
       if (a != null) nav.showNewChat(a, firstMessage: say);
     }
     if (q['nstate'] != null) Native.debugNotifications();
-    if (q['alerts'] != null) setDesktopAlerts(context, q['alerts'] == 'on');
     // A notification about the newest conversation, posted the way a real one is.
     if (q['notify'] != null && recent != null && recent.isNotEmpty) {
       final c = recent.first;
@@ -476,12 +473,6 @@ class DesktopSidebar extends StatelessWidget {
         ),
         const Spacer(),
         SidebarItem(
-          icon: app.alerts ? AppIcons.notificationsNoneOutlined : AppIcons.notificationsOffOutlined,
-          label: app.alerts ? l.notificationsOnTooltip : l.notificationsOffTooltip,
-          compact: compact,
-          onTap: () => setDesktopAlerts(context, !app.alerts),
-        ),
-        SidebarItem(
           icon: dark ? AppIcons.lightModeOutlined : AppIcons.darkModeOutlined,
           label: l.switchAppearance,
           compact: compact,
@@ -581,41 +572,5 @@ class SidebarItem extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-/// Turns notifications on or off (Settings and the sidebar). Turning them on
-/// asks the system for permission the first time; when the system doesn't
-/// allow them, says where to change that.
-Future<void> setDesktopAlerts(BuildContext context, bool on) async {
-  final app = AppScope.read(context);
-  if (!on) return app.setAlerts(false);
-  if (await app.turnOnAlerts()) return;
-  // Refused without ever asking the person (seen 2026-11-20 when the request
-  // was made while the app was not in front; an unsigned build is the other
-  // known cause). There is no switch in System Settings to send them to yet.
-  final neverAsked = await Native.notificationStatus() == 'undetermined';
-  if (!context.mounted) return;
-  final l = AppLocalizations.of(context);
-  if (neverAsked) {
-    await showDialog<void>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(l.macAlertsUnsignedTitle),
-        content: Text(l.macAlertsUnsignedBody),
-        actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(l.close))],
-      ),
-    );
-    return;
-  }
-  final open = await confirmDialog(
-    context,
-    title: l.macAlertsDeniedTitle,
-    body: l.macAlertsDeniedBody,
-    cancel: l.cancel,
-    confirm: l.macOpenSystemSettings,
-  );
-  if (open == true) {
-    await launchUrl(Uri.parse('x-apple.systempreferences:com.apple.Notifications-Settings.extension'));
   }
 }

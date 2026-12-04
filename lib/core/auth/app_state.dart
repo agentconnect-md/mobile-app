@@ -103,7 +103,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// The current account's sign-in ended (revoked in the web console, or the
   /// refresh token expired). Shows the "You were signed out" screen.
   bool signInEnded = false;
-  bool alerts = false;
+
+  /// The system's notification permission for this app: `granted`, `denied`
+  /// or `undetermined` (never asked). Notifications follow it alone (owner
+  /// decision 2026-12-04): the app has no switch of its own; a person who
+  /// doesn't want them turns them off in the system settings.
+  String notificationStatus = 'undetermined';
+
+  /// The system lets the app post notifications: they are posted, the
+  /// servers push here and (Android) the background check runs.
+  bool get notificationsAllowed => notificationStatus == 'granted';
 
   ApiClient? _client;
   LiveUpdates? _live;
@@ -124,7 +133,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   PushClient? push;
 
   /// This build can receive server push (Android with Firebase set up and
-  /// Google Play services). False on iOS and the Mac for now.
+  /// Google Play services; iOS). False on the Mac.
   bool pushSupported = false;
   final List<StreamSubscription<void>> _pushSubs = [];
   Set<String> _pushReadingSent = const {};
@@ -239,7 +248,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
     await _initEnv();
     presence = Presence(
-      alertsOn: () => alerts,
+      alertsOn: () => notificationsAllowed,
       menuBar: isMacOS,
       pushDirect: () => push?.direct(current?.id) ?? false,
       localBadgeChanged: (_) => _scheduleAttention(),
@@ -250,7 +259,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     // The Mac's window in front is what "in front" means there.
     if (isMacOS) Native.windowFront.addListener(_windowFront);
     try {
-      alerts = await store.alertsEnabled();
+      await store.dropLegacyAlerts();
+      notificationStatus = await Native.notificationStatus();
       recentScope = await store.recentScope() == RecentScope.all.name ? RecentScope.all : RecentScope.mine;
       themeMode = ThemeMode.values.asNameMap()[await store.themeMode()] ?? ThemeMode.system;
       accounts = await store.load();
@@ -277,6 +287,60 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _checkInDevices(force: true);
     await _startPush();
     await updateFallback();
+    // Signed in by an earlier build that never asked.
+    unawaited(_askForNotifications());
+  }
+
+  // --- Notification permission. Asked once, with the system's own prompt,
+  // right after the first sign-in (or on launch for someone signed in who was
+  // never asked); never again after an answer. What follows it (posting,
+  // server push, Android's background check) is looked at again on launch and
+  // whenever the app comes to the front, since it can be changed in the
+  // system settings at any time.
+
+  bool _askedThisRun = false;
+
+  /// Shows the system's permission prompt if it was never answered and
+  /// somebody is signed in. On the Mac only with the window in front: macOS
+  /// refuses without asking otherwise (seen 2026-11-20), and the next time
+  /// the window comes forward tries again.
+  Future<void> _askForNotifications() async {
+    if (_askedThisRun || accounts.isEmpty) return;
+    if (isMacOS && !Native.windowFront.value) return;
+    if (await Native.notificationStatus() != 'undetermined') return refreshNotificationStatus();
+    _askedThisRun = true;
+    await Native.requestNotifications();
+    await refreshNotificationStatus();
+    // macOS refused without showing its prompt: try again next time.
+    if (notificationStatus == 'undetermined') _askedThisRun = false;
+  }
+
+  /// Settings, while the system was never asked: its prompt, now. The
+  /// status that follows.
+  Future<String> requestNotifications() async {
+    await Native.requestNotifications();
+    await refreshNotificationStatus();
+    return notificationStatus;
+  }
+
+  /// Reads the system's permission again; when it was allowed or taken
+  /// back since, registers with the servers or removes the registrations.
+  Future<void> refreshNotificationStatus() async {
+    final s = await Native.notificationStatus();
+    if (s == notificationStatus) return;
+    final was = notificationsAllowed;
+    notificationStatus = s;
+    notifyListeners();
+    if (notificationsAllowed == was) return;
+    presence?.alertsChanged();
+    unawaited(updateFallback());
+    if (!pushSupported) return;
+    if (notificationsAllowed) {
+      unawaited(_registerPush());
+    } else {
+      presence?.serverBadge = null;
+      unawaited(_unregisterPush());
+    }
   }
 
   /// The last device check-in (tests wait on it).
@@ -289,9 +353,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     deviceCheckIn = devices.checkIn(accounts, (id) => _sessions[id], force: force).catchError((Object _) {});
   }
 
-  // --- Server push (Android, iOS). Registration runs on launch, when
-  // notifications are turned on, on a new token and after a sign-in; it is
-  // removed when they are turned off and on sign-out. Every step is best
+  // --- Server push (Android, iOS). Registration runs on launch, when the
+  // system starts allowing notifications, on a new token and after a
+  // sign-in; it is removed when the system stops allowing them (seen on
+  // launch or on coming to the front) and on sign-out. Every step is best
   // effort: without an answer the local notifications go on as before.
 
   Future<void> _startPush() async {
@@ -304,14 +369,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     } catch (_) {}
     _pushSubs
       ..add(Native.pushTokenChanged.listen((_) {
-        if (alerts) _registerPush();
+        if (notificationsAllowed) _registerPush();
       }))
       ..add(Native.pushReceived.listen((_) => _scheduleAttention()));
     notifyListeners();
-    if (alerts) {
+    if (notificationsAllowed) {
       await _registerPush();
     } else {
-      await p.retryPending(accounts);
+      // Taken back in the system settings while the app was closed.
+      await p.withdraw(accounts);
       await _pushStateToNative();
     }
   }
@@ -345,9 +411,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final device = await Native.pushDevice();
     if (device == null) return;
     final live = _liveAccounts.map((a) => a.id).toSet();
-    // Notifications may have been turned off while the token was fetched or
+    // Notifications may have been blocked while the token was fetched or
     // a PUT was answered: register then stops and takes back what it did.
-    await p.register((only ?? accounts).where((a) => live.contains(a.id)), device, wanted: () => alerts);
+    await p.register((only ?? accounts).where((a) => live.contains(a.id)), device, wanted: () => notificationsAllowed);
     await _pushStateToNative();
     presence?.alertsChanged();
     notifyListeners();
@@ -371,12 +437,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _updateFallback() async {
     if (!isAndroid) return;
-    final permitted = alerts && await Native.notificationStatus() == 'granted';
+    final permitted = await Native.notificationStatus() == 'granted';
     final next = [
       for (final a in fallbackAccounts(
         _liveAccounts,
         android: true,
-        alertsOn: alerts,
         permitted: permitted,
         pushSupported: pushSupported,
         delivery: (id) => push?.recordOf(id)?.delivery ?? PushDelivery.unknown,
@@ -406,7 +471,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// organization is left out while the app is in front: its live lists
   /// announce what it has.
   Future<void> pollInBackground() async {
-    if (!alerts || polledAccounts.isEmpty) return;
+    if (!notificationsAllowed || polledAccounts.isEmpty) return;
     final open = current;
     await FallbackPoller(
       withClient: _withClient,
@@ -460,7 +525,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _pushStateToNative() async {
     final p = push;
     if (p == null || !pushSupported) return;
-    await Native.setPushState(enabled: alerts, orgIds: p.directOrgs(accounts));
+    await Native.setPushState(enabled: notificationsAllowed, orgIds: p.directOrgs(accounts));
   }
 
   /// The conversation read in front, so the native side drops a push about it.
@@ -474,14 +539,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Asks the servers for the badge soon (several changes in a row ask once).
   void _scheduleAttention() {
-    if (!pushSupported || !alerts || push == null) return;
+    if (!pushSupported || !notificationsAllowed || push == null) return;
     _attentionTimer ??= Timer(const Duration(seconds: 2), _fetchAttention);
   }
 
   Future<void> _fetchAttention() async {
     _attentionTimer = null;
     final p = push;
-    if (p == null || !alerts) return;
+    if (p == null || !notificationsAllowed) return;
     final live = _liveAccounts;
     final byAccount = await p.attention(live);
     unawaited(Native.setPushBadges(badgesByOrg(live, byAccount)));
@@ -532,7 +597,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _pushReading();
   }
 
-  void _windowFront() => reads?.front = Native.windowFront.value;
+  void _windowFront() {
+    final front = Native.windowFront.value;
+    reads?.front = front;
+    if (!front || !ready) return;
+    // Notifications may have been allowed or blocked in System Settings.
+    unawaited(refreshNotificationStatus());
+    unawaited(_askForNotifications());
+  }
 
   void _activate() {
     _disposeOrg();
@@ -596,7 +668,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _checkInDevices();
       // Notifications may have been allowed or blocked in the system settings.
-      if (isAndroid && ready) unawaited(updateFallback());
+      if (ready) unawaited(refreshNotificationStatus());
     }
     // The Mac app keeps watching while its window is hidden or closed: the
     // menu bar item and notifications live on this stream.
@@ -617,12 +689,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _live!.start();
       _scheduleAttention();
     } else if (state == AppLifecycleState.paused) {
-      // With alerts on, a reply that lands soon after leaving is still
-      // announced (as long as the system lets the app run); then the stream
-      // stops, as before.
+      // With notifications allowed, a reply that lands soon after leaving is
+      // still announced (as long as the system lets the app run); then the
+      // stream stops, as before.
       _backgroundStop?.cancel();
       _pausedAt = DateTime.now();
-      if (alerts) {
+      if (notificationsAllowed) {
         final live = _live;
         _backgroundStop = Timer(backgroundListening, () => live?.stop());
       } else {
@@ -711,8 +783,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     accounts = [...accounts, acc];
     await store.save(accounts);
     await select(acc);
-    if (alerts) unawaited(_registerPush([acc]));
+    if (notificationsAllowed) unawaited(_registerPush([acc]));
     unawaited(updateFallback());
+    // The first sign-in: the system's prompt, once.
+    unawaited(_askForNotifications());
   }
 
   /// The server a QR code names, as a sign-in choice: a known one, else
@@ -934,36 +1008,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (a != null) await signOut(a);
   }
 
-  Future<void> setAlerts(bool v) async {
-    alerts = v;
-    await store.setAlerts(v);
-    presence?.alertsChanged();
-    notifyListeners();
-    unawaited(updateFallback());
-    if (!pushSupported) return;
-    if (v) {
-      unawaited(_registerPush());
-    } else {
-      presence?.serverBadge = null;
-      unawaited(_unregisterPush());
-    }
-  }
-
   Future<void> _unregisterPush() async {
     await push?.unregister(accounts);
     await _pushStateToNative();
     presence?.alertsChanged();
     notifyListeners();
     await updateFallback();
-  }
-
-  /// Turns notifications on, asking the system for permission the first
-  /// time (iOS, the Mac, Android 13 and later). False when the system doesn't
-  /// allow them (the person said no, now or earlier); the setting then stays off.
-  Future<bool> turnOnAlerts() async {
-    if (!await Native.requestNotifications()) return false;
-    await setAlerts(true);
-    return true;
   }
 
   @override

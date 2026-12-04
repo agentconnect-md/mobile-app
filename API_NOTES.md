@@ -97,7 +97,7 @@ Read from the server source (`packages/control-plane/src/http/oauth/*`, `registr
 - **Support**: the AS metadata's `grant_types_supported` lists `urn:ietf:params:oauth:grant-type:token-exchange`. Without it (older server, or the list missing) the app offers the browser sign-in and sends nothing.
 - **Exchange**: `POST {token_endpoint}` form `grant_type=urn:ietf:params:oauth:grant-type:token-exchange, subject_token=<current refresh token>, subject_token_type=urn:ietf:params:oauth:token-type:refresh_token, client_id, audience=<orgId>` (no `scope`: the new grant keeps the source's, so view only stays view only) → 200 `{access_token, issued_token_type, token_type, expires_in, refresh_token, scope, org_id, org_name}`. The source refresh token is not rotated or consumed; the app waits for a refresh in flight before reading it (a previous generation is refused).
 - **Refusals**: `invalid_target` "organization requires single sign-on" → "<Org> requires single sign-on. Please sign in with the browser" + Sign in with browser; other `invalid_target` (not a member) → "Couldn't open <Org>"; `invalid_grant` (not a device grant, e.g. signed in by an older build; old generation; dead) → the next account on that server is tried, then "Sign in to <Org> with the browser"; `unsupported_grant_type` / `invalid_client` → the browser offer; `invalid_request` (20 switches per source grant per hour) → "Too many organization switches"; 5xx → network.
-- **After**: the account is stored as a sign-in (Keychain tokens, push registration when notifications are on, `PUT /me/devices/current` with the new token), with the source's `consoleOrigin`, and opened.
+- **After**: the account is stored as a sign-in (Keychain tokens, push registration when the system allows notifications, `PUT /me/devices/current` with the new token), with the source's `consoleOrigin`, and opened.
 
 ### Sign-out / revocation
 - **One of several organizations on a server**: RFC 7009 `POST {revocation_endpoint}` form `token=<refresh token>`, `token_type_hint=refresh_token`, `client_id`. The endpoint comes from the AS metadata at sign-in; an account signed in before the server declared one looks it up again at sign-out. No endpoint (older server): local sign-out only; the grant stays until removed in the console or 30 days unused.
@@ -226,8 +226,9 @@ What the app relies on:
   Android). The answer's `delivery: 'on'` means the server pushes; anything else, a 4xx other than 401, or a 404 /
   405 (a server without the route) means local notifications. `delivery: 'direct'` is also read as on (the
   task brief used the push mode's name; the design says `on`). A network error or 5xx keeps the last answer.
-- **Remove**: `DELETE` the same path → 204; 404 counts as gone. Not retried after sign-out (the grant revocation
-  covers it on the server).
+- **Remove**: `DELETE` the same path → 204; 404 counts as gone. Sent when the system no longer allows the app's
+  notifications (the app has no switch of its own since 2026-12-04; the permission is read on launch and on coming
+  to the front) and on sign-out. Not retried after sign-out (the grant revocation covers it on the server).
 - **Badge**: `GET /orgs/{org}/me/attention` → `{ unreadMyChats, pendingApprovals, pendingConfirmations, badge }`,
   summed over the organizations while the app runs. Asked only of servers whose registration answered `on`: a
   server without push answers all zeros. A server answering 404 is not asked again until the next launch.
@@ -262,7 +263,7 @@ What the app relies on:
 ## Background checks where push can't be used (Android, built 2026-12-04; not yet run on a device)
 Owner decision 2026-12-04: FCM stays primary; an account it can't serve is checked periodically. Client side only:
 no new server route.
-- **Which accounts**: Android, notifications on and allowed, and the push client inert on this phone (no Google
+- **Which accounts**: Android, notifications allowed by the system (there is no app switch since 2026-12-04), and the push client inert on this phone (no Google
   Play services, a build without Firebase: no token, so no registration) or the account's
   `PUT …/me/push-devices/…` not answering `delivery: on` (`off`, an older server, no answer yet). Accounts that
   answered `on` are not checked. Decided in the app (launch, resume, a registration answer, the switch, sign-in

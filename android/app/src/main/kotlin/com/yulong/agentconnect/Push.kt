@@ -85,7 +85,7 @@ object Push {
         }
     }
 
-    /** Whether notifications are on and which organizations registered; kept for a push with no app running. */
+    /** Whether the system allows notifications and which organizations registered; kept for a push with no app running. */
     fun setState(context: Context, enabled: Boolean, orgs: Collection<String>) {
         prefs(context).edit().putBoolean(KEY_ENABLED, enabled).putStringSet(KEY_ORGS, orgs.toSet()).apply()
         if (enabled && available(context)) ensureChannels(context)
@@ -143,7 +143,7 @@ object Push {
         val n = message.notification ?: return
         notifyDart("pushReceived", null)
         val prefs = prefs(context)
-        // Turned off here, or an organization signed out whose DELETE did not
+        // Not allowed (as of the app's last look), or an organization signed out whose DELETE did not
         // get through: not shown.
         if (!prefs.getBoolean(KEY_ENABLED, false)) return
         val org = data["orgId"]

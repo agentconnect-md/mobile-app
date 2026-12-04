@@ -148,10 +148,9 @@ void main() {
       _account('c', 'o3', 'https://self.example.test/v1'),
     ];
     final delivery = {'a': PushDelivery.on, 'b': PushDelivery.off, 'c': PushDelivery.unknown};
-    List<String> polled({bool android = true, bool alerts = true, bool permitted = true, bool push = true}) => [
+    List<String> polled({bool android = true, bool permitted = true, bool push = true}) => [
           for (final a in fallbackAccounts(accounts,
               android: android,
-              alertsOn: alerts,
               permitted: permitted,
               pushSupported: push,
               delivery: (id) => delivery[id] ?? PushDelivery.unknown))
@@ -166,9 +165,8 @@ void main() {
       expect(polled(push: false), ['a', 'b', 'c']);
     });
 
-    test('nothing off Android, with notifications off, or without permission', () {
+    test('nothing off Android, or without notification permission', () {
       expect(polled(android: false), isEmpty);
-      expect(polled(alerts: false), isEmpty);
       expect(polled(permitted: false), isEmpty);
     });
   });
@@ -427,7 +425,6 @@ void main() {
 
     test('the headless check: baseline, then a reply posted with its organization, then done', () async {
       final store = await signedIn([_account('acc1', 'o1', server.base)]);
-      SharedPreferences.setMockInitialValues({'flutter.approvalAlerts': true});
       server.chats['o1'] = [_chat('s1')];
       await runHeadlessPoll(secrets: store);
       expect(calls.where((c) => c.method == 'notify'), isEmpty);
@@ -448,9 +445,9 @@ void main() {
       expect(calls.last.method, 'pollDone');
     });
 
-    test('the headless check with notifications off cancels the work and asks nothing', () async {
+    test('the headless check without notification permission cancels the work and asks nothing', () async {
       final store = await signedIn([_account('acc1', 'o1', server.base)]);
-      SharedPreferences.setMockInitialValues({'flutter.approvalAlerts': false});
+      granted = false;
       await runHeadlessPoll(secrets: store);
       expect(server.requests, isEmpty);
       final schedule = calls.singleWhere((c) => c.method == 'pollSchedule');
@@ -458,12 +455,12 @@ void main() {
       expect(calls.last.method, 'pollDone');
     });
 
-    test('the headless check without notification permission asks nothing', () async {
+    test("an earlier build's notifications switch, left off, no longer stops the check", () async {
       final store = await signedIn([_account('acc1', 'o1', server.base)]);
-      SharedPreferences.setMockInitialValues({'flutter.approvalAlerts': true});
-      granted = false;
+      SharedPreferences.setMockInitialValues({'flutter.approvalAlerts': false});
+      server.chats['o1'] = [_chat('s1')];
       await runHeadlessPoll(secrets: store);
-      expect(server.requests, isEmpty);
+      expect(server.requests, isNotEmpty);
     });
 
     test("the app's own notifications skip what a check announced, and record what they saw", () async {

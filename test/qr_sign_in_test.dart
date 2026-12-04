@@ -17,6 +17,7 @@ import 'package:agentconnect/features/auth/qr_sign_in.dart';
 import 'package:agentconnect/l10n/app_localizations.dart';
 import 'package:agentconnect/ui/theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -373,7 +374,19 @@ void main() {
 
     group('the account', () {
       late AppState app;
+      const native = MethodChannel('agentconnect/native');
+      late List<String> nativeCalls;
       setUp(() async {
+        // A system that was never asked about notifications.
+        nativeCalls = [];
+        var status = 'undetermined';
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(native, (c) async {
+          nativeCalls.add(c.method);
+          if (c.method == 'notifyStatus') return status;
+          if (c.method == 'notifyRequest') status = 'granted';
+          return null;
+        });
+        addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(native, null));
         app = AppState(
           secrets: MemoryStore(),
           build: const BuildConfig(env: AppEnv.placeholder),
@@ -396,8 +409,14 @@ void main() {
         expect(pending.me!.name, 'Pat Example');
         expect(pending.canWrite, isFalse);
         expect(app.accounts, isEmpty);
+        // Nobody signed in yet: no notification prompt.
+        expect(nativeCalls, isNot(contains('notifyRequest')));
 
         await app.openQrAccount(pending);
+        // Right after the first sign-in: the system's prompt, once.
+        await pumpEventQueue();
+        expect(nativeCalls.where((m) => m == 'notifyRequest'), hasLength(1));
+        expect(app.notificationsAllowed, isTrue);
         final a = app.current!;
         expect(a.apiBase, cp.base);
         expect(a.orgId, 'o1');

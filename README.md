@@ -156,8 +156,16 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   the raw download route (≤ 8 MiB), "Load more" for text over the 64 KiB slice, binary files named with their size.
 - **Settings** (avatar): organizations (every organization of the member, grouped by server: switch, sign in to
   another without the browser, Add organization with QR code or browser, Sign out), notifications, about.
-- **Notifications** (every platform; "Notify me when agents need me" in Settings, off by default; turning it on asks
-  the system for permission the first time: iOS, the Mac, Android 13 and later's `POST_NOTIFICATIONS`). One set of
+- **Notifications** (every platform; on by default, owner decision 2026-12-04: there is no switch in the app, they
+  follow the system's permission alone, and a person who doesn't want them turns them off in the system settings).
+  The system's own prompt (iOS and the Mac: `UNUserNotificationCenter`; Android 13 and later: `POST_NOTIFICATIONS`)
+  comes once, right after the first sign-in, or on launch for someone signed in who was never asked (on the Mac only
+  with the window in front, since macOS refuses unasked otherwise); never again after an answer. The permission is
+  read again on launch and whenever the app comes to the front: allowed, notices are posted, push is registered and
+  (Android) background checks run; denied or taken back, nothing is posted and the push registrations are deleted.
+  Settings → Notifications is a status line ("Notifications are on" / "off in system settings") with a button to
+  the system's notification settings for the app ("Allow Notifications" while the system was never asked), and the
+  push / background-check explanation. The `approvalAlerts` preference of earlier builds is removed on launch. One set of
   rules (`AttentionWatcher`, `lib/core/desktop/attention.dart`, tested in `test/attention_test.dart`): one of the
   member's own web chats (My chats) **turns unread** while it is not open in front (the agent replied or finished;
   "<agent> replied"), a conversation starts waiting for the member, an approval request arrives, an agent goes
@@ -169,17 +177,17 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   newest) plus the approval requests waiting (iOS and the Mac set it directly; Android launchers that show a count
   take it from the latest notification). Code: `lib/core/desktop/presence.dart` (`Presence`), with the native side
   in `ios/Runner/AppDelegate.swift` (`Notifier`), `MainActivity.kt` and `macos/Runner/Notifier.swift`. On a phone
-  they come only while the app runs: with notifications on, the live stream is kept for 3 minutes after the app
+  they come only while the app runs: with notifications allowed, the live stream is kept for 3 minutes after the app
   leaves the front (iOS usually suspends it sooner), then stops as before. On Android the server can also push
   them (next item), and where it can't, the app checks about every 15 minutes (background checks, below); on iOS
   the server pushes through APNs (next item).
 - **Server push** (Android: Firebase Cloud Messaging; iOS: APNs; agentconnect design `docs/designs/mobile-push.md`).
-  With notifications on, the app registers this install with every signed-in organization's server
+  With notifications allowed, the app registers this install with every signed-in organization's server
   (`PUT /orgs/:orgId/me/push-devices/:installationId`: provider `fcm`, platform `android`, the package name and the
   FCM token; or provider `apns`, platform `ios`, the bundle id, the device token in hex and `apnsEnvironment`) on
-  launch, when notifications are turned on, after a sign-in and when FCM or APNs issues a new token; it
-  `DELETE`s them when notifications are turned off (a failed DELETE is tried again on the next launch) and before
-  signing out of an organization. Each organization on each install has its own `installationId` (a UUID kept with
+  launch, when the system starts allowing notifications, after a sign-in and when FCM or APNs issues a new token; it
+  `DELETE`s them when the system no longer allows them (seen on launch or on coming to the front; a failed DELETE is
+  tried again on the next launch) and before signing out of an organization. Each organization on each install has its own `installationId` (a UUID kept with
   the tokens in Android's Keystore-backed secure storage, `push.device.v1.<account>`). The server answers
   `delivery: on` or `off`: for an organization that is `on`, "replied", "waiting" and "needs your approval" come
   from the server only (the app stops posting them locally, so there are no doubles) while the live lists still
@@ -192,7 +200,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   the conversation. While the app runs the badge is the sum of `GET /orgs/:orgId/me/attention` over the
   organizations (the server counts all of the member's chats, not only the newest 50). Code: `lib/core/push/push.dart`
   (`PushClient`, tested in `test/push_test.dart`), `AppState` (when to register), `Push.kt` (`PushService`) and
-  `ios/Runner/Push.swift`. No token is created until notifications are turned on (iOS registers for remote
+  `ios/Runner/Push.swift`. No token is created until notifications are allowed (iOS registers for remote
   notifications only then). A build without Firebase config, or a phone without
   Google Play services (many phones sold in mainland China), has no push and keeps the local notifications plus
   the background checks (next item); no vendor push services are used.
@@ -201,15 +209,15 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   local notice about the same conversation and one removal clears both. Approvals arrive as time-sensitive (the
   server sets `interruption-level`; the app has the entitlement), so they break through a Focus where the person
   allows it. A clear is a background push (`content-available`) with `ac.clear` and that organization's
-  `ac.badge`: the app removes those notifications (by identifier and by thread) and, while notifications are on
+  `ac.badge`: the app removes those notifications (by identifier and by thread) and, while notifications are allowed
   and that organization is registered here, sets the badge to the sum of the registered organizations' last counts (the running app hands each organization's `/me/attention` count to the native
   side). iOS throttles background pushes and gives none to an app the person swiped away, so a read conversation's
   notice can stay until the next alert or the app's next start (design §5.4). In front, a push for the
-  conversation open there, for an organization signed out here or with notifications turned off is dropped in
+  conversation open there, for an organization signed out here or with notifications not allowed is dropped in
   `willPresent`. `apnsEnvironment` is read from the app's provisioning profile: `sandbox` for builds run from
   Xcode (and the simulator), `production` for TestFlight and the App Store.
 - **Background checks** (Android only; the fallback where FCM can't be used, owner decision 2026-12-04). With
-  notifications on and allowed, an account is checked about every 15 minutes while the app is closed when this
+  notifications allowed, an account is checked about every 15 minutes while the app is closed when this
   phone has no push client (no Google Play services, or a build without Firebase) or its registration did not
   answer `delivery: on` (a server without FCM, e.g. self-hosted). Accounts answered `on` rely on FCM and are not
   checked; with nothing to check the work is cancelled. WorkManager runs it (`BackgroundPoll.kt`: periodic,
@@ -242,7 +250,7 @@ keeps the Material look. Every iOS branch is behind `isIOS` (`lib/ui/platform.da
 - `lib/ui/adaptive.dart`: `confirmDialog` (system alert / Material dialog), `showActionMenu` (action sheet / bottom
   sheet), `Spinner` (activity indicator / Material ring).
 - `lib/ui/theme.dart`: on iOS no ink ripple, a 44 pt navigation bar with a centered 17 pt title (`rootTitle` gives
-  the tab screens a large left title), floating notices. Pull-to-refresh and the alerts switch use `.adaptive`.
+  the tab screens a large left title), floating notices. Pull-to-refresh and switches use `.adaptive`.
 - The workspace sheet switches Tasks / Files / Git with a segmented control on iOS (underlined tabs on Android).
 - `Haptics` (iOS only): tab and segment changes, send, long-press menu, approval decisions.
 - Brand colors and the Geist typeface are the same on both. `test/platform_ui_test.dart` checks the split.
@@ -263,7 +271,7 @@ Build and run: `flutter build macos --debug`, then open `build/macos/Build/Produ
 
 - **Window**: a sidebar (Home with the count of approval requests waiting, Agents, Sessions with the count of
   unread chats of yours, Infra; at the bottom
-  notifications on/off, appearance, Settings) in place of the tab bar. Agents is a list with the chosen agent
+  appearance, Settings) in place of the tab bar. Agents is a list with the chosen agent
   beside it. Sessions is laid out as the web console's session page: the whole list until a conversation is
   chosen, then the conversation on the left and a **side panel** on the right (`lib/features/desktop/session_panel.dart`)
   with tabs Sessions (the same list, its filters and scroll kept) · Files · Git · Tasks (a coordinator too, unlike
@@ -308,9 +316,9 @@ Build and run: `flutter build macos --debug`, then open `build/macos/Build/Produ
   footprint; window open and idle, 0.07 s of CPU in 90 s and 175 MB. The first minute after launch is busier
   (about 12 s of CPU while the lists load).
 - **Notifications** (`UNUserNotificationCenter`, `macos/Runner/Notifier.swift`): the rules of every platform (see
-  "Notifications" under Screens), switched on in Settings or with the bell in the sidebar; they go on while the
-  window is closed. Asked while the app was not in front, macOS refused without a prompt, and the app then says
-  so. A waiting conversation and its approval request are one notification ("waiting" is held 3 s for the request
+  "Notifications" under Screens), following System Settings > Notifications > AgentConnect (no switch in the app);
+  they go on while the window is closed. Asked while the app was not in front, macOS refused without a prompt, so
+  the app asks only with its window in front; Settings' "Allow Notifications" says so if macOS refuses anyway. A waiting conversation and its approval request are one notification ("waiting" is held 3 s for the request
   to show up). The Dock icon carries the badge. No Approve / Deny buttons yet.
   History: until 2026-12 "your conversation finished" was the app's own guess (a running conversation of yours
   went idle); observed 2026-11-20 on the Test organization, announcing every finished conversation gave 16
@@ -349,7 +357,7 @@ Build and run: `flutter build macos --debug`, then open `build/macos/Build/Produ
   not exist (Settings > Developer and the sign-in page's "Server: …" line open it).
 - **Debug builds**, for screenshots without a pointer: `open "agentconnect-test://debug?tab=2&open=1"` (also
   `agent=N`, `theme=dark|light`, `size=760x520`, `settings=1`, `close=1`, `menu=1` to show the menu bar item's menu
-  for 4 s, `status=running|waiting|live` to draw the item from sample data, `alerts=on|off`, `notify=1`, `thread=<rootId>` with `open=N` to open that conversation on one of its threads).
+  for 4 s, `status=running|waiting|live` to draw the item from sample data, `notify=1`, `thread=<rootId>` with `open=N` to open that conversation on one of its threads).
 - **Still phone-shaped on the Mac**: Home, Infra, Approvals, Schedules, an agent's page and the workspace are the
   phone layouts in a wider column; filter chips, cards and text sizes are the phone's. Also missing: restoring the
   window's place in the app after a relaunch, dragging files into the message box, more than one window.
@@ -629,7 +637,7 @@ only through `TokenProvider`. Personal API key sign-in was removed (out of scope
 
 ## Dependencies
 Geist and Geist Mono fonts (`assets/fonts`, SIL Open Font License, `OFL-Geist.txt`): the design's typefaces.
-mobile_scanner (QR sign-in camera; on Android the bundled ML Kit barcode model), flutter_secure_storage (Keychain), local_auth (Face ID), shared_preferences (non-secret prefs: current account, alert toggle, read positions, Home's My chats | All),
+mobile_scanner (QR sign-in camera; on Android the bundled ML Kit barcode model), flutter_secure_storage (Keychain), local_auth (Face ID), shared_preferences (non-secret prefs: current account, read positions, Home's My chats | All),
 crypto (SHA-256 for PKCE). Android: `com.google.firebase:firebase-messaging` (native, no Flutter plugin) for server
 push; inert without a `google-services.json`, no Analytics. `androidx.work:work-runtime-ktx` (native, no Flutter
 plugin) for the background checks: a Kotlin worker starts the Dart check itself, so it shares the app's

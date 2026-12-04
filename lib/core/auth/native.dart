@@ -438,7 +438,7 @@ class Native {
   }
 
   /// What the native side needs to judge a push on its own: whether
-  /// notifications are on and which organizations registered. Kept across
+  /// the system allows notifications and which organizations registered. Kept across
   /// launches there (a push can arrive with no Dart running).
   static Future<void> setPushState({required bool enabled, required Set<String> orgIds}) =>
       _try<void>('pushState', {'enabled': enabled, 'orgs': orgIds.toList()});

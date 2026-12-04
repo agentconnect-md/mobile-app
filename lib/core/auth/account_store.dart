@@ -14,7 +14,9 @@ class AccountStore {
   static const _accountsKey = 'accounts.v2';
   static const _legacyKey = 'accounts.v1';
   static const _currentKey = 'currentAccount';
-  static const _alertsKey = 'approvalAlerts';
+  /// The notifications switch of earlier builds (owner decision 2026-12-04:
+  /// notifications follow the system's permission alone). Removed on launch.
+  static const _legacyAlertsKey = 'approvalAlerts';
   static const _themeKey = 'themeMode';
   static const _recentScopeKey = 'home.recentScope';
   static const _devEnvKey = 'developer.environment';
@@ -48,11 +50,11 @@ class AccountStore {
   Future<void> setThemeMode(String v) async =>
       (await SharedPreferences.getInstance()).setString(_themeKey, v);
 
-  Future<bool> alertsEnabled() async =>
-      (await SharedPreferences.getInstance()).getBool(_alertsKey) ?? false;
-
-  Future<void> setAlerts(bool v) async =>
-      (await SharedPreferences.getInstance()).setBool(_alertsKey, v);
+  /// Forgets the notifications switch of earlier builds.
+  Future<void> dropLegacyAlerts() async {
+    final p = await SharedPreferences.getInstance();
+    if (p.containsKey(_legacyAlertsKey)) await p.remove(_legacyAlertsKey);
+  }
 
   /// Home's Recent sessions scope (`mine` / `all`); null when never chosen.
   Future<String?> recentScope() async =>

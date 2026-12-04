@@ -324,9 +324,9 @@ void main() {
     expect(nav.tab, DesktopNav.sessions);
     expect(find.byIcon(CupertinoIcons.bubble_left_bubble_right_fill), findsOneWidget);
     expect(find.byIcon(CupertinoIcons.house), findsOneWidget);
-    // Notifications start off, said in words beside the slashed bell.
-    expect(find.text('Notifications are off'), findsOneWidget);
-    expect(find.byIcon(CupertinoIcons.bell_slash), findsOneWidget);
+    // No notifications switch: they follow the system's permission.
+    expect(find.byIcon(CupertinoIcons.bell_slash), findsNothing);
+    expect(find.byIcon(CupertinoIcons.bell), findsNothing);
   });
 
   on('macOS: a narrow window keeps the sidebar as icons with tooltips', TargetPlatform.macOS, (tester) async {
@@ -607,8 +607,11 @@ void main() {
 
   // Settings > Notifications: Android checks in the background where server
   // push can't be used, and says so; iOS has no such checks.
-  Future<void> settings(WidgetTester tester, {required bool push, List<String> polled = const []}) async {
+  Future<void> settings(WidgetTester tester,
+      {required bool push, List<String> polled = const [], String permission = 'granted'}) async {
     SharedPreferences.setMockInitialValues({});
+    await tester.binding.setSurfaceSize(const Size(800, 1600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     Account account(String id, String org) => Account(
           id: id,
           apiBase: 'https://api.example.test/v1',
@@ -620,6 +623,7 @@ void main() {
         );
     final state = AppState(secrets: MemoryStore(), build: const BuildConfig(env: AppEnv.placeholder))
       ..pushSupported = push
+      ..notificationStatus = permission
       ..accounts = [account('a', 'Acme'), account('b', 'Self-hosted')]
       ..polledAccounts = polled;
     addTearDown(state.dispose);
@@ -659,5 +663,33 @@ void main() {
     await settings(tester, push: true);
     expect(find.text(en.alertsIosPushFooter), findsOneWidget);
     expect(find.text(en.alertsPushFooter), findsNothing);
+  });
+
+  // Settings > Notifications: no switch of the app's own; a status line and
+  // the way to the system's settings (the Mac names System Settings).
+  on('iOS: notifications are a status line and Open Settings, no switch', TargetPlatform.iOS, (tester) async {
+    await settings(tester, push: true);
+    expect(find.text(en.notificationsOn), findsOneWidget);
+    expect(find.text(en.openSettings), findsOneWidget);
+    expect(find.byType(Switch), findsNothing);
+  });
+
+  on('Android: blocked in the system settings says so', TargetPlatform.android, (tester) async {
+    await settings(tester, push: true, permission: 'denied');
+    expect(find.text(en.notificationsOff), findsOneWidget);
+    expect(find.text(en.notificationsOffHint), findsOneWidget);
+    expect(find.text(en.openSettings), findsOneWidget);
+    expect(find.byType(Switch), findsNothing);
+  });
+
+  on('macOS: Open System Settings; never asked offers to allow', TargetPlatform.macOS, (tester) async {
+    await settings(tester, push: false);
+    expect(find.text(en.notificationsOn), findsOneWidget);
+    expect(find.text(en.macOpenSystemSettings), findsOneWidget);
+    expect(find.text(en.openSettings), findsNothing);
+    await settings(tester, push: false, permission: 'undetermined');
+    expect(find.text(en.notificationsNotAllowedYet), findsOneWidget);
+    expect(find.text(en.notificationsAllow), findsOneWidget);
+    expect(find.text(en.macOpenSystemSettings), findsNothing);
   });
 }

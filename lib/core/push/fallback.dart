@@ -35,16 +35,15 @@ bool pollsFor({required bool pushSupported, required PushDelivery delivery}) =>
     !pushSupported || delivery != PushDelivery.on;
 
 /// The accounts the background check covers: none unless this is Android with
-/// notifications on and allowed; then each whose server can't push here.
+/// notifications allowed; then each whose server can't push here.
 List<Account> fallbackAccounts(
   Iterable<Account> accounts, {
   required bool android,
-  required bool alertsOn,
   required bool permitted,
   required bool pushSupported,
   required PushDelivery Function(String accountId) delivery,
 }) {
-  if (!android || !alertsOn || !permitted) return const [];
+  if (!android || !permitted) return const [];
   return [
     for (final a in accounts)
       if (pollsFor(pushSupported: pushSupported, delivery: delivery(a.id))) a,
@@ -367,7 +366,7 @@ Future<void> postPollNotice(Notice n, String orgId, int badge) {
 
 /// The headless check (`backgroundPoll` in lib/main.dart, started by
 /// `BackgroundPoll.kt` when the app is not running): reads the accounts, the
-/// notifications switch and the push registrations as the app left them,
+/// notification permission and the push registrations as the app left them,
 /// decides again which accounts need it, and checks those with their stored
 /// tokens (refreshed and rotated as the app does, written back to the
 /// Keystore). The app does not start reading tokens until this ends.
@@ -376,7 +375,6 @@ Future<void> runHeadlessPoll({SecretStore? secrets}) async {
     final store = secrets ?? KeychainStore();
     final accountStore = AccountStore(store);
     final accounts = await accountStore.load();
-    final alerts = await accountStore.alertsEnabled();
     final permitted = await Native.notificationStatus() == 'granted';
     final pushSupported = await Native.pushSupported();
     final tokens = TokenStore(store);
@@ -397,7 +395,6 @@ Future<void> runHeadlessPoll({SecretStore? secrets}) async {
     final polled = fallbackAccounts(
       accounts,
       android: true,
-      alertsOn: alerts,
       permitted: permitted,
       pushSupported: pushSupported,
       delivery: (id) => push.recordOf(id)?.delivery ?? PushDelivery.unknown,
