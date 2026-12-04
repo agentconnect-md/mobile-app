@@ -111,8 +111,10 @@ class OpenTarget {
     if (j is! Map) return null;
     final push = j['push'];
     if (push is Map) return fromPush(push);
-    final kind = j['kind'], id = j['id'];
-    return kind is String && id is String ? OpenTarget(kind, id) : null;
+    final kind = j['kind'], id = j['id'], org = j['orgId'];
+    return kind is String && id is String
+        ? OpenTarget(kind, id, orgId: org is String && org.isNotEmpty ? org : null)
+        : null;
   }
 
   /// A tapped push: its data fields (all strings on Android). The design's
@@ -175,6 +177,13 @@ class Native {
       if (call.method == 'pushReceived') _pushes.add(null);
       if (call.method == 'windowFront' && call.arguments is bool) {
         windowFront.value = call.arguments as bool;
+      }
+      // Android: a background check is due while the app's engine runs.
+      if (call.method == 'backgroundPoll') {
+        try {
+          await onBackgroundPoll?.call();
+        } catch (_) {}
+        return true;
       }
       // 'staleCallback': a fallback callback with no sign-in waiting; ignored.
       return null;
@@ -358,10 +367,28 @@ class Native {
         'body': body,
         'kind': target.kind,
         'target': target.id,
+        // Android: the organization to switch to when it is tapped.
+        'org': ?target.orgId,
         'group': group,
         // Android: the count a launcher that shows one puts on the icon.
         'badge': badge,
       });
+
+  // --- Background checks (Android, where server push can't be used; see
+  // `lib/core/push/fallback.dart`). Elsewhere these do nothing.
+
+  /// Runs a background check in this isolate: set by the app while it runs.
+  static Future<void> Function()? onBackgroundPoll;
+
+  /// Schedules ([on]) or cancels the periodic background check.
+  static Future<void> setBackgroundPoll(bool on) => _try<void>('pollSchedule', {'on': on});
+
+  /// Completes once no background check runs beside the app (it may be
+  /// refreshing tokens), so the app's own refresh never races it.
+  static Future<void> backgroundPollIdle() => _try<Object?>('pollIdle');
+
+  /// The headless check is over: the native side ends its engine.
+  static Future<void> backgroundPollDone() => _try<void>('pollDone');
 
   /// Removes delivered notifications by id.
   static Future<void> clearNotifications(List<String> ids) => _try<void>('notifyClear', ids);

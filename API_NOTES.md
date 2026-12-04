@@ -242,3 +242,30 @@ What the app relies on:
   two places to change.
 - Tags: `conv:<sessionId>`. Session ids are UUIDs, so the design's short `conv~…` form (for APNs's 64-byte collapse
   id) does not come up; the app computes it (`conversationTags`) only to drop a push for the conversation in front.
+
+## Background checks where push can't be used (Android, built 2026-12-04; not yet run on a device)
+Owner decision 2026-12-04: FCM stays primary; an account it can't serve is checked periodically. Client side only:
+no new server route.
+- **Which accounts**: Android, notifications on and allowed, and the push client inert on this phone (no Google
+  Play services, a build without Firebase: no token, so no registration) or the account's
+  `PUT …/me/push-devices/…` not answering `delivery: on` (`off`, an older server, no answer yet). Accounts that
+  answered `on` are not checked. Decided in the app (launch, resume, a registration answer, the switch, sign-in
+  and sign-out) and again at the start of every check, from what is stored.
+- **Requests per check and account** (all GETs): My chats as Home reads it
+  (`/orgs/{org}/sessions?platform=webchat&triggeredBy=<userId>&tasks=exclude&limit=50`, the rows' `unread`), the
+  pending approval requests as the Approvals screen reads them (`/sessions?view=flat&activityState=awaiting_permission`
+  then each agent's or web chat's `permission-requests`), and `/orgs/{org}/me/attention` for the count. A server
+  without push answers `/me/attention` with zeros, so the lists decide what is news and the badge is the larger
+  of the two counts.
+- **What is kept**: per account, the session ids of the My chats that were unread and the ids of the pending
+  requests at the last reading, in preferences (`poll.ledger.v1.<accountId>`). No titles, names or text. The
+  app's live lists update the same record, so neither announces what the other already did.
+- **Tokens**: the stored grant, refreshed with the rotation rules above and written back before use. One isolate
+  at a time: while the app's engine runs the check runs in it; otherwise the headless one does, and an app
+  started meanwhile waits (`pollIdle`, at most 30 s) before reading its tokens.
+- **401** after the refresh (revoked, expired, superseded): the account is marked stopped and nothing is shown;
+  the app clears the mark on its next start and handles the ended sign-in itself. A 5xx or no network: nothing
+  changes, the next check tries again.
+- Whether an organization hides conversation titles from push is not exposed to the app, so a check's
+  notification names the conversation exactly as the app's own local ones do.
+

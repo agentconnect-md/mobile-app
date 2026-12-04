@@ -239,9 +239,23 @@
   "remove": "Remove",
   "notifications": "Notifications",
   "alertsFooter": "A notification when an agent replies in a web chat you started, a conversation starts waiting for you, an approval request arrives, or an agent goes offline. They come while AgentConnect is open or for a few minutes after you leave it; nothing arrives after that (there is no push yet). The app icon counts your unread chats and the approval requests waiting. A notification names the agent and the conversation, never message text.",
-  "alertsPushFooter": "A notification when an agent replies in a web chat you started, a conversation waits for your approval, or an agent goes offline. Where your organization's server sends notifications, they arrive even when AgentConnect is closed and go away once you read the chat anywhere; otherwise they come while the app is open or for a few minutes after you leave it. A notification names the agent and the conversation, never message text.",
+  "alertsPushFooter": "A notification when an agent replies in a web chat you started, a conversation waits for your approval, or an agent goes offline. Where your organization's server sends notifications, they arrive even when AgentConnect is closed and go away once you read the chat anywhere; otherwise AgentConnect checks for them about every 15 minutes while it is closed. A notification names the agent and the conversation, never message text.",
   "@alertsPushFooter": {
     "description": "Settings > Notifications footer on a phone that can receive server push (Android with Firebase)."
+  },
+  "alertsPollFooter": "A notification when an agent replies in a web chat you started, a conversation waits for your approval, or an agent goes offline. Real-time push isn't available on this phone, so while AgentConnect is closed it checks for replies and approval requests about every 15 minutes; a check can come later while the phone is idle or saving battery. A notification goes away on a later check once you read the chat anywhere, and names the agent and the conversation, never message text.",
+  "@alertsPollFooter": {
+    "description": "Settings > Notifications footer on an Android phone without server push (no Google Play services, or a build without Firebase): the app checks in the background instead."
+  },
+  "alertsPollNote": "Real-time push isn't available for {orgs}. AgentConnect checks there about every 15 minutes while it is closed; a check can come later while the phone is idle or saving battery.",
+  "@alertsPollNote": {
+    "description": "Settings > Notifications, under the footer on Android: organizations whose server does not send push, checked in the background instead.",
+    "placeholders": {
+      "orgs": {
+        "type": "String",
+        "example": "Acme, Beta Labs"
+      }
+    }
   },
   "alertsDeniedTitle": "Notifications are turned off for AgentConnect",
   "alertsDeniedBody": "Allow them in the system settings for AgentConnect, then turn this on again.",

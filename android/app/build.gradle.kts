@@ -160,4 +160,6 @@ dependencies {
     implementation("androidx.browser:browser:1.8.0")
     // Server push. Inert without google-services.json (Firebase is then not set up).
     implementation("com.google.firebase:firebase-messaging:26.0.1")
+    // Background checks where push can't be used (BackgroundPoll.kt): periodic, kept across reboots.
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
 }

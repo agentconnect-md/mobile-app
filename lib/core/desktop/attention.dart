@@ -153,7 +153,7 @@ enum NoticeKind {
 
 /// One thing worth a notification.
 class Notice {
-  const Notice({required this.kind, required this.agentName, this.title, this.sessionId, this.agentId});
+  const Notice({required this.kind, required this.agentName, this.title, this.sessionId, this.agentId, this.approvalId});
   final NoticeKind kind;
   final String agentName;
 
@@ -165,6 +165,9 @@ class Notice {
 
   /// The agent to open, for [NoticeKind.agentOffline].
   final String? agentId;
+
+  /// The approval request announced, for [NoticeKind.approval].
+  final String? approvalId;
 
   /// One notification per conversation or agent: a later one about the same
   /// conversation replaces the earlier one.
@@ -267,6 +270,7 @@ class AttentionWatcher {
             agentName: a.agentName.isNotEmpty ? a.agentName : (c?.agentName ?? ''),
             title: a.title ?? c?.title,
             sessionId: key,
+            approvalId: a.id,
           ));
         }
       } else {

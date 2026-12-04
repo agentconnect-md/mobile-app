@@ -1,12 +1,8 @@
 package com.yulong.agentconnect
 
 import android.Manifest
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -14,9 +10,6 @@ import android.os.Looper
 import android.provider.Settings
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.app.ActivityCompat
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -40,6 +33,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onDestroy() {
         if (channel != null) Push.toDart = null
+        if (channel != null && BackgroundPoll.foreground === channel) BackgroundPoll.foreground = null
         super.onDestroy()
     }
 
@@ -110,10 +104,10 @@ class MainActivity : FlutterFragmentActivity() {
                     if (id == null || title == null) {
                         result.error("FAILED", "bad arguments", null)
                     } else {
-                        post(
-                            id, title, call.argument<String>("body") ?: "",
+                        Notices.post(
+                            this, id, title, call.argument<String>("body") ?: "",
                             call.argument<String>("kind") ?: "", call.argument<String>("target") ?: "",
-                            call.argument<Int>("badge") ?: 0,
+                            call.argument<Int>("badge") ?: 0, call.argument<String>("org"),
                         )
                         result.success(null)
                     }
@@ -149,6 +143,12 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 // No launcher API for a count: it rides on the next notification (setNumber).
                 "notifyBadge" -> result.success(null)
+                // Background checks where server push can't be used (BackgroundPoll.kt).
+                "pollSchedule" -> {
+                    BackgroundPoll.schedule(this, call.argument<Boolean>("on") ?: false)
+                    result.success(null)
+                }
+                "pollIdle" -> BackgroundPoll.whenIdle(result)
                 "notifySettings" -> {
                     openNotificationSettings()
                     result.success(null)
@@ -161,6 +161,7 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
         Push.toDart = { method, args -> channel?.invokeMethod(method, args) }
+        BackgroundPoll.foreground = ch
         if (Push.available(this)) Push.ensureChannels(this)
         initialOpen = openTarget(intent)
         initialLink = consoleLink(intent)
@@ -251,13 +252,7 @@ class MainActivity : FlutterFragmentActivity() {
     // states of the organization while the app runs) and posts it here. They carry
     // the agent's name and the conversation's title only. Server push is in Push.kt.
 
-    private fun notificationsAllowed(): Boolean {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) return false
-        return NotificationManagerCompat.from(this).areNotificationsEnabled()
-    }
+    private fun notificationsAllowed(): Boolean = Notices.allowed(this)
 
     private fun askedForNotifications(): Boolean =
         getPreferences(MODE_PRIVATE).getBoolean(ASKED_KEY, false)
@@ -281,42 +276,6 @@ class MainActivity : FlutterFragmentActivity() {
         val r = permissionResult ?: return
         permissionResult = null
         r.success(notificationsAllowed())
-    }
-
-    private fun post(id: String, title: String, body: String, kind: String, target: String, badge: Int) {
-        if (!notificationsAllowed()) return
-        val manager = NotificationManagerCompat.from(this)
-        if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel(
-                CHANNEL_ID, getString(R.string.ac_notification_channel), NotificationManager.IMPORTANCE_HIGH
-            )
-            manager.createNotificationChannel(channel)
-        }
-        val open = Intent(this, MainActivity::class.java).apply {
-            action = OPEN_ACTION
-            putExtra(EXTRA_KIND, kind)
-            putExtra(EXTRA_TARGET, target)
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val tap = PendingIntent.getActivity(
-            this, id.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setContentIntent(tap)
-            .setAutoCancel(true)
-            .setNumber(badge)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .build()
-        try {
-            // One per conversation (the tag): a later one, local or pushed, replaces it.
-            manager.notify(id, Push.NOTIFICATION_ID, notification)
-        } catch (e: SecurityException) {
-            // The permission was taken back meanwhile.
-        }
     }
 
     /** This app's page in the system settings, where camera access is switched back on. */
@@ -360,19 +319,16 @@ class MainActivity : FlutterFragmentActivity() {
             intent.removeExtra(Push.EXTRA_PUSH)
             return if (data.isEmpty()) null else mapOf("push" to data)
         }
-        if (intent.action != OPEN_ACTION) return null
-        val kind = intent.getStringExtra(EXTRA_KIND) ?: return null
-        val target = intent.getStringExtra(EXTRA_TARGET) ?: return null
+        if (intent.action != Notices.OPEN_ACTION) return null
+        val kind = intent.getStringExtra(Notices.EXTRA_KIND) ?: return null
+        val target = intent.getStringExtra(Notices.EXTRA_TARGET) ?: return null
+        val org = intent.getStringExtra(Notices.EXTRA_ORG)
         intent.action = null
-        return mapOf("kind" to kind, "id" to target)
+        return if (org.isNullOrEmpty()) mapOf("kind" to kind, "id" to target) else mapOf("kind" to kind, "id" to target, "orgId" to org)
     }
 
     companion object {
-        private const val CHANNEL_ID = "conversations"
         private const val PERMISSION_REQUEST = 4201
         private const val ASKED_KEY = "notificationsAsked"
-        private const val OPEN_ACTION = "com.yulong.agentconnect.OPEN_NOTIFICATION"
-        private const val EXTRA_KIND = "acOpenKind"
-        private const val EXTRA_TARGET = "acOpenTarget"
     }
 }

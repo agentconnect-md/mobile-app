@@ -17,8 +17,14 @@ import 'attention.dart';
 /// requests of its own). The Mac keeps it going while the window is closed;
 /// a phone only while the app runs (see `AppState`).
 class Presence {
-  Presence({required this.alertsOn, this.menuBar = false, bool Function()? pushDirect, this.localBadgeChanged})
-      : pushDirect = pushDirect ?? _never;
+  Presence({
+    required this.alertsOn,
+    this.menuBar = false,
+    bool Function()? pushDirect,
+    this.localBadgeChanged,
+    this.alreadyNotified,
+    this.seen,
+  }) : pushDirect = pushDirect ?? _never;
 
   static bool _never() => false;
 
@@ -46,6 +52,14 @@ class Presence {
   }
 
   int? _localBadge;
+
+  /// Android's background check announced this already (the open
+  /// organization is on the polling fallback): not posted again.
+  final bool Function(Notice n)? alreadyNotified;
+
+  /// Each state the live lists reach, after its notices were posted: the
+  /// background check starts from what the app has already seen.
+  final void Function(AttentionState state)? seen;
 
   /// The Mac: draw the menu bar item.
   final bool menuBar;
@@ -93,13 +107,7 @@ class Presence {
 
   bool _sampleShown = false;
 
-  static AppLocalizations _strings() {
-    try {
-      return lookupAppLocalizations(PlatformDispatcher.instance.locale);
-    } catch (_) {
-      return lookupAppLocalizations(const Locale('en'));
-    }
-  }
+  static AppLocalizations _strings() => noticeStrings();
 
   void _changed() {
     final l = _strings();
@@ -131,9 +139,12 @@ class Presence {
     if (alertsOn()) {
       final pushed = pushDirect();
       for (final n in notices) {
-        if (!(pushed && coveredByPush(n.kind))) _post(l, n);
+        if (pushed && coveredByPush(n.kind)) continue;
+        if (alreadyNotified?.call(n) ?? false) continue;
+        _post(l, n);
       }
     }
+    seen?.call(state);
     // Read here or on the web: its notification goes.
     if (_watcher.cleared.isNotEmpty) {
       final conversations = state.conversations ?? const <WatchedConversation>[];
@@ -164,7 +175,7 @@ class Presence {
       id: n.id,
       title: title,
       body: body,
-      target: n.sessionId != null ? OpenTarget('conversation', n.sessionId!) : OpenTarget('agent', n.agentId ?? ''),
+      target: noticeTarget(n),
       group: n.id,
       badge: _badge ?? 0,
     );
@@ -177,6 +188,22 @@ class Presence {
     _reads?.removeListener(_changed);
   }
 }
+
+/// The app's strings in the system's language (also where no widget is
+/// built: the Mac's menu bar, a background check).
+AppLocalizations noticeStrings() {
+  try {
+    return lookupAppLocalizations(PlatformDispatcher.instance.locale);
+  } catch (_) {
+    return lookupAppLocalizations(const Locale('en'));
+  }
+}
+
+/// What tapping [n] opens; [orgId] when it may be about an organization that
+/// is not the open one.
+OpenTarget noticeTarget(Notice n, {String? orgId}) => n.sessionId != null
+    ? OpenTarget('conversation', n.sessionId!, orgId: orgId)
+    : OpenTarget('agent', n.agentId ?? '', orgId: orgId);
 
 /// The kinds a server push announces (design §2.1: `reply` for a My chat
 /// turning unread, `approval` for a session awaiting the member, which covers

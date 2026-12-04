@@ -1,7 +1,9 @@
 import 'package:agentconnect/core/api/models.dart';
 import 'package:agentconnect/core/api/workspace.dart';
+import 'package:agentconnect/core/auth/account.dart';
 import 'package:agentconnect/core/auth/app_state.dart';
 import 'package:agentconnect/core/auth/native.dart';
+import 'package:agentconnect/core/auth/oauth_session.dart';
 import 'package:agentconnect/core/auth/token_store.dart';
 import 'package:agentconnect/features/desktop/desktop_nav.dart';
 import 'package:agentconnect/features/desktop/desktop_shell.dart';
@@ -9,6 +11,7 @@ import 'package:agentconnect/features/desktop/session_panel.dart';
 import 'package:agentconnect/features/sessions/session_header_bar.dart';
 import 'package:agentconnect/features/sessions/session_tile.dart';
 import 'package:agentconnect/features/sessions/workspace_sheet.dart';
+import 'package:agentconnect/features/settings/settings_screen.dart';
 import 'package:agentconnect/features/signin/signin_screen.dart';
 import 'package:agentconnect/l10n/app_localizations.dart';
 import 'package:agentconnect/ui/adaptive.dart';
@@ -21,6 +24,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// iOS follows the Human Interface Guidelines; Android keeps the Material look.
 void main() {
@@ -599,5 +603,55 @@ void main() {
     await signIn(tester);
     expect(find.text('Sign in with browser'), findsOneWidget);
     expect(find.text('Sign in with QR code'), findsNothing);
+  });
+
+  // Settings > Notifications: Android checks in the background where server
+  // push can't be used, and says so; iOS has no such checks.
+  Future<void> settings(WidgetTester tester, {required bool push, List<String> polled = const []}) async {
+    SharedPreferences.setMockInitialValues({});
+    Account account(String id, String org) => Account(
+          id: id,
+          apiBase: 'https://api.example.test/v1',
+          auth: const AuthInfo(issuer: 'https://auth.example.test', tokenEndpoint: 'https://auth.example.test/t', clientId: 'c'),
+          orgId: org,
+          orgName: org,
+          userId: 'u1',
+          userName: 'Ana',
+        );
+    final state = AppState(secrets: MemoryStore(), build: const BuildConfig(env: AppEnv.placeholder))
+      ..pushSupported = push
+      ..accounts = [account('a', 'Acme'), account('b', 'Self-hosted')]
+      ..polledAccounts = polled;
+    addTearDown(state.dispose);
+    await tester.pumpWidget(AppScope(
+      state: state,
+      child: MaterialApp(
+        theme: buildTheme(Brightness.light),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const SettingsScreen(),
+      ),
+    ));
+  }
+
+  final en = lookupAppLocalizations(const Locale('en'));
+
+  on('Android without a push client: Settings says the app checks about every 15 minutes', TargetPlatform.android,
+      (tester) async {
+    await settings(tester, push: false, polled: ['a', 'b']);
+    expect(find.text(en.alertsPollFooter), findsOneWidget);
+    expect(find.text(en.alertsFooter), findsNothing);
+  });
+
+  on('Android with push: Settings names the organizations checked instead', TargetPlatform.android, (tester) async {
+    await settings(tester, push: true, polled: ['b']);
+    expect(find.text(en.alertsPushFooter), findsOneWidget);
+    expect(find.text(en.alertsPollNote('Self-hosted')), findsOneWidget);
+  });
+
+  on('iOS: Settings describes no background checks', TargetPlatform.iOS, (tester) async {
+    await settings(tester, push: false);
+    expect(find.text(en.alertsFooter), findsOneWidget);
+    expect(find.text(en.alertsPollFooter), findsNothing);
   });
 }

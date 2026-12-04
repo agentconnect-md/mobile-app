@@ -73,10 +73,27 @@ class SettingsScreen extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
             child: Text(
-              isMacOS ? l.macAlertsFooter : (app.pushSupported ? l.alertsPushFooter : l.alertsFooter),
+              isMacOS
+                  ? l.macAlertsFooter
+                  : app.pushSupported
+                      ? l.alertsPushFooter
+                      // Android without a push client: checks in the background instead.
+                      : (isAndroid ? l.alertsPollFooter : l.alertsFooter),
               style: TextStyle(color: p.secondary, fontSize: 13),
             ),
           ),
+          // Android: organizations whose server can't push here are checked in the background.
+          if (app.pushSupported && app.polledAccounts.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+              child: Text(
+                l.alertsPollNote([
+                  for (final a in app.accounts)
+                    if (app.polledAccounts.contains(a.id)) a.orgName.isEmpty ? l.appName : a.orgName,
+                ].join(', ')),
+                style: TextStyle(color: p.secondary, fontSize: 13),
+              ),
+            ),
           // Packages for testers only (xcconfig `AC_DEBUG_MENU`).
           if (app.debugMenu) ...[
             SectionLabel(l.developer),
