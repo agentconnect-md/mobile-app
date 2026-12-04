@@ -83,6 +83,7 @@ class FakeWebViewWidget extends PlatformWebViewWidget {
 
 class FakeHostDriver extends ArtifactHostDriver {
   bool isSupported = true;
+  final previewed = <String>[];
   HostAttachFailure? failure;
   final attached = <({String origin, String hostPath})>[];
   int detached = 0;
@@ -90,7 +91,7 @@ class FakeHostDriver extends ArtifactHostDriver {
   ArtifactHostHandler? handler;
 
   @override
-  bool get supported => isSupported;
+  Future<bool> supported() async => isSupported;
 
   @override
   Future<HostAttachFailure?> attach(
@@ -113,4 +114,9 @@ class FakeHostDriver extends ArtifactHostDriver {
   Future<Directory?> handOffDir() async => null;
   @override
   Future<bool> openWith(File file, String mediaType) async => false;
+  @override
+  Future<bool> quickLook(File file, {String? title}) async {
+    previewed.add(file.path);
+    return true;
+  }
 }

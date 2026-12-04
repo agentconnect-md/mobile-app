@@ -43,11 +43,19 @@ class ArtifactBody extends StatelessWidget {
     required this.onDownload,
     required this.onOpenInBrowser,
     this.title = '',
+    this.onSystemPreview,
+    this.onOpenPage,
   });
   final ArtifactRevision revision;
   final ArtifactFiles files;
   final VoidCallback onDownload;
   final VoidCallback onOpenInBrowser;
+
+  /// iOS and the Mac: QuickLook for an Office document or spreadsheet.
+  final VoidCallback? onSystemPreview;
+
+  /// A page where this build has no web view: the browser inside the app (Safari View Controller on iOS).
+  final VoidCallback? onOpenPage;
 
   /// The artifact's title, which the host page shows as its document title.
   final String title;
@@ -74,6 +82,8 @@ class ArtifactBody extends StatelessWidget {
             entry: entry,
             onDownload: revision.files.length == 1 ? onDownload : null,
             onOpenInBrowser: onOpenInBrowser,
+            onSystemPreview: onSystemPreview,
+            onOpenPage: onOpenPage ?? onOpenInBrowser,
           ),
         ),
       ArtifactRender.other => _Placeholder(
@@ -90,7 +100,7 @@ class ArtifactBody extends StatelessWidget {
 
 /// Why a page or Office file is not shown in the app.
 enum WebFallback {
-  /// This platform or build has no artifact web view.
+  /// This build has no artifact web view (iOS built with `AC_ARTIFACT_WEB_HOST = browser`).
   unsupported,
 
   /// The console advertises no host page this app speaks (an older or newer console).
@@ -102,7 +112,7 @@ enum WebFallback {
 
 /// Where a web entry shows: the host page on the open account's console, or the reason it can't.
 Future<({Uri? page, WebFallback? fallback})> webHostPlan(AppState app) async {
-  if (!ArtifactHostDriver.instance.supported) return (page: null, fallback: WebFallback.unsupported);
+  if (!await ArtifactHostDriver.instance.supported()) return (page: null, fallback: WebFallback.unsupported);
   final origin = consoleOrigin(app);
   if (origin == null) return (page: null, fallback: WebFallback.noConsole);
   final page = artifactHostPage(origin, await ArtifactsAvailability.mobileHost(app.client));
@@ -118,6 +128,8 @@ class _WebBody extends StatefulWidget {
     required this.entry,
     required this.onDownload,
     required this.onOpenInBrowser,
+    required this.onSystemPreview,
+    required this.onOpenPage,
   });
   final ArtifactRevision revision;
   final ArtifactFiles files;
@@ -125,6 +137,8 @@ class _WebBody extends StatefulWidget {
   final ArtifactFile entry;
   final VoidCallback? onDownload;
   final VoidCallback onOpenInBrowser;
+  final VoidCallback? onSystemPreview;
+  final VoidCallback onOpenPage;
   @override
   State<_WebBody> createState() => _WebBodyState();
 }
@@ -156,6 +170,7 @@ class _WebBodyState extends State<_WebBody> {
             files: widget.files,
             onOpenInBrowser: widget.onOpenInBrowser,
             onDownload: widget.onDownload,
+            onSystemPreview: widget.onSystemPreview,
           );
         }
         final (title, body) = switch (plan.fallback!) {
@@ -163,13 +178,19 @@ class _WebBodyState extends State<_WebBody> {
           WebFallback.console => (l.artifactHostConsoleTitle, l.artifactHostConsoleBody),
           WebFallback.noConsole => (l.artifactHostConsoleTitle, l.artifactNoConsole),
         };
+        // Where this build has no web view, Office files go to the system preview first and pages to the browser
+        // inside the app.
+        final preview = plan.fallback == WebFallback.unsupported ? widget.onSystemPreview : null;
+        final download = widget.onDownload == null ? null : (l.artifactDownload, widget.onDownload!);
         return _Placeholder(
           icon: artifactKindIcon(widget.revision.summary.kind),
           title: title,
           body: body,
           entry: widget.entry,
-          primary: (l.artifactOpenInBrowser, widget.onOpenInBrowser),
-          secondary: widget.onDownload == null ? null : (l.artifactDownload, widget.onDownload!),
+          primary: preview != null
+              ? (l.artifactSystemPreview, preview)
+              : (l.artifactOpenInBrowser, plan.fallback == WebFallback.unsupported ? widget.onOpenPage : widget.onOpenInBrowser),
+          secondary: preview != null ? (l.artifactOpenInBrowser, widget.onOpenInBrowser) : download,
         );
       },
     );

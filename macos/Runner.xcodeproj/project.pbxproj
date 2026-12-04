@@ -33,6 +33,7 @@
 		AC0000012F00000000000001 /* NativeBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0000022F00000000000001 /* NativeBridge.swift */; };
 		AC0000012F00000000000002 /* StatusItemController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0000022F00000000000002 /* StatusItemController.swift */; };
 		AC0000012F00000000000003 /* Notifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0000022F00000000000003 /* Notifier.swift */; };
+		AC0000012F00000000000010 /* ArtifactHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0000022F00000000000010 /* ArtifactHost.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -94,6 +95,7 @@
 		AC0000022F00000000000001 /* NativeBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBridge.swift; sourceTree = "<group>"; };
 		AC0000022F00000000000002 /* StatusItemController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusItemController.swift; sourceTree = "<group>"; };
 		AC0000022F00000000000003 /* Notifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifier.swift; sourceTree = "<group>"; };
+		AC0000022F00000000000010 /* ArtifactHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactHost.swift; sourceTree = "<group>"; };
 		B3F5F1695C95DDDEA4553680 /* Pods-RunnerTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release.xcconfig"; sourceTree = "<group>"; };
 		C101494025B22F4F83DACCD0 /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -188,6 +190,7 @@
 				33CC10F02044A3C60003C045 /* AppDelegate.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				AC0000022F00000000000003 /* Notifier.swift */,
+				AC0000022F00000000000010 /* ArtifactHost.swift */,
 				AC0000022F00000000000002 /* StatusItemController.swift */,
 				AC0000022F00000000000001 /* NativeBridge.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
@@ -458,6 +461,7 @@
 			files = (
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				AC0000012F00000000000003 /* Notifier.swift in Sources */,
+				AC0000012F00000000000010 /* ArtifactHost.swift in Sources */,
 				AC0000012F00000000000002 /* StatusItemController.swift in Sources */,
 				AC0000012F00000000000001 /* NativeBridge.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,

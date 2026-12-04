@@ -4,13 +4,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
+import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
 import '../../ui/platform.dart';
 
 // The native half of the artifact web view (agentconnect `mobile-artifacts.md` §4.3), channel
-// `agentconnect/artifact-host`: Android `ArtifactHost.kt`. Native injects the bridge into the host page's main frame
-// only (never `addJavascriptInterface` or webview_flutter's JavaScript channels, which reach every frame), checks
-// each message's frame and origin again, and hands it to Dart; Dart's answer goes back as the reply.
+// `agentconnect/artifact-host`: Android `ArtifactHost.kt`, iOS and macOS `ArtifactHost.swift`. Native injects the
+// bridge (never `addJavascriptInterface` or webview_flutter's JavaScript channels, which reach every frame), checks
+// each message's frame and origin, and hands it to Dart; Dart's answer goes back as the reply.
 
 /// How one attached web view's messages reach Dart.
 abstract class ArtifactHostHandler {
@@ -37,8 +38,8 @@ enum HostAttachFailure {
 abstract class ArtifactHostDriver {
   static ArtifactHostDriver instance = MethodChannelArtifactHost();
 
-  /// Whether this platform shows artifacts in the web view at all.
-  bool get supported;
+  /// Whether this platform (and, on iOS, this build: `AC_ARTIFACT_WEB_HOST`) shows artifacts in the web view.
+  Future<bool> supported();
 
   /// Injects the bridge for [origin] into [controller]'s web view and applies the §4.3 settings natively; null on
   /// success. Must run before the host page loads.
@@ -60,6 +61,9 @@ abstract class ArtifactHostDriver {
 
   /// Android: opens [file] (inside [handOffDir]) with an app the person picks; false when it could not.
   Future<bool> openWith(File file, String mediaType);
+
+  /// iOS and the Mac: shows [file] in QuickLook, completing when the preview closes; false when it could not.
+  Future<bool> quickLook(File file, {String? title});
 }
 
 class MethodChannelArtifactHost extends ArtifactHostDriver {
@@ -67,12 +71,26 @@ class MethodChannelArtifactHost extends ArtifactHostDriver {
   final Map<int, ArtifactHostHandler> _handlers = {};
   bool _wired = false;
 
+  bool? _supported;
+
   @override
-  bool get supported => isAndroid;
+  Future<bool> supported() async {
+    final known = _supported;
+    if (known != null) return known;
+    if (isAndroid || isMacOS) return true;
+    if (!isIOS) return false;
+    // The iOS path is one build decision (Info.plist `ACArtifactWebHost`).
+    try {
+      return _supported = await _ch.invokeMethod<String>('mode') != 'browser';
+    } catch (_) {
+      return false;
+    }
+  }
 
   static int? _id(WebViewController c) {
     final p = c.platform;
     if (p is AndroidWebViewController) return p.webViewIdentifier;
+    if (p is WebKitWebViewController) return p.webViewIdentifier;
     return null;
   }
 
@@ -99,7 +117,7 @@ class MethodChannelArtifactHost extends ArtifactHostDriver {
     required String hostPath,
     required ArtifactHostHandler handler,
   }) async {
-    if (!supported) return HostAttachFailure.unsupported;
+    if (!await supported()) return HostAttachFailure.unsupported;
     final id = _id(controller);
     if (id == null) return HostAttachFailure.unsupported;
     if (!_wired) {
@@ -138,7 +156,7 @@ class MethodChannelArtifactHost extends ArtifactHostDriver {
 
   @override
   Future<void> clearData() async {
-    if (!supported) return;
+    if (!isAndroid && !isApple) return;
     try {
       await _ch.invokeMethod<void>('clearData');
     } catch (_) {}
@@ -160,6 +178,16 @@ class MethodChannelArtifactHost extends ArtifactHostDriver {
     if (!isAndroid) return false;
     try {
       return await _ch.invokeMethod<bool>('openWith', {'path': file.path, 'mediaType': mediaType}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> quickLook(File file, {String? title}) async {
+    if (!isApple) return false;
+    try {
+      return await _ch.invokeMethod<bool>('quickLook', {'path': file.path, 'title': ?title}) ?? false;
     } catch (_) {
       return false;
     }
