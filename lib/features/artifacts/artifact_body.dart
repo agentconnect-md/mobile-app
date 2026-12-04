@@ -11,6 +11,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api/artifacts.dart';
+import '../../core/artifacts/cellular.dart';
 import '../../core/artifacts/files.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/adaptive.dart';
@@ -51,8 +52,8 @@ class ArtifactBody extends StatelessWidget {
       ArtifactRender.markdown => _TextBody(files: files, revision: revision, entry: entry, markdown: true),
       ArtifactRender.text || ArtifactRender.csv => _TextBody(files: files, revision: revision, entry: entry),
       ArtifactRender.svg => _TextBody(files: files, revision: revision, entry: entry, svg: true),
-      ArtifactRender.image => _ImageBody(files: files, entry: entry),
-      ArtifactRender.pdf => _PdfBody(files: files, entry: entry),
+      ArtifactRender.image => _CellularGate(entry: entry, child: () => _ImageBody(files: files, entry: entry)),
+      ArtifactRender.pdf => _CellularGate(entry: entry, child: () => _PdfBody(files: files, entry: entry)),
       ArtifactRender.web => _Placeholder(
           icon: artifactKindIcon(s.kind),
           title: l.artifactInBrowserTitle,
@@ -514,6 +515,42 @@ class _PdfBodyState extends State<_PdfBody> {
           return const Center(child: Spinner());
         },
       ),
+    );
+  }
+}
+
+/// A large entry (20 MB or more) on a cellular network asks before it loads, unless turned off in Settings.
+class _CellularGate extends StatefulWidget {
+  const _CellularGate({required this.entry, required this.child});
+  final ArtifactFile entry;
+  final Widget Function() child;
+  @override
+  State<_CellularGate> createState() => _CellularGateState();
+}
+
+class _CellularGateState extends State<_CellularGate> {
+  bool? _ask;
+
+  @override
+  void initState() {
+    super.initState();
+    CellularAsk.shouldAsk(widget.entry.bytes).then((v) {
+      if (mounted) setState(() => _ask = v);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final ask = _ask;
+    if (ask == null) return const Center(child: Spinner());
+    if (!ask) return widget.child();
+    return StateView(
+      icon: artifactKindIcon(artifactKind(widget.entry.mediaType, widget.entry.path)),
+      title: l.artifactCellularTitle(formatBytes(widget.entry.bytes)),
+      body: l.artifactCellularBody,
+      actionLabel: l.artifactCellularLoad,
+      onAction: () => setState(() => _ask = false),
     );
   }
 }

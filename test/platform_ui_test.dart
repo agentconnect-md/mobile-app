@@ -378,7 +378,8 @@ void main() {
     expect(nav.panel.main, same(nav.sessionsDetail!.navKey));
     expect(nav.panel.tab, PanelTab.sessions);
     nav.panel.publish(const PanelWorkspace(ref: WorkspaceRef(agentId: 'a1', agentName: 'deploy-bot'), tasks: []));
-    expect(nav.panel.tabs, PanelTab.values);
+    // Artifacts only where the deployment offers them, for a session.
+    expect(nav.panel.tabs, [PanelTab.sessions, PanelTab.files, PanelTab.git, PanelTab.tasks]);
     nav.panel.select(PanelTab.git);
     // A coordinator opens on its tasks, unless the person already picked a tab.
     nav.showConversation(conversation);
