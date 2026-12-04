@@ -11,6 +11,7 @@ import '../../ui/format.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../approvals/approval_card.dart';
+import '../artifacts/artifacts_page.dart';
 import '../chat/agent_picker.dart';
 import '../nav.dart';
 import '../schedules/schedule_detail_screen.dart';
@@ -307,6 +308,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(l.degradedBanner, style: TextStyle(color: p.paused, fontSize: 13)),
                   ),
+                // Phones reach the Artifacts page from here; the Mac has it in the sidebar (Q5).
+                if (!isMacOS) ArtifactsEnabled(builder: (_) => const RecentArtifacts()),
                 if (data?.schedules != null) ...[
                   SectionHeader(l.schedulesTitle,
                       action: l.all, onAction: () => push(context, const SchedulesScreen())),

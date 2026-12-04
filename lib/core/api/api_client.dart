@@ -690,6 +690,26 @@ class ApiClient {
     return f;
   }
 
+  /// The organization's artifacts the caller can view, most recently updated first (`listArtifacts`), each with its
+  /// kind, whether it is shared and what the caller may do. A `type` filter may return a short page, even an empty
+  /// one, that still names a [ArtifactPage.nextCursor].
+  Future<ArtifactPage> artifacts(String org, {ArtifactFilters filters = const ArtifactFilters(), String? cursor, int limit = 25}) async =>
+      ArtifactPage.fromJson(await request('GET', '/orgs/$org/artifacts',
+          query: {'limit': '$limit', 'cursor': cursor, ...filters.query}));
+
+  /// Renames an artifact or moves its audience between `private` and `org`; answers the artifact. 403
+  /// `ARTIFACT_UPDATE_FORBIDDEN`, 409 `ARTIFACT_AUDIENCE_FIXED` or `ARTIFACT_CHANGED`.
+  Future<Artifact> updateArtifact(String org, String artifactId, {String? title, String? audience}) async {
+    final a = Artifact.fromJson(await request('PATCH', '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}',
+        body: {'title': ?title, 'audience': ?audience}));
+    if (a == null) throw BadResponseException();
+    return a;
+  }
+
+  /// Deletes an artifact, every revision and every link, for good. 403 `ARTIFACT_DELETE_FORBIDDEN`.
+  Future<void> deleteArtifact(String org, String artifactId) =>
+      request('DELETE', '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}');
+
   String _shares(String org, String artifactId) => '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}/shares';
 
   /// An artifact's links: its `latest` link and each revision's, live or off, then the live legacy ones. 404 when the

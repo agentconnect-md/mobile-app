@@ -12,7 +12,9 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   default) are the web chats the signed-in member started (`GET /sessions` with `platform=webchat` and
   `triggeredBy=<member>`, tasks left out, the newest 50); All is the organization's recent conversations. The
   choice is kept on the device (`shared_preferences`). Either way unread conversations come first within what was
-  loaded, with a dot (see **Read and unread**).
+  loaded, with a dot (see **Read and unread**). Phones also show **Recent artifacts** (the three last updated, and
+  All for the Artifacts page) where the deployment offers artifacts and there are any; the Mac has Artifacts in its
+  sidebar instead.
 - **Approvals** (shield in the header, "All" on Home): Pending · N / Decided. Cards show agent, age, a "Join"
   tag for join requests, the server's secret-masked request in a code box, the conversation link and the
   server's options as given (reject, always, once). "Always allow" asks for Face ID / passcode first.
@@ -196,6 +198,15 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   signed through `/artifact-shares/file` (pinned to the revision read; a latest link that moved on reads the link
   again), and pages and Office files use the same host page and bridge, whose `sign` answers only that revision's
   manifest paths. Code: `lib/core/artifacts/share_open.dart`, `lib/features/artifacts/shared_artifact_viewer.dart`.
+- **Artifacts page** (`mobile-artifacts.md` §5.1, §5.2; artifacts.md §11.5; `GET /artifacts`): every artifact the
+  account can view, most recently updated first, from Home's Recent artifacts and a session's All artifacts on a
+  phone, or the Mac's sidebar (the list on the left, the viewer on the right). Filters: Organization | Mine, a type
+  (All types, Page, Document, …) and Publicly shared, each read from the CP. A row shows the title, type, agent,
+  update time, size and, in words, whether it has a public link or is shared with members. Its actions (the ⋯
+  button, a long press, a right-click on the Mac) are Open, Share, Rename, Change who can see it (Private or
+  everyone in the organization; existing links stay on) and Delete (confirmed), as the row's `permissions` allow
+  and only with write access. A view-only sign-in gets Open alone and the view-only notice. An audience copied
+  from a channel or an editors session can't change, and the menu says so. Code: `lib/features/artifacts/artifacts_page.dart`.
 - **Artifact web view** (`mobile-artifacts.md` §4.2, §4.3; Android, iOS, the Mac): a `webview_flutter` view whose only top level is
   the console's host page (`runtime-config` `artifacts.mobileHost`: its path and bridge version; nothing loads when
   the console advertises none, or a version other than 1, or the account's console isn't known: the browser
@@ -349,7 +360,7 @@ Build and run: `flutter build macos --debug`, then open `build/macos/Build/Produ
 (or `flutter run -d macos`).
 
 - **Window**: a sidebar (Home with the count of approval requests waiting, Agents, Sessions with the count of
-  unread chats of yours, Infra; at the bottom
+  unread chats of yours, Artifacts where the deployment offers them, Infra; at the bottom
   appearance, Settings) in place of the tab bar. Agents is a list with the chosen agent
   beside it. Sessions is laid out as the web console's session page: the whole list until a conversation is
   chosen, then the conversation on the left and a **side panel** on the right (`lib/features/desktop/session_panel.dart`)
@@ -752,7 +763,8 @@ the app sends the server about reading is session ids (`PUT /sessions/read-state
 as ids and a timestamp.
 
 ## Known limitations
-- Artifacts: the Artifacts page, rename, delete, Edit with agent and Fork are later phases. Universal links and App
+- Artifacts: Edit with agent and Fork are a later phase, and the Artifacts page has no per-agent filter and no
+  owners' public-links review (both on the web console). Universal links and App
   Links for `/<org>/artifacts/<id>` and `/share/<token>` reach the app only once each console's
   `apple-app-site-association` and `assetlinks.json` list those paths. Viewing and sharing have been tested against
   fake servers only, not on a device.

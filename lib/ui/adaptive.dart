@@ -77,6 +77,66 @@ Future<bool?> confirmDialog(
   );
 }
 
+/// Asks for one line of text (a new name); returns it trimmed, or null when cancelled or left as it was. iOS: a
+/// system alert with a text field. Elsewhere: the Material dialog.
+Future<String?> textPromptDialog(
+  BuildContext context, {
+  required String title,
+  required String initial,
+  required String cancel,
+  required String confirm,
+  String? label,
+  int maxLength = 200,
+}) async {
+  final ctl = TextEditingController(text: initial)
+    ..selection = TextSelection(baseOffset: 0, extentOffset: initial.length);
+  void done(BuildContext c) {
+    final v = ctl.text.trim();
+    Navigator.pop(c, v.isEmpty || v == initial.trim() ? null : v);
+  }
+
+  // The controller is left to the garbage collector: the dialog still shows it while it animates out.
+  if (isIOS) {
+    return showCupertinoDialog<String>(
+      context: context,
+      builder: (c) => CupertinoAlertDialog(
+        title: Text(title),
+        content: Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: CupertinoTextField(
+            controller: ctl,
+            autofocus: true,
+            maxLength: maxLength,
+            placeholder: label,
+            onSubmitted: (_) => done(c),
+          ),
+        ),
+        actions: [
+          CupertinoDialogAction(onPressed: () => Navigator.pop(c), child: Text(cancel)),
+          CupertinoDialogAction(isDefaultAction: true, onPressed: () => done(c), child: Text(confirm)),
+        ],
+      ),
+    );
+  }
+  return showDialog<String>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(title),
+      content: TextField(
+        controller: ctl,
+        autofocus: true,
+        maxLength: maxLength,
+        decoration: InputDecoration(labelText: label),
+        onSubmitted: (_) => done(c),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c), child: Text(cancel)),
+        TextButton(onPressed: () => done(c), child: Text(confirm)),
+      ],
+    ),
+  );
+}
+
 /// One choice of [showActionMenu].
 class MenuAction<T> {
   const MenuAction(this.value, this.icon, this.label);
