@@ -1,3 +1,4 @@
+import 'api/artifact_shares.dart';
 import 'api/artifacts.dart';
 import 'auth/app_state.dart';
 import 'auth/native.dart';
@@ -80,3 +81,28 @@ Uri? artifactConsoleLink(AppState app, String slug, String artifactId, {int? rev
       'artifacts/$artifactId',
       query: revision == null ? null : {'revision': '$revision'},
     );
+
+/// A share link: `https://<console>/share/<token>` (`artifacts.md` §8.3).
+class ShareLink {
+  const ShareLink({required this.token, required this.uri});
+  final String token;
+
+  /// The link as given: its console, and the page the browser opens when the app can't.
+  final Uri uri;
+
+  /// The console that minted it, `https://host[:port]`.
+  Uri get origin => Uri(scheme: 'https', host: uri.host, port: uri.hasPort ? uri.port : null);
+}
+
+/// Parses a share link of this build's console (or of [hosts], the consoles accounts here came from); null otherwise.
+ShareLink? parseShareLink(String raw, AppEnv env, {Iterable<String> hosts = const []}) {
+  final u = Uri.tryParse(raw);
+  if (u == null || u.scheme != 'https') return null;
+  final host = u.host.toLowerCase();
+  if (host != env.callbackHost.toLowerCase() && !hosts.any((h) => h.toLowerCase() == host)) return null;
+  final segs = u.pathSegments.where((s) => s.isNotEmpty).toList();
+  if (segs.length != 2 || segs[0] != 'share') return null;
+  final token = shareTokenOf(segs[1]);
+  return token == null ? null : ShareLink(token: token, uri: u);
+}
+

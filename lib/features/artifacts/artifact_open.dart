@@ -23,7 +23,9 @@ import '../../ui/platform.dart';
 import '../files/file_kind.dart';
 import '../desktop/session_panel.dart';
 import '../nav.dart';
+import 'artifact_share_sheet.dart';
 import 'artifact_viewer.dart';
+import 'shared_artifact_viewer.dart';
 
 /// Opens an artifact's viewer: a page of its own (full screen on a phone, a panel over the window on the Mac).
 /// [revision] null opens the latest; [sessionId] is the session whose cards share what the viewer reads.
@@ -101,10 +103,11 @@ Future<void> openArtifactLink(BuildContext context, ArtifactLink link) async {
   await openArtifact(target, link.artifactId, revision: link.revision);
 }
 
-/// Opens [uri] in the app when it is an artifact link of a console here; false when it is not one.
+/// Opens [uri] in the app when it is an artifact link or a share link of a console here; false when it is neither.
 bool openIfArtifactLink(BuildContext context, Uri uri) {
   final app = AppScope.read(context);
   if (app.current == null) return false;
+  if (openIfShareLink(context, uri)) return true;
   final link = parseArtifactLink(uri.toString(), app.currentEnv, hosts: knownConsoleHosts(app));
   if (link == null || ArtifactsAvailability.known(app.client.apiBase) == false) return false;
   unawaited(openArtifactLink(context, link));
@@ -165,6 +168,23 @@ Future<void> downloadArtifact(BuildContext context, String artifactId, int revis
   }
   final entry = rev.entryFile;
   if (entry == null) return;
+  final files = ArtifactFiles(client: app.client, orgId: org, artifactId: artifactId, revision: revision);
+  try {
+    await downloadArtifactFile(context, files, entry, origin: origin);
+  } finally {
+    await files.dispose();
+  }
+}
+
+/// Downloads one file of [files]' revision to a temporary file and hands it to the system share sheet; the caller
+/// disposes [files], which deletes the copy.
+Future<void> downloadArtifactFile(BuildContext context, ArtifactFiles files, ArtifactFile entry, {Rect? origin}) async {
+  final l = AppLocalizations.of(context);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (origin == null) {
+    final box = context.findRenderObject() as RenderBox?;
+    origin = box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero) & box.size;
+  }
   if (await CellularAsk.shouldAsk(entry.bytes)) {
     if (!context.mounted) return;
     final ok = await confirmDialog(
@@ -177,7 +197,6 @@ Future<void> downloadArtifact(BuildContext context, String artifactId, int revis
     if (ok != true || !context.mounted) return;
   }
   if (!context.mounted) return;
-  final files = ArtifactFiles(client: app.client, orgId: org, artifactId: artifactId, revision: revision);
   try {
     final file = await _withProgress(context, (cancel) => files.download(entry.path, cancel: cancel));
     if (file == null) return;
@@ -185,31 +204,23 @@ Future<void> downloadArtifact(BuildContext context, String artifactId, int revis
       files: [XFile(file.path, mimeType: bareMediaType(entry.mediaType), name: artifactFileName(entry.path))],
       sharePositionOrigin: origin,
     ));
+    await files.discard(file);
   } on DownloadCancelled {
     // Stopped by the person.
   } catch (_) {
     messenger?.showSnackBar(SnackBar(content: Text(l.artifactDownloadFailed)));
-  } finally {
-    await files.dispose();
   }
 }
 
 /// Android (mobile-artifacts.md §4.6): hands a revision's entry to an app the person picks, after saying the file
 /// leaves the app. The copy lives in the hand-off folder and goes when [files] is disposed (the viewer closes).
-Future<void> openArtifactWithApp(BuildContext context, ArtifactFiles files) async {
-  final app = AppScope.read(context);
+Future<void> openArtifactWithApp(BuildContext context, ArtifactFiles files, {ArtifactFile? known}) async {
   final l = AppLocalizations.of(context);
   final messenger = ScaffoldMessenger.maybeOf(context);
   final driver = ArtifactHostDriver.instance;
-  final ArtifactRevision rev;
-  try {
-    rev = await app.client.artifactRevision(files.orgId, files.artifactId, files.revision);
-  } catch (_) {
-    messenger?.showSnackBar(SnackBar(content: Text(l.artifactDownloadFailed)));
-    return;
-  }
-  final entry = rev.entryFile;
-  if (entry == null || !context.mounted) return;
+  final found = known ?? await _entryOf(context, files);
+  if (found == null || !context.mounted) return;
+  final ArtifactFile entry = found;
   final ok = await confirmDialog(
     context,
     title: l.artifactOpenWithTitle,
@@ -247,19 +258,13 @@ Future<void> openArtifactWithApp(BuildContext context, ArtifactFiles files) asyn
 
 /// iOS and the Mac (mobile-artifacts.md §4.6): shows a revision's entry in QuickLook. The whole file is downloaded to a
 /// temporary file (complete file protection on iOS) and deleted when the preview closes.
-Future<void> openArtifactInSystemPreview(BuildContext context, ArtifactFiles files, {String? title}) async {
-  final app = AppScope.read(context);
+Future<void> openArtifactInSystemPreview(BuildContext context, ArtifactFiles files,
+    {String? title, ArtifactFile? known}) async {
   final l = AppLocalizations.of(context);
   final messenger = ScaffoldMessenger.maybeOf(context);
-  final ArtifactRevision rev;
-  try {
-    rev = await app.client.artifactRevision(files.orgId, files.artifactId, files.revision);
-  } catch (_) {
-    messenger?.showSnackBar(SnackBar(content: Text(l.artifactDownloadFailed)));
-    return;
-  }
-  final entry = rev.entryFile;
-  if (entry == null || !context.mounted) return;
+  final found = known ?? await _entryOf(context, files);
+  if (found == null || !context.mounted) return;
+  final ArtifactFile entry = found;
   if (await CellularAsk.shouldAsk(entry.bytes)) {
     if (!context.mounted) return;
     final go = await confirmDialog(
@@ -285,6 +290,21 @@ Future<void> openArtifactInSystemPreview(BuildContext context, ArtifactFiles fil
     messenger?.showSnackBar(SnackBar(content: Text(l.artifactDownloadFailed)));
   } finally {
     if (file != null) await files.discard(file);
+  }
+}
+
+/// The entry file of [files]' revision, read from the organization's routes; null (having said so) when it can't be.
+Future<ArtifactFile?> _entryOf(BuildContext context, ArtifactFiles files) async {
+  final app = AppScope.read(context);
+  final l = AppLocalizations.of(context);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final org = files.orgId;
+  try {
+    if (org == null) throw StateError('no organization');
+    return (await app.client.artifactRevision(org, files.artifactId, files.revision)).entryFile;
+  } catch (_) {
+    messenger?.showSnackBar(SnackBar(content: Text(l.artifactDownloadFailed)));
+    return null;
   }
 }
 
@@ -323,17 +343,24 @@ Future<File?> _withProgress(BuildContext context, Future<File> Function(Future<v
   }
 }
 
-/// A card's long-press menu (a right-click on the Mac): Download and Copy link.
-Future<void> showArtifactCardMenu(BuildContext context, ArtifactMarker marker, {required bool canDownload}) async {
+/// A card's long-press menu (a right-click on the Mac): Share (once [artifact] is read, with write access), Download
+/// and the console link.
+Future<void> showArtifactCardMenu(BuildContext context, ArtifactMarker marker,
+    {required bool canDownload, Artifact? artifact}) async {
   final l = AppLocalizations.of(context);
+  final canShare = canDownload && artifact != null && AppScope.read(context).canWrite;
   Haptics.medium();
   final pick = await showActionMenu<String>(context, cancel: l.cancel, actions: [
+    if (canShare) MenuAction('share', AppIcons.iosShare, l.artifactShare),
     if (canDownload) MenuAction('download', AppIcons.download, l.artifactDownload),
     MenuAction('copy', AppIcons.link, l.copyLink),
     MenuAction('browser', AppIcons.openInNew, l.artifactOpenInBrowser),
   ]);
   if (!context.mounted) return;
   switch (pick) {
+    case 'share' when artifact != null:
+      await showArtifactShareSheet(context,
+          artifact: artifact, revision: marker.revision, newest: marker.revision >= artifact.latestRevision);
     case 'download':
       await downloadArtifact(context, marker.artifactId, marker.revision);
     case 'copy':

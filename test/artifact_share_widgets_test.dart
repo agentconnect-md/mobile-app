@@ -1,0 +1,323 @@
+import 'package:agentconnect/core/api/api_client.dart';
+import 'package:agentconnect/core/api/artifacts.dart';
+import 'package:agentconnect/core/artifacts/cache.dart';
+import 'package:agentconnect/core/artifacts/share_open.dart';
+import 'package:agentconnect/core/auth/oauth_session.dart';
+import 'package:agentconnect/core/share_links.dart';
+import 'package:agentconnect/features/artifacts/artifact_open.dart';
+import 'package:agentconnect/features/artifacts/artifact_share_sheet.dart';
+import 'package:agentconnect/features/artifacts/artifact_viewer.dart';
+import 'package:agentconnect/features/artifacts/shared_artifact_viewer.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'artifact_fakes.dart';
+import 'artifact_share_test.dart' show shareJson, sharedJson;
+import 'artifacts_test.dart' show artifactJson, env, id;
+
+/// The artifact routes plus an artifact's links and the organization list (for the role).
+class _ShareApi extends FakeArtifactApi {
+  List<Map<String, Object?>> shares = [];
+  String role = 'member';
+  final calls = <({String method, String path, Object? body})>[];
+
+  @override
+  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+    calls.add((method: method, path: path, body: body));
+    if (path == '/orgs') {
+      return [
+        {'id': 'org', 'name': 'Org', 'slug': 'org', 'role': role},
+      ];
+    }
+    final base = '/orgs/org/artifacts/$id/shares';
+    if (path == base && method == 'GET') return {'shares': shares};
+    if (path == base && method == 'POST') {
+      final m = body! as Map;
+      final rev = m['revision'] as int?;
+      final s = shareJson('s-new', kind: rev == null ? 'latest' : 'revision', revision: rev, audience: m['audience'] as String);
+      shares = [s, ...shares];
+      return {...s, 'turnedOn': true};
+    }
+    if (path.startsWith('$base/') && method == 'PATCH') {
+      final shareId = path.substring(base.length + 1);
+      return shareJson(shareId, audience: (body! as Map)['audience'] as String);
+    }
+    return super.request(method, path, query: query, body: body);
+  }
+}
+
+class _App extends FakeArtifactApp {
+  _App(super.client, {this.writable = true});
+  final bool writable;
+  @override
+  bool get canWrite => writable;
+}
+
+Artifact _artifact({bool owner = false, Map<String, Object?>? permissions}) =>
+    Artifact.fromJson({...artifactJson(), 'viewerIsOwner': owner, 'permissions': ?permissions})!;
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    ArtifactCache.debugReset();
+    ShareOpener.debugReset();
+    ArtifactsAvailability.debugSet('https://example.test/v1', true);
+  });
+
+  Future<_ShareApi> sheet(WidgetTester tester, {Artifact? artifact, List<Map<String, Object?>> shares = const [],
+      String role = 'member', int revision = 3, bool newest = true}) async {
+    final api = _ShareApi()
+      ..shares = shares
+      ..role = role;
+    await tester.pumpWidget(wrapArtifactApp(
+      _App(api),
+      Scaffold(body: ArtifactShareSheet(artifact: artifact ?? _artifact(), revision: revision, newest: newest)),
+    ));
+    await tester.pumpAndSettle();
+    return api;
+  }
+
+  group('share sheet', () {
+    testWidgets('no link yet: the latest link, both audiences, and Share turns it on for the organization',
+        (tester) async {
+      final api = await sheet(tester, artifact: _artifact(owner: true));
+      expect(find.text('Latest revision link'), findsOneWidget);
+      expect(find.text("Use r3's own link instead"), findsOneWidget);
+      expect(find.text('Everyone in Org'), findsOneWidget);
+      expect(find.text('Anyone with the link'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Share'));
+      await tester.pumpAndSettle();
+      expect(api.calls.where((c) => c.method == 'POST').single.body, {'audience': 'org'});
+      expect(find.text('https://console.example.test/share/tok-s-new'), findsOneWidget);
+      expect(find.text('Copy'), findsOneWidget);
+      expect(find.text('Who can open it'), findsOneWidget);
+    });
+
+    testWidgets('choosing Anyone shows both warnings first, and shares publicly', (tester) async {
+      final api = await sheet(tester, artifact: _artifact(owner: true));
+      await tester.tap(find.text('Anyone with the link'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining("Copies already downloaded can't be recalled"), findsOneWidget);
+      expect(find.textContaining('will also see future revisions'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Share publicly'));
+      await tester.pumpAndSettle();
+      expect(api.calls.where((c) => c.method == 'POST').single.body, {'audience': 'public'});
+    });
+
+    testWidgets("a revision's own link warns about copies only", (tester) async {
+      final api = await sheet(tester, artifact: _artifact(owner: true));
+      await tester.tap(find.text("Use r3's own link instead"));
+      await tester.pumpAndSettle();
+      expect(find.text('Link to revision 3'), findsOneWidget);
+      await tester.tap(find.text('Anyone with the link'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('download this revision'), findsOneWidget);
+      expect(find.textContaining('future revisions'), findsNothing);
+      await tester.tap(find.widgetWithText(FilledButton, 'Share publicly'));
+      await tester.pumpAndSettle();
+      expect(api.calls.where((c) => c.method == 'POST').single.body, {'revision': 3, 'audience': 'public'});
+    });
+
+    testWidgets('a member who may not share publicly sees Anyone disabled, with the reason', (tester) async {
+      final api = await sheet(tester);
+      expect(find.text("Only the artifact's owner or an organization owner can share it with anyone."), findsOneWidget);
+      await tester.tap(find.text('Anyone with the link'));
+      await tester.pumpAndSettle();
+      expect(find.text('Share publicly'), findsNothing);
+      expect(find.textContaining("can't be recalled"), findsNothing);
+      expect(api.calls.any((c) => c.path == '/orgs'), isTrue, reason: 'no permissions: the role decides');
+    });
+
+    testWidgets('an organization owner may share publicly without owning the artifact', (tester) async {
+      await sheet(tester, role: 'owner');
+      expect(find.text('No sign-in needed.'), findsOneWidget);
+      expect(find.textContaining('Only the artifact'), findsNothing);
+    });
+
+    testWidgets("the CP's permissions decide over the role", (tester) async {
+      final api = await sheet(tester,
+          role: 'owner',
+          artifact: _artifact(permissions: {'rename': false, 'changeAudience': false, 'sharePublic': false, 'revokeShares': false}));
+      expect(find.textContaining('Only the artifact'), findsOneWidget);
+      expect(api.calls.any((c) => c.path == '/orgs'), isFalse);
+    });
+
+    testWidgets('a live link: address, copy, audience (locked for a member), meta, no reset', (tester) async {
+      final api = await sheet(tester, shares: [shareJson('s-1', enabledBy: 'u-9')]);
+      expect(find.text('https://console.example.test/share/tok-s-1'), findsOneWidget);
+      expect(find.text('Org members'), findsOneWidget);
+      expect(find.text('Anyone'), findsOneWidget);
+      expect(find.text("Only the artifact's owner or an organization owner can change who can open it."), findsOneWidget);
+      expect(find.textContaining('Turned on by Dana'), findsOneWidget);
+      expect(find.text('Reset link'), findsNothing);
+      expect(find.text('Turn off'), findsNothing);
+      await tester.tap(find.text('Anyone'));
+      await tester.pumpAndSettle();
+      expect(api.calls.where((c) => c.method == 'PATCH'), isEmpty);
+    });
+
+    testWidgets('the member who turned a link on may turn it off', (tester) async {
+      await sheet(tester, shares: [shareJson('s-1', enabledBy: 'me')]);
+      expect(find.text('Turn off'), findsOneWidget);
+      expect(find.text('Reset link'), findsNothing);
+    });
+
+    testWidgets('the owner switches a live link to Anyone after both warnings', (tester) async {
+      final api = await sheet(tester, artifact: _artifact(owner: true), shares: [shareJson('s-1')]);
+      expect(find.text('Reset link'), findsOneWidget);
+      expect(find.text('Turn off'), findsOneWidget);
+      await tester.tap(find.text('Anyone'));
+      await tester.pumpAndSettle();
+      expect(find.text('Make this link public?'), findsOneWidget);
+      expect(find.textContaining("can't be recalled"), findsOneWidget);
+      expect(find.textContaining('future revisions'), findsOneWidget);
+      await tester.tap(find.text('Make public'));
+      await tester.pumpAndSettle();
+      final patch = api.calls.where((c) => c.method == 'PATCH').single;
+      expect(patch.path, '/orgs/org/artifacts/$id/shares/s-1');
+      expect(patch.body, {'audience': 'public'});
+    });
+
+    testWidgets('other open links and older links are listed apart', (tester) async {
+      await sheet(tester, artifact: _artifact(owner: true), shares: [
+        shareJson('s-1'),
+        shareJson('s-2', kind: 'revision', revision: 2, audience: 'public'),
+        shareJson('s-old', kind: 'revision', revision: 1, legacy: true),
+      ]);
+      expect(find.text('Other open links (1)'), findsOneWidget);
+      expect(find.text('Revision 2 · Anyone with the link'), findsOneWidget);
+      expect(find.text('Older links (1)'), findsOneWidget);
+      expect(find.text('Revision 1 · Everyone in Org'), findsOneWidget);
+    });
+
+    testWidgets('an off link says sharing again brings back the same address', (tester) async {
+      await sheet(tester, artifact: _artifact(owner: true), shares: [shareJson('s-1', live: false)]);
+      expect(find.text('This link was shared before. Sharing it again brings back the same address.'), findsOneWidget);
+    });
+  });
+
+  group('viewer', () {
+    Future<void> openMore(WidgetTester tester, {required bool writable}) async {
+      await tester.pumpWidget(wrapArtifactApp(
+          _App(FakeArtifactApi(), writable: writable), const ArtifactViewer(artifactId: id, sessionId: 's-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('More offers Share with write access', (tester) async {
+      await openMore(tester, writable: true);
+      expect(find.text('Share'), findsOneWidget);
+      await tester.tap(find.text('Share'));
+      await tester.pumpAndSettle();
+      expect(find.text('Share “Q4 sales dashboard”'), findsOneWidget);
+    });
+
+    testWidgets('a view-only sign-in gets no Share', (tester) async {
+      await openMore(tester, writable: false);
+      expect(find.text('Share'), findsNothing);
+      expect(find.text('Copy link'), findsOneWidget);
+      expect(find.textContaining('View only.'), findsOneWidget);
+    });
+  });
+
+  testWidgets('a share link tapped in the app opens the share viewer, not the browser', (tester) async {
+    late BuildContext ctx;
+    await tester.pumpWidget(wrapArtifactApp(_App(FakeArtifactApi()), Builder(builder: (c) {
+      ctx = c;
+      return const Scaffold();
+    })));
+    expect(openIfArtifactLink(ctx, Uri.parse('https://console.example.test/share/tok')), isTrue);
+    expect(openIfArtifactLink(ctx, Uri.parse('https://elsewhere.example.test/share/tok')), isFalse);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(SharedArtifactViewer), findsOneWidget);
+  });
+
+  group('share viewer', () {
+    const link = 'https://console.example.test/share/tok';
+
+    Future<void> view(WidgetTester tester, ShareOpener opener) async {
+      await tester.pumpWidget(wrapArtifactApp(
+        _App(FakeArtifactApi()),
+        SharedArtifactViewer(link: parseShareLink(link, env)!, apiBase: 'https://example.test/v1', opener: opener),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('shows the artifact under the app-drawn banner, with no Fork or Edit', (tester) async {
+      final reader = _ShareReadApi(sharedJson(kind: 'revision', number: 2)
+        ..['revision'] = {
+          ...(sharedJson()['revision']! as Map<String, Object?>),
+          'number': 2,
+          'entry': 'report.bin',
+          'entryMediaType': 'application/octet-stream',
+          'manifest': {
+            'entry': 'report.bin',
+            'files': [
+              {'path': 'report.bin', 'sha256': 'x', 'bytes': 12, 'mediaType': 'application/octet-stream'},
+            ],
+          },
+        });
+      await view(tester, ShareOpener(anonymous: reader, accounts: const []));
+      expect(find.text('Q4 sales dashboard'), findsOneWidget);
+      expect(find.text('Revision 2'), findsOneWidget);
+      expect(find.text('User-generated content · Example Org'), findsOneWidget);
+      expect(find.textContaining('not by AgentConnect'), findsOneWidget);
+      expect(find.text('report.bin'), findsOneWidget);
+      expect(find.textContaining('Fork'), findsNothing);
+      expect(find.textContaining('Edit with'), findsNothing);
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      expect(find.text('Copy link'), findsOneWidget);
+      expect(find.text('Share'), findsNothing);
+      expect(find.textContaining('Fork'), findsNothing);
+      expect(reader.reads, 1);
+    });
+
+    testWidgets('an org link none of the accounts here belong to', (tester) async {
+      final anon = _ShareReadApi(null, status: 401);
+      final other = _ShareReadApi(null, status: 404, code: 'ARTIFACT_SHARE_MEMBERS_ONLY');
+      await view(tester, ShareOpener(anonymous: anon, accounts: [ShareReader(other, accountId: 'a-2')]));
+      expect(find.text('Members of that organization only'), findsOneWidget);
+      expect(find.text('Open in browser'), findsOneWidget);
+      expect(find.textContaining('User-generated content'), findsNothing);
+      expect(other.reads, 1);
+    });
+
+    testWidgets('a link turned off', (tester) async {
+      await view(tester,
+          ShareOpener(anonymous: _ShareReadApi(null, status: 410, code: 'ARTIFACT_SHARE_REVOKED'), accounts: const []));
+      expect(find.text('This link has been turned off'), findsOneWidget);
+    });
+  });
+}
+
+class _NoTokens implements TokenProvider {
+  @override
+  Future<String> accessToken() async => 'test';
+  @override
+  Future<bool> refreshAfter401(String rejected) async => false;
+  @override
+  bool get canWrite => true;
+}
+
+/// `POST /artifact-shares/read`, answered with [shared] or refused with [status].
+class _ShareReadApi extends ApiClient {
+  _ShareReadApi(this.shared, {this.status = 200, this.code}) : super('https://example.test/v1', _NoTokens());
+  final Map<String, Object?>? shared;
+  final int status;
+  final String? code;
+  int reads = 0;
+
+  @override
+  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+    if (path == '/artifact-shares/read') {
+      reads++;
+      if (status != 200) throw ApiException(status, code);
+      return shared;
+    }
+    throw ApiException(404);
+  }
+}
