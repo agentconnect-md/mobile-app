@@ -3,9 +3,9 @@
 // The application's name: the bundle is AgentConnect.app, as on iOS.
 PRODUCT_NAME = AgentConnect
 
-// The application's bundle identifier. The iOS app is md.agentconnect.app; whether
-// the Mac app moves to it too is not decided yet, so it stays as it was.
-PRODUCT_BUNDLE_IDENTIFIER = com.yulong.agentconnect
+// The application's bundle identifier: the same as the iOS app's, one App Store
+// record for both (owner decision 2026-12-04; it was com.yulong.agentconnect).
+PRODUCT_BUNDLE_IDENTIFIER = md.agentconnect.app
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 AgentConnect. All rights reserved.

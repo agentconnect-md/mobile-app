@@ -1,14 +1,19 @@
 name: TestFlight
 
-# Manual: builds the iOS app for App Store Connect on the team's Mac with
-# scripts/testflight.sh and, with "upload" ticked, sends it to TestFlight.
-# Signing and upload use an App Store Connect API key (Admin role) from the
+# Builds the iOS app for App Store Connect on the team's Mac with
+# scripts/testflight.sh and sends it to TestFlight: on every published GitHub
+# release tagged vX.Y.Z (version X.Y.Z), or by hand ("upload" unticked builds
+# and checks only; the version is pubspec.yaml's). The build number is the
+# hour, yyMMddHH (testflight.sh), so two uploads of one version need an hour
+# between them. Signing and upload use an App Store Connect API key (Admin role) from the
 # repository secrets APP_STORE_CONNECT_API_KEY_BASE64 (the .p8 file,
 # base64-encoded), APP_STORE_CONNECT_KEY_ID and APP_STORE_CONNECT_ISSUER_ID;
 # Xcode signs with a cloud-managed distribution certificate, so nothing is
 # installed in the Mac's keychain. The team is ios/Flutter/Signing.xcconfig's.
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       upload:
@@ -53,8 +58,21 @@ jobs:
             echo "AC_ASC_KEY_ID=$KEY_ID"
             echo "AC_ASC_ISSUER_ID=$ISSUER_ID"
           } >> "$GITHUB_ENV"
-      - name: Build, sign and check${{ inputs.upload && ', then upload' || '' }}
-        run: scripts/testflight.sh ${{ inputs.upload && '--upload' || '' }}
+      - name: Version
+        id: version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          [ -n "$TAG" ] || exit 0
+          v="${TAG#v}"
+          # App Store versions are numbers only: v1.2.3-rc1 uploads as 1.2.3.
+          v="$(printf '%s' "$v" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')"
+          [ -n "$v" ] || { echo "::error::Tag '$TAG' is not vX.Y.Z"; exit 1; }
+          echo "args=--build-name $v" >> "$GITHUB_OUTPUT"
+      - name: Build, sign and check${{ (github.event_name == 'release' || inputs.upload) && ', then upload' || '' }}
+        run: >-
+          scripts/testflight.sh ${{ steps.version.outputs.args }}
+          ${{ (github.event_name == 'release' || inputs.upload) && '--upload' || '' }}
       # The runner outlives the job: never leave the key behind.
       - name: Remove the API key
         if: always()

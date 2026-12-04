@@ -256,8 +256,7 @@ Locally with Flutter: `flutter pub get && flutter gen-l10n && flutter run` (iOS 
 Android is not a target: the sign-in bridge is iOS-only.
 
 ## macOS app
-The same code builds a Mac app (`macos/`, bundle id `com.yulong.agentconnect`, unchanged while the owner decides
-whether it moves to the iOS app's `md.agentconnect.app`; macOS 12 or later) with a desktop
+The same code builds a Mac app (`macos/`, bundle id `md.agentconnect.app` as on iOS, macOS 12 or later) with a desktop
 shell of its own. Every Mac-only choice is behind `isMacOS` (`lib/ui/platform.dart`); iOS and Android are unchanged.
 Build and run: `flutter build macos --debug`, then open `build/macos/Build/Products/Debug/AgentConnect.app`
 (or `flutter run -d macos`).
@@ -339,6 +338,10 @@ Build and run: `flutter build macos --debug`, then open `build/macos/Build/Produ
   app waits on its loading indicator until that is answered (the plugin reads the keychain on the main thread).
   So every update of an **unsigned** DMG asks each person for their password again. Builds signed with one
   Developer ID keep the same identity across updates and should not ask; that has not been tried yet.
+- **Bundle id** (2026-12-04): `md.agentconnect.app`, the iOS app's, so both can share one App Store record (owner
+  decision; Mac App Store distribution itself is not set up). Builds before were `com.yulong.agentconnect`: to macOS
+  that is another app, so the new one starts without the old one's sign-in (keychain items belong to the old
+  app) and preferences (its sandbox container), and the person signs in again. The old app can be deleted.
 - **Plugins on the Mac**: `flutter_secure_storage` (login keychain, as above), `shared_preferences`, `url_launcher`,
   `file_selector`, `pdfrx`, `share_plus` and `local_auth` (Touch ID or the account password before "always allow")
   have macOS implementations. Reduced: `image_picker` has no camera on the Mac (the attach menu leaves it out) and
@@ -394,10 +397,21 @@ hour as `yyMMddHH` (it must be higher than the last upload of that version).
   distribution certificate and uploads with the key. The script reads no password and never prints the key.
 - The team is `AC_IOS_TEAM_ID`, or `DEVELOPMENT_TEAM` (`46AQM38CPM` in `ios/Flutter/Signing.xcconfig`, which the
   git-ignored `ios/Flutter/Environment.local.xcconfig` may override).
-- **From GitHub**: the manual workflow **TestFlight** (`.github/workflows/testflight.yml`) runs the script with
-  `--upload` on the team's Mac, with the API key from the repository secrets `APP_STORE_CONNECT_API_KEY_BASE64`
-  (`base64 -i AuthKey_<id>.p8`), `APP_STORE_CONNECT_KEY_ID` and `APP_STORE_CONNECT_ISSUER_ID`; the key file is
-  written to the runner's temp directory and removed at the end. Untick "upload" to build and check only.
+- **From GitHub**: the workflow **TestFlight** (`.github/workflows/testflight.yml`) runs the script with `--upload`
+  on the team's Mac for every published release tagged `vX.Y.Z` (version `X.Y.Z`; a suffix such as `-rc1` is
+  dropped, as App Store versions are numbers only) and by hand ("Run workflow"; untick "upload" to build and check
+  only). Signing is automatic through an App Store Connect API key, so no certificate or profile is exported by
+  hand: Xcode creates the App Store profile and uses a cloud-managed distribution certificate. The job fails with a
+  message naming the secrets while any is missing. Repository secrets (Settings > Secrets and variables > Actions):
+  - `APP_STORE_CONNECT_API_KEY_BASE64`: the key's `.p8` file, base64-encoded (`base64 -i AuthKey_<KEYID>.p8`).
+  - `APP_STORE_CONNECT_KEY_ID`: the key's Key ID (10 characters, shown beside the key).
+  - `APP_STORE_CONNECT_ISSUER_ID`: the Issuer ID (a UUID, at the top of the keys page).
+
+  The key is a **Team key** made in App Store Connect > Users and Access > Integrations > App Store Connect API
+  with the **Admin** role (cloud-managed distribution certificates need Admin; App Manager cannot create them).
+  The team id is not a secret: `ios/Flutter/Signing.xcconfig`. The key file is written to the runner's temp
+  directory and removed at the end of the job; nothing prints it. The build number is the hour (`yyMMddHH`), so
+  a second upload of one version needs the next hour.
 - It builds whatever is checked out, for the environment in `ios/Flutter/Environment.xcconfig` (Test), and prints the
   commit, version, team and environment before it starts.
 - Before uploading it checks the IPA (bundle id, version, distribution signature, every entitlement of
