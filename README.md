@@ -165,14 +165,14 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   revision path are signed and shown, external images are not loaded), images (decoded downsampled), SVG
   (`flutter_svg`, source as the fallback), code, text, JSON and CSV (highlighted; the first 256 KiB by a Range
   request), PDF (`pdfrx` by range from the signed URL, signed again on failure: signatures last 30 minutes). HTML
-  pages (single and multi-file), Office documents and spreadsheets show in the **artifact web view** on Android (see
-  below); on iOS and the Mac they open in the browser for now. Other files show their name and size. Download streams the file to a temporary file, hands it to the system
+  pages (single and multi-file), Office documents and spreadsheets show in the **artifact web view** (see below).
+  Other files show their name and size. Download streams the file to a temporary file, hands it to the system
   share sheet and deletes it; a multi-file revision is downloaded in the browser. Nothing over 8 MiB is read into
   memory. On a cellular network an entry file of 20 MB or more asks before it loads or downloads
   (`connectivity_plus`); Settings → Artifacts → "Ask before large files on cellular" turns that off. Console artifact links (tapped in a message or Markdown, or opened as a link) open the viewer when that
   organization is signed in here, switching to it as a notification does; otherwise the browser. Code:
   `lib/core/api/artifacts.dart`, `lib/core/artifacts/`, `lib/features/artifacts/`.
-- **Artifact web view** (`mobile-artifacts.md` §4.2, §4.3; Android): a `webview_flutter` view whose only top level is
+- **Artifact web view** (`mobile-artifacts.md` §4.2, §4.3; Android, iOS, the Mac): a `webview_flutter` view whose only top level is
   the console's host page (`runtime-config` `artifacts.mobileHost`: its path and bridge version; nothing loads when
   the console advertises none, or a version other than 1, or the account's console isn't known: the browser
   instead). The page renders the console's own viewers; native feeds it over the bridge: `hello` → `open` (the
@@ -181,16 +181,27 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   fresh each time; anything else is refused), and the page's events (`path`, `viewer`, `fallback`, `rendered`,
   `failed`). The bridge is `window.acArtifactHost`, injected by `WebViewCompat.addWebMessageListener` for the
   console origin, so only that origin's frames have it; native also checks main frame and origin on every message
-  (`ArtifactHost.kt`). Never `addJavascriptInterface` or webview_flutter's JavaScript channels (they reach the
+  (`ArtifactHost.kt`). On iOS and the Mac it is `window.webkit.messageHandlers.acArtifactHost`, a
+  `WKScriptMessageHandlerWithReply` in the page world (`ArtifactHost.swift`): WebKit shows it to every frame, so a
+  message is answered only when `frameInfo.isMainFrame` and its `securityOrigin` is the console's, and refused
+  otherwise. The Mac passes `formFactor: desktop`. Never `addJavascriptInterface` or webview_flutter's JavaScript channels (they reach the
   artifact's frames). No token, cookie or header of the app enters the web view. Main-frame navigations off the host
   page, popups, downloads, file and geolocation access and every permission request are refused; certificate errors
   are never overridden; remote debugging is on only in debug builds. A renderer that dies is reported (the plugin's
   WebViewClient is wrapped to return true from `onRenderProcessGone`) and the viewer offers Reload. A fallback the
   page reports (a site shown as its entry page only, a file too large or without a preview, a failed load) is
-  explained above it with Open in browser and Download. Every touch goes to the page (`EagerGestureRecognizer`); a
+  explained above it with Open in browser and Download (and Open in system preview for Office files on iOS and the
+  Mac). Every touch goes to the page (`EagerGestureRecognizer`); a
   phone in landscape gets the screen with a slim Close / More rail instead of the bar. Office documents and
   spreadsheets also offer **Open with another app** in More: after a warning, the file is written to
   `cache/artifact-open` and handed over through a `FileProvider` read grant; it is deleted when the viewer closes.
+  On iOS and the Mac they offer **Open in system preview** instead: QuickLook on a temporary copy (complete file
+  protection on iOS), deleted when the preview closes. iOS takes its path from one build setting,
+  `AC_ARTIFACT_WEB_HOST` in `ios/Flutter/Environment.xcconfig` (Info.plist `ACArtifactWebHost`): `webview` (the
+  default) uses the host page, falling back at run time on the page's own `fallback` (`no-service-worker`,
+  `registration-failed`) with Open in browser; `browser` loads no web view, opens pages in Safari View Controller and
+  Office files in QuickLook first. `WKAppBoundDomains` is not declared. iOS media plays inline; host-page pinch zoom
+  is off so pinches reach the page; remote inspection (`isInspectable`) only in debug builds.
   Signing out of the last account deletes everything artifact pages stored (web storage, service workers, cookies,
   cache). Code: `lib/core/artifacts/web_host.dart` (the protocol), `web_host_native.dart` (the channel),
   `lib/features/artifacts/artifact_web_view.dart`.
@@ -706,11 +717,13 @@ the app sends the server about reading is session ids (`PUT /sessions/read-state
 as ids and a timestamp.
 
 ## Known limitations
-- Artifacts: on iOS and the Mac, HTML, Office documents and spreadsheets still open in the browser (the console's
-  page needs its own sign-in there); sharing, the Artifacts page, rename, delete, Edit with agent and Fork are later
-  phases. Universal links for `/<org>/artifacts/<id>` reach the app only once the associated-domain files list that
+- Artifacts: sharing, the Artifacts page, rename, delete, Edit with agent and Fork are later phases. Universal links for `/<org>/artifacts/<id>` reach the app only once the associated-domain files list that
   path. Viewing has been tested against fake servers only, not on a device.
-- Artifact web view (Android): the "Desktop layout" toggle (§4.7) is not offered: the host page lays the artifact
+- Artifact web view on iOS and the Mac: it uses WebKit's default website data store (webview_flutter can't hand it
+  a separate one), cleared when the last account signs out. Whether service workers run in WKWebView without
+  App-Bound Domains is not settled (agentconnect #4633 phase 0); until then the page's own fallback decides at run
+  time. A WebKit renderer that ends shows Reload.
+- Artifact web view: the "Desktop layout" toggle (§4.7) is not offered: the host page lays the artifact
   out at the view's width and has no scaled desktop layout yet. Android 7 (API 24–25) has no `onRenderProcessGone`,
   so a renderer crash there can still end the app (its renderer runs in the app's process). A WebView without
   `WEB_MESSAGE_LISTENER` (an outdated Android System WebView) gets no bridge and falls back to the browser.

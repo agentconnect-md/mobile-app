@@ -178,6 +178,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       if (n != null && rev != null)
         MenuAction('download', AppIcons.download, multi ? l.artifactDownloadInBrowser : l.artifactDownload),
       if (office && isAndroid && _files != null) MenuAction('openWith', AppIcons.northEast, l.artifactOpenWith),
+      if (office && isApple && _files != null) MenuAction('preview', AppIcons.visibilityOutlined, l.artifactSystemPreview),
       MenuAction('browser', AppIcons.openInNew, l.artifactOpenInBrowser),
       MenuAction('copy', AppIcons.link, l.copyLink),
       for (final x in widget.extraActions) MenuAction(x, x.icon, x.label),
@@ -193,6 +194,9 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       case 'openWith':
         final files = _files;
         if (files != null) await openArtifactWithApp(context, files);
+      case 'preview':
+        final files = _files;
+        if (files != null) await openArtifactInSystemPreview(context, files, title: a?.title);
       case ArtifactViewerAction x when n != null:
         x.run(context, n);
     }
@@ -361,6 +365,10 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
           files: files,
           onDownload: () => downloadArtifact(context, widget.artifactId, rev.summary.number),
           onOpenInBrowser: () => openArtifactInBrowser(context, widget.artifactId, revision: rev.summary.number),
+          onOpenPage: () => openArtifactInBrowser(context, widget.artifactId, revision: rev.summary.number, inApp: true),
+          onSystemPreview: isApple && officeFormat(rev.entryFile?.mediaType ?? '', rev.entry) != null
+              ? () => openArtifactInSystemPreview(context, files, title: _lookup.artifact?.title)
+              : null,
           title: _lookup.artifact?.title ?? widget.title ?? '',
         );
       },

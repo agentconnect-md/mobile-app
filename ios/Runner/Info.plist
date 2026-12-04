@@ -40,6 +40,8 @@
 	<string>$(AC_CALLBACK_HOST)</string>
 	<key>ACCallbackPath</key>
 	<string>$(AC_CALLBACK_PATH)</string>
+	<key>ACArtifactWebHost</key>
+	<string>$(AC_ARTIFACT_WEB_HOST)</string>
 	<key>ACHttpsCallback</key>
 	<string>$(AC_HTTPS_CALLBACK)</string>
 	<key>ACURLScheme</key>

@@ -31,5 +31,10 @@ AC_ALT_API_PATH = /v1
 AC_ALT_CALLBACK_HOST = app.agentconnect.md
 AC_ALT_URL_SCHEME = agentconnect
 
+// How iOS shows artifact pages and Office files: `webview` in the console's host page
+// inside the app (falling back at run time when the web view can't run it), `browser`
+// in Safari View Controller for pages and QuickLook for Office files.
+AC_ARTIFACT_WEB_HOST = webview
+
 // Optional local override (not committed), e.g. for a self-hosted server.
 #include? "Environment.local.xcconfig"

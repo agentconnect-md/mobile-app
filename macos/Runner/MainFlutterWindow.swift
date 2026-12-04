@@ -61,6 +61,9 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
     NativeBridge.register(with: flutterViewController.registrar(forPlugin: "AgentConnectNative"))
     NativeBridge.shared?.attach(window: self)
+    ArtifactHost.register(
+      with: flutterViewController.registrar(forPlugin: "AgentConnectArtifactHost"),
+      registry: flutterViewController)
 
     super.awakeFromNib()
   }

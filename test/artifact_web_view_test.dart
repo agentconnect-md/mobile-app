@@ -44,7 +44,12 @@ void main() {
     ..entryInSummary = true;
 
   Future<void> viewer(WidgetTester tester, FakeArtifactApi api, {String? console = _console, bool landscape = false}) async {
-    tester.view.physicalSize = landscape ? const Size(844, 390) : const Size(390, 844);
+    // The Mac's narrowest window is 760 pt wide.
+    tester.view.physicalSize = defaultTargetPlatform == TargetPlatform.macOS
+        ? const Size(1000, 760)
+        : landscape
+        ? const Size(844, 390)
+        : const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -153,11 +158,42 @@ void main() {
     }
   });
 
-  testWidgets('a platform without the web view keeps the browser', (tester) async {
+  testWidgets('a build without the web view opens pages in the browser', (tester) async {
     driver.isSupported = false;
     await viewer(tester, api());
-    expect(find.text('Opens in the browser for now'), findsOneWidget);
+    expect(find.text('Opens outside the app'), findsOneWidget);
+    expect(find.text('Open in browser'), findsOneWidget);
+    expect(find.text('Open in system preview'), findsNothing);
     expect(platform.controllers, isEmpty);
+  });
+
+  testWidgets('an iOS build without the web view shows Office files in the system preview first', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    driver.isSupported = false;
+    await viewer(tester, api(entry: 'deck.pptx', type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'));
+    final preview = find.widgetWithText(FilledButton, 'Open in system preview');
+    expect(preview, findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Open in browser'), findsOneWidget);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  for (final p in [TargetPlatform.iOS, TargetPlatform.macOS]) {
+    testWidgets('the host page gets the form factor of the device (${p.name})', (tester) async {
+      debugDefaultTargetPlatformOverride = p;
+      await viewer(tester, api());
+      expect(find.byType(ArtifactWebHost), findsOneWidget);
+      expect((await page({'v': 1, 'id': 'h1', 't': 'hello'}))!['formFactor'], p == TargetPlatform.macOS ? 'desktop' : 'phone');
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
+
+  testWidgets('on Apple platforms a fallback for an Office file offers the system preview', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    await viewer(tester, api(entry: 'report.docx', type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'));
+    await page({'v': 1, 't': 'fallback', 'reason': 'registration-failed'});
+    await tester.pump();
+    expect(find.descendant(of: find.byType(HostNoticeBar), matching: find.text('Open in system preview')), findsOneWidget);
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('Office documents use the host page; Markdown and PDF stay native', (tester) async {
@@ -170,15 +206,20 @@ void main() {
     expect(platform.controllers, hasLength(1));
   });
 
+  // The Mac shares the Apple branch; its menu's labels overflow only in the test font.
   for (final p in [TargetPlatform.android, TargetPlatform.iOS]) {
-    testWidgets('More offers Open with another app for Office files on Android only (${p.name})', (tester) async {
+    testWidgets('More offers another app on Android and the system preview on Apple, for Office files (${p.name})',
+        (tester) async {
       debugDefaultTargetPlatformOverride = p;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       driver.isSupported = false;
       await viewer(tester, api(entry: 'sheet.xlsx', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
       await tester.tap(find.byTooltip('More'));
       await tester.pumpAndSettle();
-      expect(find.text('Open with another app'), p == TargetPlatform.android ? findsOneWidget : findsNothing);
-      expect(find.text('Open in browser'), findsWidgets);
+      final android = p == TargetPlatform.android;
+      expect(find.text('Open with another app'), android ? findsOneWidget : findsNothing);
+      // On Apple platforms the body offers it too, where this build has no web view.
+      expect(find.text('Open in system preview'), android ? findsNothing : findsNWidgets(2));
       debugDefaultTargetPlatformOverride = null;
     });
   }
@@ -188,6 +229,7 @@ void main() {
     await tester.tap(find.byTooltip('More'));
     await tester.pumpAndSettle();
     expect(find.text('Open with another app'), findsNothing);
+    expect(find.text('Open in system preview'), findsNothing);
   });
 
   testWidgets('a page in landscape gets the screen, with Close and More beside it', (tester) async {
