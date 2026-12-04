@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../artifacts/artifact_open.dart';
+import '../artifacts/shared_artifact_viewer.dart';
 import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/auth/native.dart';
@@ -97,7 +98,7 @@ class _DesktopShellState extends State<DesktopShell> {
     if (mounted) AppScope.read(context).reads?.desktopShows(nav.reading, newChat: nav.readingNewChat);
   }
 
-  /// A console session link, or (debug builds) a `…://debug?…` command.
+  /// A console link (a session, an artifact, a share link), or (debug builds) a `…://debug?…` command.
   void _onLink(String raw) {
     if (!mounted) return;
     final app = AppScope.read(context);
@@ -108,7 +109,12 @@ class _DesktopShellState extends State<DesktopShell> {
       return;
     }
     final artifact = parseArtifactLink(raw, app.currentEnv, hosts: knownConsoleHosts(app));
-    if (artifact != null) openArtifactLink(context, artifact);
+    if (artifact != null) {
+      openArtifactLink(context, artifact);
+      return;
+    }
+    final share = parseShareLink(raw, app.currentEnv, hosts: shareLinkHosts(app));
+    if (share != null) openShareLink(context, share);
   }
 
   /// A row of the menu bar item's menu, or a notification.

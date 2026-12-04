@@ -367,10 +367,13 @@ class SourceGlyph extends StatelessWidget {
 
 /// iOS-style segmented control on a sunken track.
 class Segmented<T> extends StatelessWidget {
-  const Segmented({super.key, required this.items, required this.value, required this.onChanged});
+  const Segmented({super.key, required this.items, required this.value, required this.onChanged, this.disabled = const {}});
   final List<(T, String)> items;
   final T value;
   final ValueChanged<T> onChanged;
+
+  /// Segments shown dimmed and not offered; the caller says why beside the control.
+  final Set<T> disabled;
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -386,11 +389,14 @@ class Segmented<T> extends StatelessWidget {
             child: Semantics(
               selected: v == value,
               button: true,
+              enabled: !disabled.contains(v),
               child: GestureDetector(
-                onTap: () {
-                  if (v != value) Haptics.selection();
-                  onChanged(v);
-                },
+                onTap: disabled.contains(v)
+                    ? null
+                    : () {
+                        if (v != value) Haptics.selection();
+                        onChanged(v);
+                      },
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 150),
                   height: 36,
@@ -406,7 +412,7 @@ class Segmented<T> extends StatelessWidget {
                       style: TextStyle(
                           fontSize: 14,
                           fontWeight: v == value ? FontWeight.w600 : FontWeight.w500,
-                          color: v == value ? p.ink : p.secondary)),
+                          color: v == value ? p.ink : (disabled.contains(v) ? p.tertiary : p.secondary))),
                 ),
               ),
             ),

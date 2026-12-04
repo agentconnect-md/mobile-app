@@ -172,6 +172,30 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   (`connectivity_plus`); Settings → Artifacts → "Ask before large files on cellular" turns that off. Console artifact links (tapped in a message or Markdown, or opened as a link) open the viewer when that
   organization is signed in here, switching to it as a notification does; otherwise the browser. Code:
   `lib/core/api/artifacts.dart`, `lib/core/artifacts/`, `lib/features/artifacts/`.
+- **Sharing artifacts** (`mobile-artifacts.md` §5.1, phase 2; artifacts.md §6.3, §8.3): the viewer's More and a card's
+  long press offer **Share** with write access (a view-only sign-in gets none, and More says why with the app's
+  view-only notice). The share sheet gives the artifact's latest revision link while the newest revision shows, else
+  the shown revision's own link, and offers the other one. With no link on (or one turned off), it picks who can
+  open it (everyone in the organization, or anyone with the link) and Share turns it on; choosing anyone shows the
+  two warnings first (downloaded copies can't be recalled; a latest link shows every later revision as soon as it
+  is published). A live link shows its address with Copy and the system share sheet, who can open it (a switch to
+  anyone asks with both warnings), who turned it on, Reset link and Turn off (each confirmed), then the other open
+  links and the older links (turn off only). Anyone is disabled with the reason, and the audience is locked, unless
+  the artifact's owner or an organization owner is asking: the CP's `permissions` decide when it sends them, else
+  `viewerIsOwner` or the organization role (`GET /orgs`), as the console does. The member who last turned a link on
+  may turn it off; a legacy link has no reset. Code: `lib/core/api/artifact_shares.dart`,
+  `lib/features/artifacts/artifact_share_sheet.dart`.
+- **Share links** (`https://<console>/share/<token>`, tapped in a message or Markdown or opened as a universal link /
+  App Link) open the **share viewer** when the link's console is one the app knows (an account's, or a server the
+  app offers at sign-in); otherwise the browser. It reads the link with no credentials first, which a `public` link
+  answers; an `org` link refuses that, and each account signed in on that server tries in turn (the open one first),
+  moving on at `ARTIFACT_SHARE_MEMBERS_ONLY`; none: "Members of that organization only" with Open in browser.
+  Which reader worked is kept per token until the app quits. The viewer shows the title, "Latest revision (rN)" or
+  "Revision N", More (Download, Open in browser, Copy link) and a banner the app draws above the body, never inside
+  the web view: "User-generated content · <organization>". It has no revision menu, Share, Fork or Edit. Files are
+  signed through `/artifact-shares/file` (pinned to the revision read; a latest link that moved on reads the link
+  again), and pages and Office files use the same host page and bridge, whose `sign` answers only that revision's
+  manifest paths. Code: `lib/core/artifacts/share_open.dart`, `lib/features/artifacts/shared_artifact_viewer.dart`.
 - **Artifact web view** (`mobile-artifacts.md` §4.2, §4.3; Android, iOS, the Mac): a `webview_flutter` view whose only top level is
   the console's host page (`runtime-config` `artifacts.mobileHost`: its path and bridge version; nothing loads when
   the console advertises none, or a version other than 1, or the account's console isn't known: the browser
@@ -551,7 +575,10 @@ A production package gets its own xcconfig with the production hosts and `AC_URL
 - Associated Domains: `applinks:` and `webcredentials:` for `$(AC_CALLBACK_HOST)` and `$(AC_ALT_CALLBACK_HOST)`
   (both consoles). Each console's `apple-app-site-association` must list `46AQM38CPM.md.agentconnect.app`; until
   it does, iOS won't hand the https callback or console links to the app and the callback page's "Return to
-  AgentConnect" button is used instead.
+  AgentConnect" button is used instead. The paths the app takes are `/mobile/oauth/callback`, `/mobile/link`,
+  `/*/sessions/*`, `/*/artifacts/*` and `/share/*` (Android's App Link filters take the same ones, so each
+  console's `assetlinks.json` must name `md.agentconnect.app`). Those files are served by the hosted deployment,
+  not this repository. The Mac app has no Associated Domains: console links reach it only from inside the app.
 - Entitlements (`ios/Runner/Runner.entitlements`): `aps-environment` (`development`; `scripts/testflight.sh` sets
   `production` for TestFlight and checks the IPA has it), Time Sensitive Notifications, Associated Domains. Info.plist
   has the background mode `remote-notification` (for the clear pushes).
@@ -717,8 +744,10 @@ the app sends the server about reading is session ids (`PUT /sessions/read-state
 as ids and a timestamp.
 
 ## Known limitations
-- Artifacts: sharing, the Artifacts page, rename, delete, Edit with agent and Fork are later phases. Universal links for `/<org>/artifacts/<id>` reach the app only once the associated-domain files list that
-  path. Viewing has been tested against fake servers only, not on a device.
+- Artifacts: the Artifacts page, rename, delete, Edit with agent and Fork are later phases. Universal links and App
+  Links for `/<org>/artifacts/<id>` and `/share/<token>` reach the app only once each console's
+  `apple-app-site-association` and `assetlinks.json` list those paths. Viewing and sharing have been tested against
+  fake servers only, not on a device.
 - Artifact web view on iOS and the Mac: it uses WebKit's default website data store (webview_flutter can't hand it
   a separate one), cleared when the last account signs out. Whether service workers run in WKWebView without
   App-Bound Domains is not settled (agentconnect #4633 phase 0); until then the page's own fallback decides at run

@@ -9,6 +9,7 @@ import '../core/auth/qr_link.dart';
 import '../core/share_links.dart';
 import 'agents/agents_screen.dart';
 import 'artifacts/artifact_open.dart';
+import 'artifacts/shared_artifact_viewer.dart';
 import 'nav.dart';
 import 'home/home_screen.dart';
 import 'infra/infra_screen.dart';
@@ -29,7 +30,7 @@ class _HomeShellState extends State<HomeShell> {
   StreamSubscription<String>? _links;
   StreamSubscription<OpenTarget>? _opens;
 
-  /// A console session link (universal link): open that session.
+  /// A console link (universal link / App Link): a session, an artifact or a share link.
   void _onLink(String raw) {
     if (!mounted) return;
     final app = AppScope.read(context);
@@ -39,7 +40,12 @@ class _HomeShellState extends State<HomeShell> {
       return;
     }
     final artifact = parseArtifactLink(raw, app.currentEnv, hosts: knownConsoleHosts(app));
-    if (artifact != null) openArtifactLink(context, artifact);
+    if (artifact != null) {
+      openArtifactLink(context, artifact);
+      return;
+    }
+    final share = parseShareLink(raw, app.currentEnv, hosts: shareLinkHosts(app));
+    if (share != null) openShareLink(context, share);
   }
 
   /// A tapped notification: open that conversation (or agent). A server push

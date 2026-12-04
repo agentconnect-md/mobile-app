@@ -135,7 +135,8 @@ class _ArtifactCardState extends State<ArtifactCard> {
       ArtifactCardState.loading => (null, null),
     };
     final emphasized = state == ArtifactCardState.newer || state == ArtifactCardState.agedOut;
-    void menu() => showArtifactCardMenu(context, m, canDownload: state != ArtifactCardState.agedOut);
+    void menu() => showArtifactCardMenu(context, m,
+        canDownload: state != ArtifactCardState.agedOut, artifact: state == ArtifactCardState.failed ? null : a);
     return Semantics(
       button: usable,
       label: l.artifactCardLabel(title),

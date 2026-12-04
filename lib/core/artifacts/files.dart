@@ -124,20 +124,34 @@ class DownloadCancelled implements Exception {
 /// that meets a 403 signs again once and retries (signed URLs last 30 minutes).
 class ArtifactFiles {
   ArtifactFiles({
-    required this.client,
-    required this.orgId,
+    required ApiClient client,
+    required String this.orgId,
     required this.artifactId,
     required this.revision,
     SignedFetch? fetch,
     DateTime Function()? now,
-  }) : fetch = fetch ?? SignedFetch(),
+  }) : _signer = ((path) => client.artifactFileUrl(orgId, artifactId, revision, path)),
+       fetch = fetch ?? SignedFetch(),
        _now = now ?? DateTime.now;
 
-  final ApiClient client;
-  final String orgId;
+  /// A revision signed some other way: a share link's files go through `/artifact-shares/file`.
+  ArtifactFiles.signedBy(
+    Future<ArtifactFileUrl> Function(String path) signer, {
+    required this.artifactId,
+    required this.revision,
+    SignedFetch? fetch,
+    DateTime Function()? now,
+  }) : orgId = null,
+       _signer = signer,
+       fetch = fetch ?? SignedFetch(),
+       _now = now ?? DateTime.now;
+
+  /// The organization whose artifact routes sign these files; null for a share link's.
+  final String? orgId;
   final String artifactId;
   final int revision;
   final SignedFetch fetch;
+  final Future<ArtifactFileUrl> Function(String path) _signer;
   final DateTime Function() _now;
   final Map<String, ArtifactFileUrl> _signed = {};
   final List<Directory> _temps = [];
@@ -146,7 +160,7 @@ class ArtifactFiles {
   Future<ArtifactFileUrl> sign(String path, {bool fresh = false}) async {
     final have = _signed[path];
     if (!fresh && have != null && !have.stale(_now())) return have;
-    final f = await client.artifactFileUrl(orgId, artifactId, revision, path);
+    final f = await _signer(path);
     _signed[path] = f;
     return f;
   }

@@ -10,6 +10,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/api/artifacts.dart';
 import '../../core/artifacts/cache.dart';
 import '../../core/artifacts/cellular.dart';
@@ -45,11 +46,16 @@ class ArtifactBody extends StatelessWidget {
     this.title = '',
     this.onSystemPreview,
     this.onOpenPage,
+    this.hostPlan,
   });
   final ArtifactRevision revision;
   final ArtifactFiles files;
   final VoidCallback onDownload;
   final VoidCallback onOpenInBrowser;
+
+  /// Where a web entry shows; default the open account's console ([webHostPlan]). A share link's console is the
+  /// link's own.
+  final Future<WebHostPlan>? hostPlan;
 
   /// iOS and the Mac: QuickLook for an Office document or spreadsheet.
   final VoidCallback? onSystemPreview;
@@ -84,6 +90,7 @@ class ArtifactBody extends StatelessWidget {
             onOpenInBrowser: onOpenInBrowser,
             onSystemPreview: onSystemPreview,
             onOpenPage: onOpenPage ?? onOpenInBrowser,
+            hostPlan: hostPlan,
           ),
         ),
       ArtifactRender.other => _Placeholder(
@@ -110,12 +117,17 @@ enum WebFallback {
   noConsole,
 }
 
-/// Where a web entry shows: the host page on the open account's console, or the reason it can't.
-Future<({Uri? page, WebFallback? fallback})> webHostPlan(AppState app) async {
+/// Where a web entry shows: the host page, or the reason it can't.
+typedef WebHostPlan = ({Uri? page, WebFallback? fallback});
+
+/// The host page on the open account's console.
+Future<WebHostPlan> webHostPlan(AppState app) => webHostPlanFor(consoleOrigin(app), app.client);
+
+/// The host page on the console at [origin], as [client]'s server advertises it.
+Future<WebHostPlan> webHostPlanFor(Uri? origin, ApiClient client) async {
   if (!await ArtifactHostDriver.instance.supported()) return (page: null, fallback: WebFallback.unsupported);
-  final origin = consoleOrigin(app);
   if (origin == null) return (page: null, fallback: WebFallback.noConsole);
-  final page = artifactHostPage(origin, await ArtifactsAvailability.mobileHost(app.client));
+  final page = artifactHostPage(origin, await ArtifactsAvailability.mobileHost(client));
   return page == null ? (page: null, fallback: WebFallback.console) : (page: page, fallback: null);
 }
 
@@ -130,9 +142,11 @@ class _WebBody extends StatefulWidget {
     required this.onOpenInBrowser,
     required this.onSystemPreview,
     required this.onOpenPage,
+    this.hostPlan,
   });
   final ArtifactRevision revision;
   final ArtifactFiles files;
+  final Future<WebHostPlan>? hostPlan;
   final String title;
   final ArtifactFile entry;
   final VoidCallback? onDownload;
@@ -144,12 +158,12 @@ class _WebBody extends StatefulWidget {
 }
 
 class _WebBodyState extends State<_WebBody> {
-  Future<({Uri? page, WebFallback? fallback})>? _plan;
+  Future<WebHostPlan>? _plan;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _plan ??= webHostPlan(AppScope.read(context));
+    _plan ??= widget.hostPlan ?? webHostPlan(AppScope.read(context));
   }
 
   @override

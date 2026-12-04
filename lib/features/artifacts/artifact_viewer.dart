@@ -18,9 +18,10 @@ import '../../ui/widgets.dart';
 import 'artifact_body.dart';
 import 'artifact_card.dart';
 import 'artifact_open.dart';
+import 'artifact_share_sheet.dart';
 
 /// One artifact, one revision at a time (artifacts.md §11.3, §11.4): title and info line, a revision menu, More
-/// (Download, Open in browser, Copy link) and the notices about newer or aged-out revisions. The body renders
+/// (Share, Download, Open in browser, Copy link) and the notices about newer or aged-out revisions. The body renders
 /// natively where the app can (Markdown, images, SVG, text, PDF); pages and Office files open in the browser for now.
 class ArtifactViewer extends StatefulWidget {
   const ArtifactViewer({
@@ -174,7 +175,10 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     final multi = (rev?.fileCount ?? 1) > 1;
     // Office documents and spreadsheets can also go to another app on Android (§4.6), after a warning.
     final office = rev != null && rev.render == ArtifactRender.web && officeFormat(rev.entryMediaType, rev.entry) != null;
-    final pick = await showActionMenu<Object>(context, cancel: l.cancel, actions: [
+    final app = AppScope.read(context);
+    final pick = await showActionMenu<Object>(context, cancel: l.cancel, note: app.canWrite ? null : l.readOnlyGrant, actions: [
+      // Sharing writes: a view-only sign-in doesn't offer it, and the menu says why.
+      if (a != null && rev != null && app.canWrite) MenuAction('share', AppIcons.iosShare, l.artifactShare),
       if (n != null && rev != null)
         MenuAction('download', AppIcons.download, multi ? l.artifactDownloadInBrowser : l.artifactDownload),
       if (office && isAndroid && _files != null) MenuAction('openWith', AppIcons.northEast, l.artifactOpenWith),
@@ -185,6 +189,8 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     ]);
     if (!mounted) return;
     switch (pick) {
+      case 'share' when a != null && n != null:
+        await showArtifactShareSheet(context, artifact: a, revision: n, newest: n == (a.newest?.number ?? a.latestRevision));
       case 'download':
         await downloadArtifact(context, widget.artifactId, n!);
       case 'browser':

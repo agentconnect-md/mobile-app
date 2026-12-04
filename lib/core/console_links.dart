@@ -37,3 +37,14 @@ Future<String> currentOrgSlug(AppState app) async {
   } catch (_) {}
   return '-';
 }
+
+/// The open account's role in its organization (`owner`, `admin`, `member`), or null when it can't be read.
+Future<String?> currentOrgRole(AppState app) async {
+  final id = app.current?.orgId;
+  try {
+    for (final Org o in await app.client.orgs()) {
+      if (o.id == id) return o.role;
+    }
+  } catch (_) {}
+  return null;
+}
