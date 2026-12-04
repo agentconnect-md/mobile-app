@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart' show ThemeMode, Brightness;
-import 'package:flutter/foundation.dart' show setEquals, visibleForTesting;
+import 'package:flutter/foundation.dart' show listEquals, setEquals, visibleForTesting;
 import 'package:flutter/widgets.dart';
 
 import '../api/api_client.dart';
@@ -12,6 +12,7 @@ import '../desktop/attention.dart';
 import '../desktop/presence.dart';
 import '../last_read_store.dart';
 import '../org_data.dart';
+import '../push/fallback.dart';
 import '../push/push.dart';
 import '../read_state.dart';
 import '../streaming/live_updates.dart';
@@ -129,6 +130,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Set<String> _pushReadingSent = const {};
   Timer? _attentionTimer;
 
+  /// Android: the accounts checked in the background about every 15 minutes
+  /// because server push can't reach them here (see `core/push/fallback.dart`).
+  /// Empty elsewhere, and while notifications are off or not allowed.
+  List<String> polledAccounts = const [];
+
+  /// What the background checks announced or saw, per account.
+  final PollLedgers pollLedgers = PollLedgers();
+
   /// Home's Recent sessions: My chats (the default, as the console's) or All.
   RecentScope recentScope = RecentScope.mine;
 
@@ -219,12 +228,23 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> init() async {
     WidgetsBinding.instance.addObserver(this);
+    // A background check may be refreshing tokens right now: never beside it.
+    // The native side stops it and answers once its engine is gone (within
+    // about 20 s); the timeout is only a guard against a bridge that never answers.
+    if (isAndroid) {
+      try {
+        await Native.backgroundPollIdle().timeout(const Duration(minutes: 2));
+      } catch (_) {}
+      Native.onBackgroundPoll = pollInBackground;
+    }
     await _initEnv();
     presence = Presence(
       alertsOn: () => alerts,
       menuBar: isMacOS,
       pushDirect: () => push?.direct(current?.id) ?? false,
       localBadgeChanged: (_) => _scheduleAttention(),
+      alreadyNotified: _polledAlready,
+      seen: _polledSeen,
     )..attach(null, null);
     push = PushClient(secrets: secrets, withClient: _withClient);
     // The Mac's window in front is what "in front" means there.
@@ -256,6 +276,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     _checkInDevices(force: true);
     await _startPush();
+    await updateFallback();
   }
 
   /// The last device check-in (tests wait on it).
@@ -330,6 +351,109 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     presence?.alertsChanged();
     notifyListeners();
     _scheduleAttention();
+    await updateFallback();
+  }
+
+  // --- Background checks (Android) where server push can't be used: a
+  // phone without Google Play services or a build without Firebase, or a
+  // server whose registration did not answer `on`. Decided again whenever
+  // what it depends on changes; WorkManager runs it (BackgroundPoll.kt).
+
+  /// The last [updateFallback] (tests wait on it).
+  @visibleForTesting
+  Future<void>? fallbackUpdate;
+
+  /// Works out [polledAccounts] and schedules or cancels the check.
+  /// Runs one at a time, in the order asked.
+  Future<void> updateFallback() =>
+      fallbackUpdate = (fallbackUpdate ?? Future<void>.value()).then((_) => _updateFallback()).catchError((Object _) {});
+
+  Future<void> _updateFallback() async {
+    if (!isAndroid) return;
+    final permitted = alerts && await Native.notificationStatus() == 'granted';
+    final next = [
+      for (final a in fallbackAccounts(
+        _liveAccounts,
+        android: true,
+        alertsOn: alerts,
+        permitted: permitted,
+        pushSupported: pushSupported,
+        delivery: (id) => push?.recordOf(id)?.delivery ?? PushDelivery.unknown,
+      ))
+        a.id,
+    ];
+    await pollLedgers.load(accounts.map((a) => a.id));
+    for (final a in accounts) {
+      final l = pollLedgers[a.id];
+      if (l == null) continue;
+      if (!next.contains(a.id)) {
+        await pollLedgers.remove(a.id);
+      } else if (l.stopped) {
+        // A check met a 401; the app judges the sign-in itself now.
+        await pollLedgers.put(a.id, l.copyWith(stopped: false));
+      }
+    }
+    if (!listEquals(next, polledAccounts)) {
+      polledAccounts = next;
+      notifyListeners();
+    }
+    await Native.setBackgroundPoll(next.isNotEmpty);
+  }
+
+  /// A background check that came due while the app runs (the native side
+  /// hands it here rather than starting a second engine). The open
+  /// organization is left out while the app is in front: its live lists
+  /// announce what it has.
+  Future<void> pollInBackground() async {
+    if (!alerts || polledAccounts.isEmpty) return;
+    final open = current;
+    await FallbackPoller(
+      withClient: _withClient,
+      ledgers: pollLedgers,
+      post: postPollNotice,
+      clear: Native.clearNotifications,
+    ).poll(
+      [for (final a in _liveAccounts) if (polledAccounts.contains(a.id)) a],
+      skip: {if (_inFront && open != null) open.id},
+    );
+  }
+
+  /// [Presence] is about to post [n] for the open organization: a background
+  /// check announced it already.
+  bool _polledAlready(Notice n) {
+    final id = current?.id;
+    if (id == null || !polledAccounts.contains(id)) return false;
+    final l = pollLedgers[id];
+    if (l == null) return false;
+    return switch (n.kind) {
+      NoticeKind.finished => l.unread?.contains(n.sessionId) ?? false,
+      NoticeKind.approval => l.approvals?.contains(n.approvalId) ?? false,
+      _ => false,
+    };
+  }
+
+  /// The live lists of the open organization reached [state]: the next
+  /// background check starts from it, so it does not announce again what the
+  /// app showed or announced.
+  void _polledSeen(AttentionState state) {
+    final id = current?.id;
+    if (id == null || !polledAccounts.contains(id)) return;
+    final conversations = state.conversations, approvals = state.approvals;
+    if (conversations == null && approvals == null) return;
+    final before = pollLedgers[id];
+    unawaited(pollLedgers.put(
+      id,
+      PollLedger(
+        unread: conversations == null
+            ? before?.unread
+            : {
+                for (final c in conversations)
+                  if (c.mine && c.unread) ...c.sessionIds,
+              },
+        approvals: approvals == null ? before?.approvals : {for (final a in approvals) a.id},
+        stopped: before?.stopped ?? false,
+      ),
+    ));
   }
 
   Future<void> _pushStateToNative() async {
@@ -466,7 +590,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Throttled; on the Mac too, which may run for days without a restart.
-    if (state == AppLifecycleState.resumed) _checkInDevices();
+    if (state == AppLifecycleState.resumed) {
+      _checkInDevices();
+      // Notifications may have been allowed or blocked in the system settings.
+      if (isAndroid && ready) unawaited(updateFallback());
+    }
     // The Mac app keeps watching while its window is hidden or closed: the
     // menu bar item and notifications live on this stream.
     if (isMacOS) return;
@@ -581,6 +709,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await store.save(accounts);
     await select(acc);
     if (alerts) unawaited(_registerPush([acc]));
+    unawaited(updateFallback());
   }
 
   /// The server a QR code names, as a sign-in choice: a known one, else
@@ -771,6 +900,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     accounts = accounts.where((x) => x.id != a.id).toList();
     await store.save(accounts);
     unawaited(_pushStateToNative());
+    await pollLedgers.remove(a.id);
+    unawaited(updateFallback());
     if (current?.id == a.id) {
       _disposeOrg();
       _live?.dispose();
@@ -805,6 +936,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await store.setAlerts(v);
     presence?.alertsChanged();
     notifyListeners();
+    unawaited(updateFallback());
     if (!pushSupported) return;
     if (v) {
       unawaited(_registerPush());
@@ -819,6 +951,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await _pushStateToNative();
     presence?.alertsChanged();
     notifyListeners();
+    await updateFallback();
   }
 
   /// Turns notifications on, asking the system for permission the first
@@ -833,6 +966,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (Native.onBackgroundPoll == pollInBackground) Native.onBackgroundPoll = null;
     if (isMacOS) Native.windowFront.removeListener(_windowFront);
     _backgroundStop?.cancel();
     _attentionTimer?.cancel();

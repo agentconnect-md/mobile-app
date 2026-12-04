@@ -171,7 +171,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   in `ios/Runner/AppDelegate.swift` (`Notifier`), `MainActivity.kt` and `macos/Runner/Notifier.swift`. On a phone
   they come only while the app runs: with notifications on, the live stream is kept for 3 minutes after the app
   leaves the front (iOS usually suspends it sooner), then stops as before. On Android the server can also push
-  them (next item); iOS has no server push yet.
+  them (next item), and where it can't, the app checks about every 15 minutes (background checks, below); iOS has
+  no server push yet.
 - **Server push** (Android, Firebase Cloud Messaging; agentconnect design `docs/designs/mobile-push.md`). With
   notifications on, the app registers this install with every signed-in organization's server
   (`PUT /orgs/:orgId/me/push-devices/:installationId`, provider `fcm`, platform `android`, the package name and the
@@ -191,8 +192,27 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   organizations (the server counts all of the member's chats, not only the newest 50). Code: `lib/core/push/push.dart`
   (`PushClient`, tested in `test/push_test.dart`), `AppState` (when to register), and `Push.kt` (`PushService`).
   No token is created until notifications are turned on. A build without Firebase config, or a phone without
-  Google Play services (many phones sold in mainland China), has no push and keeps the local notifications; no
-  vendor push services are used.
+  Google Play services (many phones sold in mainland China), has no push and keeps the local notifications plus
+  the background checks (next item); no vendor push services are used.
+- **Background checks** (Android only; the fallback where FCM can't be used, owner decision 2026-12-04). With
+  notifications on and allowed, an account is checked about every 15 minutes while the app is closed when this
+  phone has no push client (no Google Play services, or a build without Firebase) or its registration did not
+  answer `delivery: on` (a server without FCM, e.g. self-hosted). Accounts answered `on` rely on FCM and are not
+  checked; with nothing to check the work is cancelled. WorkManager runs it (`BackgroundPoll.kt`: periodic,
+  15 minutes, network required, one unique work, kept across reboots), and the check itself is Dart
+  (`lib/core/push/fallback.dart`, tested in `test/fallback_poll_test.dart`): for each such account it reads My
+  chats, the pending approval requests and `/me/attention`, compares them with what it last saw (session and
+  approval ids only, in preferences: `poll.ledger.v1.<account>`) and posts, replaces or clears the same local
+  notifications as the app (same rules, tag `conv:<sessionId>`, agent name and conversation title only; tapping
+  one switches to its organization). The first check of an account only remembers what is there, nothing is
+  announced twice (the app's own notifications and the checks share that record), and a chat read anywhere loses
+  its notification on a later check. The badge is the count those notifications carry. A check that meets a 401
+  stops checking that account and shows nothing; the app deals with the sign-out when it is next opened. Tokens
+  are the app's (Keystore), refreshed and rotated the same way; a check never runs beside the app's own Dart:
+  while the app runs, the check runs inside it (the open organization is skipped while the app is in front),
+  otherwise in a headless engine (`backgroundPoll` in `lib/main.dart`); an app opened meanwhile stops it and
+  reads its tokens only once that engine is gone (20 s at the latest). Settings → Notifications says when real-time push isn't available and
+  that the app checks about every 15 minutes (later while the phone is idle).
 
 Design decisions that replace the original task document: tabs are Home / Agents / Sessions / Infra (no Inbox
 or Settings tab; approvals live on Home and their own screen); Infra and the word "daemon" are shown as in the
@@ -551,14 +571,17 @@ only through `TokenProvider`. Personal API key sign-in was removed (out of scope
   tab, `-acDebugOpen 1` opens the first recent conversation (Android: `adb shell am start -e acDebugTab 2 ...`).
 - Android: the same sign-in bridge in `MainActivity.kt` (Custom Tabs + `agentconnect-test://oauth/callback`); hosts are
   read from the same `ios/Flutter/Environment.xcconfig` by `android/app/build.gradle.kts`. Server push: `Push.kt`.
-- `lib/core/push`: device registration with each organization's server and the badge from `/me/attention`.
+- `lib/core/push`: device registration with each organization's server and the badge from `/me/attention`;
+  `fallback.dart`: Android's background checks where push can't be used (with `BackgroundPoll.kt`, `Notices.kt`).
 - `test/`: JSON decoding with anonymized fixtures, SSE parser, chat frames, approval dedupe, OAuth (discovery, registration, PKCE, state, invalid_client retry, refresh single-flight, revoked grant, sign-out).
 
 ## Dependencies
 Geist and Geist Mono fonts (`assets/fonts`, SIL Open Font License, `OFL-Geist.txt`): the design's typefaces.
 mobile_scanner (QR sign-in camera; on Android the bundled ML Kit barcode model), flutter_secure_storage (Keychain), local_auth (Face ID), shared_preferences (non-secret prefs: current account, alert toggle, read positions, Home's My chats | All),
 crypto (SHA-256 for PKCE). Android: `com.google.firebase:firebase-messaging` (native, no Flutter plugin) for server
-push; inert without a `google-services.json`, no Analytics. Notifications use the system APIs through the app's own native bridge
+push; inert without a `google-services.json`, no Analytics. `androidx.work:work-runtime-ktx` (native, no Flutter
+plugin) for the background checks: a Kotlin worker starts the Dart check itself, so it shares the app's
+channel, tokens and rules. Notifications use the system APIs through the app's own native bridge
 (`UNUserNotificationCenter` on iOS and the Mac, `NotificationManagerCompat` on Android), not a plugin: the Mac already
 had its own, and one bridge keeps the rules in one place. The sign-in sheet is a small native bridge in AppDelegate.swift (no plugin: it must also
 finish the waiting sheet when the fallback scheme arrives), url_launcher (open a conversation in Slack/GitHub), flutter_localizations + intl (ARB strings).
@@ -569,6 +592,8 @@ Message content and tool arguments are never logged, written to disk or put in n
 platform) and the Mac's menu bar item show an agent's name and a conversation's title only. A server push carries
 the same two in plaintext through Google (an organization can hide titles), plus opaque ids; the FCM token and the
 installation id are sent only to the organization's own server and never logged.
+Android's background checks keep only session and approval ids of what they last saw (preferences), never a
+title, a name or message text.
 How far a conversation was read is kept on the device as a session id and a transcript seq, nothing else; what
 the app sends the server about reading is session ids (`PUT /sessions/read-state`), which the Control Plane keeps
 as ids and a timestamp.
@@ -579,6 +604,13 @@ as ids and a timestamp.
   registration is on hold (the push code takes a provider from the native side, so `apns` can be added there). No
   background refresh (iOS would wake the app at times of its own choosing, minutes to hours apart, which is no
   help for replies).
+- Android background checks (where FCM can't be used) come about every 15 minutes at best: WorkManager's
+  shortest period. In Doze, App Standby buckets and battery saver, Android defers them (an hour or more for a
+  phone left idle, less often for an app rarely opened), and some vendors' battery managers (Xiaomi, Huawei,
+  OPPO, vivo, …) delay or skip them unless the app is allowed to run in the background. A force-stopped app
+  (Settings → Force stop, or some vendors' "clean up" swipes) gets no checks at all until it is opened again.
+  Nothing has run on a device yet: the decision logic, diffing and the headless run are unit tested against a
+  fake server; the WorkManager worker, the headless engine and the notifications it posts have not been run.
 - Android server push has not been run on a device: the Firebase projects do not exist yet and the server side was
   built at the same time. A new FCM token issued while the app is not running is registered on the next launch. A
   push shown by the system while the app is in the back cannot be held back for an organization signed out here

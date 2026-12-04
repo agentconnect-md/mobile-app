@@ -11,6 +11,11 @@ bool get isIOS => defaultTargetPlatform == TargetPlatform.iOS;
 /// every Mac-only choice is behind this, as iOS ones are behind [isIOS].
 bool get isMacOS => defaultTargetPlatform == TargetPlatform.macOS;
 
+/// True on Android phones and tablets. Only behavior that exists nowhere else
+/// is behind this (background checks where server push is unavailable); the
+/// Material look is every platform's that is not iOS or the Mac.
+bool get isAndroid => defaultTargetPlatform == TargetPlatform.android;
+
 /// iOS or the Mac: where the SF-style glyphs and the system activity
 /// indicator are at home.
 bool get isApple => isIOS || isMacOS;
