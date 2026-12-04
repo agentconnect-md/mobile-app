@@ -70,6 +70,8 @@ void main() {
     test('not a main frame on another origin, e.g. an app-bound content domain', () {
       expect(accepts(true, 'https', 'a1r2.content.example.test', 0), isFalse);
       expect(accepts(true, 'https', 'content.example.test', 0), isFalse);
+      // Another app-bound console (the build lists test and production) is not the open account's console.
+      expect(accepts(true, 'https', 'other-console.example.test', 0), isFalse);
       expect(accepts(true, 'http', 'console.example.test', 0), isFalse);
       expect(accepts(true, 'https', 'console.example.test', 8443), isFalse);
       expect(accepts(true, 'https', '', 0), isFalse);

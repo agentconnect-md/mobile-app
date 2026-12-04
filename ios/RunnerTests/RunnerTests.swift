@@ -17,6 +17,8 @@ class RunnerTests: XCTestCase {
     XCTAssertTrue(accepts(true, "https", "console.example.test", 8443, "https://console.example.test:8443"))
     XCTAssertFalse(accepts(false, "https", "console.example.test", 0))
     XCTAssertFalse(accepts(true, "https", "a1r2.content.example.test", 0))
+    // Another console the build lists as app-bound is still not this web view's console.
+    XCTAssertFalse(accepts(true, "https", "other-console.example.test", 0))
     XCTAssertFalse(accepts(true, "http", "console.example.test", 0))
     XCTAssertFalse(accepts(true, "https", "console.example.test", 8443))
     XCTAssertFalse(accepts(true, "https", "", 0))

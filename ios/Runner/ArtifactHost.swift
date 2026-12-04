@@ -145,8 +145,8 @@ final class ArtifactHost: NSObject, FlutterPlugin, QLPreviewControllerDataSource
   }
 }
 
-/// Which frame the bridge answers: the main frame, and only while it is on the console origin (an app-bound content
-/// domain could hold the top level too). Mirrored and unit tested in Dart as `acceptsHostFrame` (web_host.dart).
+/// Which frame the bridge answers: the main frame, only on the console origin of the account whose artifact is open
+/// (set per web view at attach; never any other app-bound host). Mirrored and tested in Dart as `acceptsHostFrame`.
 enum HostFrameRule {
   /// `port` is WKSecurityOrigin's (0 for the scheme's default); `origin` is `https://host[:port]`.
   static func accepts(isMainFrame: Bool, scheme: String, host: String, port: Int, origin: String) -> Bool {

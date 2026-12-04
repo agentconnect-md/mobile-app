@@ -191,6 +191,15 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets("on iOS the bridge takes the open account's console origin, not every app-bound console", (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    ArtifactsAvailability.debugSet(_base, true, mobileHost: _v1, contentDomain: 'content.example.test');
+    driver.appBound = ['other-console.example.test', 'console.example.test', 'content.example.test'];
+    await viewer(tester, api());
+    expect(driver.attached.single.origin, _console);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   testWidgets('on iOS another server opens pages in the browser', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     ArtifactsAvailability.debugSet(_base, true, mobileHost: _v1, contentDomain: 'content.self-hosted.example.org');
