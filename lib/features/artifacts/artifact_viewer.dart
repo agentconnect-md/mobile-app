@@ -12,6 +12,7 @@ import '../../ui/adaptive.dart';
 import '../../ui/errors.dart';
 import '../../ui/format.dart';
 import '../../ui/icons.dart';
+import '../../ui/platform.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import 'artifact_body.dart';
@@ -171,9 +172,12 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     final l = AppLocalizations.of(context);
     final n = _shown ?? widget.revision;
     final multi = (rev?.fileCount ?? 1) > 1;
+    // Office documents and spreadsheets can also go to another app on Android (§4.6), after a warning.
+    final office = rev != null && rev.render == ArtifactRender.web && officeFormat(rev.entryMediaType, rev.entry) != null;
     final pick = await showActionMenu<Object>(context, cancel: l.cancel, actions: [
       if (n != null && rev != null)
         MenuAction('download', AppIcons.download, multi ? l.artifactDownloadInBrowser : l.artifactDownload),
+      if (office && isAndroid && _files != null) MenuAction('openWith', AppIcons.northEast, l.artifactOpenWith),
       MenuAction('browser', AppIcons.openInNew, l.artifactOpenInBrowser),
       MenuAction('copy', AppIcons.link, l.copyLink),
       for (final x in widget.extraActions) MenuAction(x, x.icon, x.label),
@@ -186,6 +190,9 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
         await openArtifactInBrowser(context, widget.artifactId, revision: n);
       case 'copy':
         await copyArtifactLink(context, widget.artifactId, revision: n);
+      case 'openWith':
+        final files = _files;
+        if (files != null) await openArtifactWithApp(context, files);
       case ArtifactViewerAction x when n != null:
         x.run(context, n);
     }
@@ -213,6 +220,39 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
             _audience(l, a.visibility),
             if (a.updatedAt != null) l.artifactUpdated(agoText(l, a.updatedAt!)),
           ].join(' · ');
+    // A page or Office file on a phone in landscape gets the screen: the bar gives way to a slim rail with Close and
+    // More, which covers neither the page nor its notices.
+    final immersive = !isMacOS &&
+        rev?.render == ArtifactRender.web &&
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    if (immersive) {
+      return Scaffold(
+        body: Row(children: [
+          Expanded(
+            child: SafeArea(
+              right: false,
+              child: Column(children: [
+                if (a != null) ?_notice(context, l, a),
+                Expanded(child: _body(context, l, lookup)),
+              ]),
+            ),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(color: p.surface, border: Border(left: BorderSide(color: p.hairline))),
+            child: SafeArea(
+              left: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                child: Column(children: [
+                  IconButton(tooltip: l.close, onPressed: () => Navigator.maybePop(context), icon: Icon(AppIcons.close)),
+                  IconButton(tooltip: l.moreActions, onPressed: () => _more(a, rev), icon: Icon(AppIcons.moreVert)),
+                ]),
+              ),
+            ),
+          ),
+        ]),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         titleSpacing: navTitleSpacing(context),
@@ -321,6 +361,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
           files: files,
           onDownload: () => downloadArtifact(context, widget.artifactId, rev.summary.number),
           onOpenInBrowser: () => openArtifactInBrowser(context, widget.artifactId, revision: rev.summary.number),
+          title: _lookup.artifact?.title ?? widget.title ?? '',
         );
       },
     );

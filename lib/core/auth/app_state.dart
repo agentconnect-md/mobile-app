@@ -8,6 +8,8 @@ import '../api/api_client.dart';
 import '../api/models.dart';
 import '../../ui/platform.dart';
 import '../approvals_controller.dart';
+import '../artifacts/web_host.dart';
+import '../artifacts/web_host_native.dart';
 import '../desktop/attention.dart';
 import '../desktop/presence.dart';
 import '../last_read_store.dart';
@@ -916,6 +918,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         current = null;
         await store.setCurrentId(null);
         await LastReadStore.instance.clear();
+        // What artifact pages stored in the artifact web view goes with the last account.
+        HostPaths.clear();
+        await ArtifactHostDriver.instance.clearData();
       } else {
         await select(accounts.first);
         return;

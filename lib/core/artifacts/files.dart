@@ -166,9 +166,15 @@ class ArtifactFiles {
   Future<({Uint8List bytes, bool truncated})> head(String path, {int max = maxArtifactTextBytes}) =>
       withUrl(path, (url) => fetch.head(url, max));
 
-  /// [path] streamed into a temporary file of its own name, in a folder [dispose] (or the caller) deletes.
-  Future<File> download(String path, {void Function(int received, int? total)? onProgress, Future<void>? cancel}) async {
-    final dir = await Directory.systemTemp.createTemp('artifact-');
+  /// [path] streamed into a temporary file of its own name, in a folder (under [into], else the system's temporary
+  /// folder) that [dispose] (or the caller) deletes.
+  Future<File> download(
+    String path, {
+    void Function(int received, int? total)? onProgress,
+    Future<void>? cancel,
+    Directory? into,
+  }) async {
+    final dir = await (into ?? Directory.systemTemp).createTemp('artifact-');
     _temps.add(dir);
     final file = File('${dir.path}/${_safeName(artifactFileName(path))}');
     try {

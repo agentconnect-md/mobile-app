@@ -29,6 +29,9 @@ class FakeArtifactApi extends ApiClient {
   String entry = 'index.html';
   String entryType = 'text/html';
   int bytes = 2048;
+
+  /// The artifact's revision summaries name [entry] and [entryType] too (the default keeps Markdown there).
+  bool entryInSummary = false;
   final paths = <String>[];
 
   @override
@@ -37,7 +40,12 @@ class FakeArtifactApi extends ApiClient {
     if (path == '/runtime-config') return {'artifacts': {'enabled': true, 'contentDomain': 'c.example.test'}};
     if (path == '/orgs/org/artifacts/$id') {
       if (status != 200) throw ApiException(status, code);
-      return artifactJson(latest: latest, kept: kept);
+      final a = artifactJson(latest: latest, kept: kept);
+      if (!entryInSummary) return a;
+      return {
+        ...a,
+        'revisions': [for (final n in kept) revisionJson(n, entry: entry, type: entryType)],
+      };
     }
     final rev = RegExp('^/orgs/org/artifacts/$id/revisions/(\\d+)\$').firstMatch(path);
     if (rev != null) {
@@ -67,15 +75,16 @@ class FakeArtifactApi extends ApiClient {
 }
 
 class FakeArtifactApp extends AppState {
-  FakeArtifactApp(this.client) {
-    current = const Account(
+  FakeArtifactApp(this.client, {String? consoleOrigin}) {
+    current = Account(
       id: 'account',
       apiBase: 'https://example.test/v1',
       orgId: 'org',
       orgName: 'Org',
       userId: 'me',
       userName: 'Me',
-      auth: AuthInfo(issuer: 'test', tokenEndpoint: 'test', clientId: 'test'),
+      auth: const AuthInfo(issuer: 'test', tokenEndpoint: 'test', clientId: 'test'),
+      consoleOrigin: consoleOrigin,
     );
   }
   @override

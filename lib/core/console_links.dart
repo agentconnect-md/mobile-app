@@ -6,20 +6,24 @@ import 'auth/app_state.dart';
 /// sign-in callback). An account on a server the app no longer knows has no
 /// known console: null.
 Uri? consoleUri(AppState app, String slug, String path, {Map<String, String>? query, String? fragment}) {
-  final a = app.current;
-  if (a == null) return null;
-  final origin = a.consoleOrigin == null ? null : Uri.tryParse(a.consoleOrigin!);
-  final host = origin != null && origin.host.isNotEmpty ? origin.host : app.envOf(a)?.callbackHost;
-  if (host == null) return null;
+  final origin = consoleOrigin(app);
+  if (origin == null) return null;
   final segs = [slug, ...path.split('/').where((s) => s.isNotEmpty)];
-  return Uri(
-    scheme: 'https',
-    host: host,
-    port: origin != null && origin.host.isNotEmpty && origin.hasPort ? origin.port : null,
+  return origin.replace(
     pathSegments: segs,
     queryParameters: query == null || query.isEmpty ? null : query,
     fragment: fragment,
   );
+}
+
+/// The open account's console origin (`https://host[:port]`), or null when its console isn't known.
+Uri? consoleOrigin(AppState app) {
+  final a = app.current;
+  if (a == null) return null;
+  final origin = a.consoleOrigin == null ? null : Uri.tryParse(a.consoleOrigin!);
+  final host = origin != null && origin.host.isNotEmpty ? origin.host : app.envOf(a)?.callbackHost;
+  if (host == null || host.isEmpty) return null;
+  return Uri(scheme: 'https', host: host, port: origin != null && origin.host.isNotEmpty && origin.hasPort ? origin.port : null);
 }
 
 /// The current org's console slug (`/{slug}/…`), or `-` when the server

@@ -1,0 +1,215 @@
+import 'dart:convert';
+
+import 'package:agentconnect/core/api/artifacts.dart';
+import 'package:agentconnect/core/artifacts/cache.dart';
+import 'package:agentconnect/core/artifacts/web_host.dart';
+import 'package:agentconnect/core/artifacts/web_host_native.dart';
+import 'package:agentconnect/features/artifacts/artifact_viewer.dart';
+import 'package:agentconnect/features/artifacts/artifact_web_view.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import 'artifact_fakes.dart';
+import 'artifact_web_fakes.dart';
+import 'artifacts_test.dart' show id;
+
+const _base = 'https://example.test/v1';
+const _console = 'https://console.example.test';
+const _v1 = ArtifactMobileHost(path: '/mobile/artifact-host', version: 1);
+
+void main() {
+  late FakeWebViewPlatform platform;
+  late FakeHostDriver driver;
+  final realDriver = ArtifactHostDriver.instance;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    ArtifactCache.debugReset();
+    HostPaths.clear();
+    ArtifactsAvailability.debugSet(_base, true, mobileHost: _v1);
+    platform = FakeWebViewPlatform();
+    WebViewPlatform.instance = platform;
+    driver = FakeHostDriver();
+    ArtifactHostDriver.instance = driver;
+  });
+
+  tearDown(() => ArtifactHostDriver.instance = realDriver);
+
+  FakeArtifactApi api({String entry = 'index.html', String type = 'text/html'}) => FakeArtifactApi()
+    ..entry = entry
+    ..entryType = type
+    ..entryInSummary = true;
+
+  Future<void> viewer(WidgetTester tester, FakeArtifactApi api, {String? console = _console, bool landscape = false}) async {
+    tester.view.physicalSize = landscape ? const Size(844, 390) : const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+        wrapArtifactApp(FakeArtifactApp(api, consoleOrigin: console), const ArtifactViewer(artifactId: id, sessionId: 's-1')));
+    await tester.pumpAndSettle();
+  }
+
+  Future<Map<String, Object?>?> page(Map<String, Object?> m) async {
+    final r = await driver.handler!.message(jsonEncode(m));
+    return r == null ? null : jsonDecode(r) as Map<String, Object?>;
+  }
+
+  testWidgets('a page opens in the host page on the console, with the bridge set up before it loads', (tester) async {
+    await viewer(tester, api());
+    expect(find.byType(ArtifactWebHost), findsOneWidget);
+    expect(find.text('Opens in the browser for now'), findsNothing);
+    expect(driver.attached.single, (origin: _console, hostPath: '/mobile/artifact-host'));
+    final c = platform.controllers.single;
+    expect(c.loaded.single.toString(), '$_console/mobile/artifact-host');
+    expect(c.mode, JavaScriptMode.unrestricted);
+
+    final open = await page({'v': 1, 'id': 'h1', 't': 'hello'});
+    expect(open!['t'], 'open');
+    expect(open['artifactId'], id);
+    expect(open['formFactor'], 'phone');
+    expect(open['theme'], 'light');
+    expect(open['lang'], 'en');
+    expect((open['revision'] as Map)['number'], 3);
+    expect(await page({'v': 1, 'id': 's1', 't': 'sign', 'path': 'elsewhere.html'}),
+        {'v': 1, 'id': 's1', 't': 'error', 'code': 'not-in-revision'});
+  });
+
+  testWidgets('the top level stays on the host page; frames inside it navigate', (tester) async {
+    await viewer(tester, api());
+    final nav = platform.delegates.single.onNavigationRequest!;
+    Future<NavigationDecision> go(String url, {bool main = true}) async =>
+        await nav(NavigationRequest(url: url, isMainFrame: main));
+    expect(await go('$_console/mobile/artifact-host'), NavigationDecision.navigate);
+    expect(await go('$_console/org/sessions/1'), NavigationDecision.prevent);
+    expect(await go('https://evil.example.test/'), NavigationDecision.prevent);
+    expect(await go('https://a1r3.content.example.test/__ac/shim', main: false), NavigationDecision.navigate);
+  });
+
+  testWidgets('permission requests are denied', (tester) async {
+    await viewer(tester, api());
+    final request = _Permission();
+    platform.controllers.single.onPermission!(request);
+    expect(request.denied, isTrue);
+  });
+
+  testWidgets('a fallback the page reports is explained with Open in browser and Download', (tester) async {
+    await viewer(tester, api());
+    await page({'v': 1, 't': 'fallback', 'reason': 'no-service-worker'});
+    await tester.pump();
+    expect(find.textContaining('Only the first page of this site shows here'), findsOneWidget);
+    expect(find.descendant(of: find.byType(HostNoticeBar), matching: find.text('Open in browser')), findsOneWidget);
+    expect(find.descendant(of: find.byType(HostNoticeBar), matching: find.text('Download')), findsOneWidget);
+    await tester.tap(find.byTooltip('Dismiss'));
+    await tester.pump();
+    expect(find.byType(HostNoticeBar), findsNothing);
+  });
+
+  testWidgets('a site page the page reports is passed back when the revision opens again', (tester) async {
+    await viewer(tester, api());
+    await page({'v': 1, 't': 'path', 'path': '/pricing.html'});
+    expect(HostPaths.of(id, 3), '/pricing.html');
+    expect((await page({'v': 1, 'id': 'h2', 't': 'hello'}))!['path'], '/pricing.html');
+  });
+
+  testWidgets('a renderer that dies shows a reload, which starts a new web view', (tester) async {
+    await viewer(tester, api());
+    driver.handler!.gone();
+    await tester.pump();
+    expect(find.text('This page stopped working'), findsOneWidget);
+    expect(find.byType(WebViewWidget), findsNothing);
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(driver.detached, 1);
+    expect(platform.controllers, hasLength(2));
+    expect(find.byType(WebViewWidget), findsOneWidget);
+  });
+
+  testWidgets('a page that never asks for its revision times out', (tester) async {
+    await viewer(tester, api());
+    await tester.pump(hostHelloTimeout + const Duration(seconds: 1));
+    expect(find.text('This artifact couldn\'t be loaded. Try again later.'), findsOneWidget);
+  });
+
+  testWidgets('an outdated system web view falls back to the browser', (tester) async {
+    driver.failure = HostAttachFailure.outdatedWebView;
+    await viewer(tester, api());
+    expect(find.text('Update Android System WebView'), findsOneWidget);
+    expect(find.text('Open in browser'), findsOneWidget);
+    expect(platform.controllers.single.loaded, isEmpty);
+  });
+
+  testWidgets('a console without a host page this app speaks loads nothing', (tester) async {
+    for (final host in [null, const ArtifactMobileHost(path: '/mobile/artifact-host', version: 2)]) {
+      ArtifactCache.debugReset();
+      ArtifactsAvailability.debugSet(_base, true, mobileHost: host);
+      await viewer(tester, api());
+      expect(find.text('Opens in the browser'), findsOneWidget);
+      expect(find.textContaining("console can't show pages"), findsOneWidget);
+      expect(platform.controllers, isEmpty);
+      expect(driver.attached, isEmpty);
+    }
+  });
+
+  testWidgets('a platform without the web view keeps the browser', (tester) async {
+    driver.isSupported = false;
+    await viewer(tester, api());
+    expect(find.text('Opens in the browser for now'), findsOneWidget);
+    expect(platform.controllers, isEmpty);
+  });
+
+  testWidgets('Office documents use the host page; Markdown and PDF stay native', (tester) async {
+    await viewer(tester, api(entry: 'report.docx', type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'));
+    expect(find.byType(ArtifactWebHost), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    ArtifactCache.debugReset();
+    await viewer(tester, api(entry: 'notes.md', type: 'text/markdown'));
+    expect(find.byType(ArtifactWebHost), findsNothing);
+    expect(platform.controllers, hasLength(1));
+  });
+
+  for (final p in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets('More offers Open with another app for Office files on Android only (${p.name})', (tester) async {
+      debugDefaultTargetPlatformOverride = p;
+      driver.isSupported = false;
+      await viewer(tester, api(entry: 'sheet.xlsx', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open with another app'), p == TargetPlatform.android ? findsOneWidget : findsNothing);
+      expect(find.text('Open in browser'), findsWidgets);
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
+
+  testWidgets('More has no Open with another app for a page', (tester) async {
+    await viewer(tester, api());
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    expect(find.text('Open with another app'), findsNothing);
+  });
+
+  testWidgets('a page in landscape gets the screen, with Close and More beside it', (tester) async {
+    await viewer(tester, api(), landscape: true);
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.byTooltip('Close'), findsOneWidget);
+    expect(find.byTooltip('More'), findsOneWidget);
+    expect(find.byType(ArtifactWebHost), findsOneWidget);
+  });
+
+  testWidgets('Markdown in landscape keeps its bar', (tester) async {
+    await viewer(tester, api(entry: 'notes.md', type: 'text/markdown'), landscape: true);
+    expect(find.byType(AppBar), findsOneWidget);
+  });
+}
+
+class _Permission extends PlatformWebViewPermissionRequest {
+  _Permission() : super(types: const {WebViewPermissionResourceType.camera});
+  final _answers = <bool>[];
+  bool get denied => _answers.lastOrNull == false;
+  @override
+  Future<void> grant() async => _answers.add(true);
+  @override
+  Future<void> deny() async => _answers.add(false);
+}

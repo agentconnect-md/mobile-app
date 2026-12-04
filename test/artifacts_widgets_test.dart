@@ -94,8 +94,8 @@ void main() {
     expect(find.textContaining('writer · Organization · Updated'), findsOneWidget);
     expect(find.text('r2'), findsOneWidget);
     expect(find.text('A newer revision (r3) is available.'), findsOneWidget);
-    // HTML waits for the in-app web view: the browser for now.
-    expect(find.text('Opens in the browser for now'), findsOneWidget);
+    // A console that advertises no host page: the page opens in the browser.
+    expect(find.text('Opens in the browser'), findsOneWidget);
     expect(find.text('Open in browser'), findsOneWidget);
 
     await tester.tap(find.text('View latest'));
