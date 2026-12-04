@@ -109,6 +109,36 @@ void main() {
     expect(result, isFalse);
   });
 
+  Future<String?> rename(BuildContext c) =>
+      textPromptDialog(c, title: 'Rename artifact', initial: 'Old', cancel: 'Cancel', confirm: 'Rename');
+
+  on('iOS: a text prompt is a system alert with a text field', TargetPlatform.iOS, (tester) async {
+    String? result;
+    await tester.pumpWidget(
+        app((c) => TextButton(onPressed: () async => result = await rename(c), child: const Text('go'))));
+    await tester.tap(find.text('go'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CupertinoAlertDialog), findsOneWidget);
+    expect(find.byType(CupertinoTextField), findsOneWidget);
+    await tester.enterText(find.byType(CupertinoTextField), ' New ');
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    expect(result, 'New');
+  });
+
+  on('Android: a text prompt is a Material dialog; unchanged text answers null', TargetPlatform.android, (tester) async {
+    String? result = 'unset';
+    await tester.pumpWidget(
+        app((c) => TextButton(onPressed: () async => result = await rename(c), child: const Text('go'))));
+    await tester.tap(find.text('go'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    expect(result, isNull);
+  });
+
   Future<String?> menu(BuildContext c) => showActionMenu<String>(c, cancel: 'Cancel', note: 'One image', actions: [
         MenuAction('copy', AppIcons.copyOutlined, 'Copy text'),
         MenuAction('share', AppIcons.iosShare, 'Share'),

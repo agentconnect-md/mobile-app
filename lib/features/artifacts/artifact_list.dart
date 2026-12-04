@@ -10,12 +10,14 @@ import '../../ui/format.dart';
 import '../../ui/icons.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
+import '../desktop/desktop_nav.dart';
 import '../files/file_kind.dart';
 import 'artifact_card.dart';
 import 'artifact_open.dart';
+import 'artifacts_page.dart';
 
-/// The artifacts a session published or updated, most recently updated first (`listSessionArtifacts`): the
-/// workspace sheet's Artifacts segment, the Mac side panel's Artifacts tab.
+/// The artifacts a session published or updated, most recently updated first (`listSessionArtifacts`), then All
+/// artifacts: the workspace sheet's Artifacts segment, the Mac side panel's Artifacts tab.
 class SessionArtifacts extends StatefulWidget {
   const SessionArtifacts({super.key, required this.sessionId, this.onOpen});
   final String sessionId;
@@ -86,6 +88,13 @@ class _SessionArtifactsState extends State<SessionArtifacts> {
     openArtifact(context, a.id, sessionId: widget.sessionId, title: a.title);
   }
 
+  /// The Artifacts page: the Mac's sidebar destination, pushed on a phone.
+  void _all() {
+    final nav = desktopNav;
+    if (nav != null) return nav.go(DesktopNav.artifacts);
+    openArtifactsPage(context);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -116,6 +125,10 @@ class _SessionArtifactsState extends State<SessionArtifacts> {
                           : TextButton(onPressed: () => _load(more: true), child: Text(l.artifactsMore)),
                     ),
                   ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Center(child: TextButton(onPressed: _all, child: Text(l.allArtifacts))),
+                ),
               ],
             ),
     );

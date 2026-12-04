@@ -45,6 +45,7 @@ abstract final class AppIcons {
   static IconData get download => _sf ? CupertinoIcons.arrow_down_to_line : Icons.download;
   static IconData get deleteOutline => _sf ? CupertinoIcons.trash : Icons.delete_outline;
   static IconData get dnsOutlined => _sf ? CupertinoIcons.square_stack_3d_up : Icons.dns_outlined;
+  static IconData get driveFileRenameOutline => _sf ? CupertinoIcons.pencil : Icons.drive_file_rename_outline;
   static IconData get editSquare => _sf ? CupertinoIcons.square_pencil : Icons.edit_square;
   static IconData get errorOutline => _sf ? CupertinoIcons.exclamationmark_circle : Icons.error_outline;
   static IconData get expandMore => _sf ? CupertinoIcons.chevron_down : Icons.expand_more;

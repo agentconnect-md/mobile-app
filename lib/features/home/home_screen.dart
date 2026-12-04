@@ -11,6 +11,7 @@ import '../../ui/format.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../approvals/approval_card.dart';
+import '../artifacts/artifacts_page.dart';
 import '../chat/agent_picker.dart';
 import '../nav.dart';
 import '../schedules/schedule_detail_screen.dart';
@@ -63,6 +64,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _ask.dispose();
+    _artifactsRefresh.dispose();
     super.dispose();
   }
 
@@ -80,9 +82,13 @@ class _HomeScreenState extends State<HomeScreen> {
     return agents.isEmpty ? null : agents.first;
   }
 
+  /// Pull to refresh reads Recent artifacts again too.
+  final _artifactsRefresh = ArtifactsRefresh();
+
   Future<void> _refresh() async {
     final app = AppScope.read(context);
     await Future.wait([
+      _artifactsRefresh.run(),
       if (app.orgData != null) app.orgData!.refresh(),
       if (app.approvals != null) app.approvals!.refresh(silent: true),
     ]);
@@ -307,6 +313,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(l.degradedBanner, style: TextStyle(color: p.paused, fontSize: 13)),
                   ),
+                // Phones reach the Artifacts page from here; the Mac has it in the sidebar (Q5).
+                if (!isMacOS) ArtifactsEnabled(builder: (_) => RecentArtifacts(refresh: _artifactsRefresh)),
                 if (data?.schedules != null) ...[
                   SectionHeader(l.schedulesTitle,
                       action: l.all, onAction: () => push(context, const SchedulesScreen())),

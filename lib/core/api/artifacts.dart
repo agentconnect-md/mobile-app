@@ -322,6 +322,9 @@ class Artifact {
     this.permissions,
     this.revisions,
     this.latest,
+    this.listedKind,
+    this.sharedAny = false,
+    this.sharedPublic = false,
   });
   final String id;
   final String title;
@@ -343,6 +346,16 @@ class Artifact {
 
   /// The latest ready revision of a list row.
   final ArtifactRevisionSummary? latest;
+
+  /// An Artifacts page row: how the latest entry opens, as the CP says (a kind it adds later reads as `other`).
+  final ArtifactKind? listedKind;
+
+  /// An Artifacts page row: whether it has an active share, and an active `public` one.
+  final bool sharedAny;
+  final bool sharedPublic;
+
+  /// How the newest revision opens: the CP's kind for a page row, else derived from the entry.
+  ArtifactKind? get kind => listedKind ?? newest?.kind;
 
   /// The newest revision known here.
   ArtifactRevisionSummary? get newest => latest ?? revisions?.firstOrNull;
@@ -373,6 +386,11 @@ class Artifact {
       permissions: ArtifactPermissions.fromJson(m['permissions']),
       revisions: revs,
       latest: ArtifactRevisionSummary.fromJson(m['latest']),
+      listedKind: m['kind'] is String
+          ? ArtifactKind.values.where((k) => k.name == m['kind']).firstOrNull ?? ArtifactKind.other
+          : null,
+      sharedAny: asMap(m['shared'])['any'] == true,
+      sharedPublic: asMap(m['shared'])['public'] == true,
     );
   }
 }
@@ -391,6 +409,35 @@ class ArtifactPage {
       asStr(m['nextCursor']),
     );
   }
+}
+
+/// The Artifacts page's filters (`listArtifacts`): the caller's own or everything they can view, one kind, and only
+/// those with an active `public` share.
+class ArtifactFilters {
+  const ArtifactFilters({this.mine = false, this.kind, this.publiclyShared = false});
+  final bool mine;
+  final ArtifactKind? kind;
+  final bool publiclyShared;
+
+  bool get any => mine || kind != null || publiclyShared;
+
+  ArtifactFilters copyWith({bool? mine, ArtifactKind? Function()? kind, bool? publiclyShared}) => ArtifactFilters(
+        mine: mine ?? this.mine,
+        kind: kind == null ? this.kind : kind(),
+        publiclyShared: publiclyShared ?? this.publiclyShared,
+      );
+
+  Map<String, String?> get query => {
+        'scope': mine ? 'mine' : null,
+        'type': kind?.name,
+        'publiclyShared': publiclyShared ? 'true' : null,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is ArtifactFilters && other.mine == mine && other.kind == kind && other.publiclyShared == publiclyShared;
+  @override
+  int get hashCode => Object.hash(mine, kind, publiclyShared);
 }
 
 /// `GET /artifacts/:id/revisions/:n`: one ready revision with its manifest.

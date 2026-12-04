@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 
 import '../artifacts/artifact_open.dart';
+import '../artifacts/artifacts_page.dart';
 import '../artifacts/shared_artifact_viewer.dart';
 import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
@@ -263,6 +264,21 @@ class _DesktopShellState extends State<DesktopShell> {
                   list: _Pane(navKey: nav.rootKeys[2], child: SessionsScreen(key: ValueKey('s$account'))),
                 ),
                 _Pane(navKey: nav.rootKeys[3], child: InfraScreen(key: ValueKey('i$account'))),
+                _Split(
+                  listWidth: listWidth,
+                  list: _Pane(
+                    navKey: nav.rootKeys[4],
+                    child: ArtifactsPage(
+                      key: ValueKey('r$account'),
+                      root: true,
+                      onOpen: nav.showArtifact,
+                      onDeleted: nav.closeArtifact,
+                    ),
+                  ),
+                  detail: nav.artifactsDetail,
+                  empty: _Empty(
+                      icon: AppIcons.layersOutlined, title: l.desktopSelectArtifact, body: l.desktopSelectArtifactBody),
+                ),
               ]),
             ),
           ]),
@@ -473,6 +489,16 @@ class DesktopSidebar extends StatelessWidget {
             badgeColor: p.accent,
             compact: compact,
             onTap: () => nav.go(DesktopNav.sessions),
+          ),
+        ),
+        // Where the deployment offers artifacts (`mobile-artifacts.md` §5.2).
+        ArtifactsEnabled(
+          builder: (_) => SidebarItem(
+            icon: AppIcons.layersOutlined,
+            label: l.artifactsTitle,
+            selected: nav.tab == DesktopNav.artifacts,
+            compact: compact,
+            onTap: () => nav.go(DesktopNav.artifacts),
           ),
         ),
         SidebarItem(
