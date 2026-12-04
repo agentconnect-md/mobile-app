@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/api/artifacts.dart';
 import '../../core/api/models.dart';
 import '../../core/artifacts/cache.dart';
+import '../../core/artifacts/cellular.dart';
 import '../../core/artifacts/files.dart';
 import '../../core/auth/account.dart';
 import '../../core/auth/app_state.dart';
@@ -18,13 +19,26 @@ import '../../l10n/app_localizations.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/icons.dart';
 import '../../ui/platform.dart';
+import '../files/file_kind.dart';
+import '../desktop/session_panel.dart';
 import '../nav.dart';
 import 'artifact_viewer.dart';
 
 /// Opens an artifact's viewer: a page of its own (full screen on a phone, a panel over the window on the Mac).
 /// [revision] null opens the latest; [sessionId] is the session whose cards share what the viewer reads.
+/// On the Mac beside a conversation it opens opposite the card (artifacts.md §11.2): a card in the conversation in
+/// the side panel's Artifacts tab, one in the panel (a task's thread) in the conversation's column.
 Future<void> openArtifact(BuildContext context, String artifactId,
     {int? revision, String? sessionId, String? title}) async {
+  final panel = SessionPanelScope.maybeOf(context);
+  if (panel != null && panel.artifactsEnabled) {
+    final app = AppScope.read(context);
+    if (!SessionPanelScope.isInPanel(context)) {
+      return panel.showArtifact(artifactId: artifactId, revision: revision, title: title, app: app);
+    }
+    final beside = ArtifactViewer(artifactId: artifactId, revision: revision, sessionId: sessionId, title: title);
+    if (panel.showBeside(beside, app)) return;
+  }
   push<void>(context, ArtifactViewer(artifactId: artifactId, revision: revision, sessionId: sessionId, title: title));
 }
 
@@ -149,6 +163,18 @@ Future<void> downloadArtifact(BuildContext context, String artifactId, int revis
   }
   final entry = rev.entryFile;
   if (entry == null) return;
+  if (await CellularAsk.shouldAsk(entry.bytes)) {
+    if (!context.mounted) return;
+    final ok = await confirmDialog(
+      context,
+      title: l.artifactCellularDownloadTitle(formatBytes(entry.bytes)),
+      body: l.artifactCellularDownloadBody,
+      cancel: l.cancel,
+      confirm: l.artifactDownload,
+    );
+    if (ok != true || !context.mounted) return;
+  }
+  if (!context.mounted) return;
   final files = ArtifactFiles(client: app.client, orgId: org, artifactId: artifactId, revision: revision);
   try {
     final file = await _withProgress(context, (cancel) => files.download(entry.path, cancel: cancel));

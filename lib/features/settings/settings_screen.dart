@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/artifacts/cellular.dart';
 import '../../core/auth/account.dart';
 import '../../core/auth/app_state.dart';
 import '../../l10n/app_localizations.dart';
@@ -94,6 +95,12 @@ class SettingsScreen extends StatelessWidget {
                 style: TextStyle(color: p.secondary, fontSize: 13),
               ),
             ),
+          SectionLabel(l.settingsArtifacts),
+          const _CellularAskSwitch(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+            child: Text(l.settingsAskOnCellularFooter, style: TextStyle(color: p.secondary, fontSize: 13)),
+          ),
           // Packages for testers only (xcconfig `AC_DEBUG_MENU`).
           if (app.debugMenu) ...[
             SectionLabel(l.developer),
@@ -160,4 +167,33 @@ Future<void> setAlerts(BuildContext context, bool on) async {
     confirm: l.openSettings,
   );
   if (open == true) await Native.openNotificationSettings();
+}
+
+/// Whether a large artifact file asks first on cellular (on by default).
+class _CellularAskSwitch extends StatefulWidget {
+  const _CellularAskSwitch();
+  @override
+  State<_CellularAskSwitch> createState() => _CellularAskSwitchState();
+}
+
+class _CellularAskSwitchState extends State<_CellularAskSwitch> {
+  @override
+  void initState() {
+    super.initState();
+    CellularAsk.load();
+  }
+
+  @override
+  Widget build(BuildContext context) => AppCard(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+    child: ValueListenableBuilder<bool>(
+      valueListenable: CellularAsk.enabled,
+      builder: (context, on, _) => SwitchListTile.adaptive(
+        contentPadding: EdgeInsets.zero,
+        title: Text(AppLocalizations.of(context).settingsAskOnCellular),
+        value: on,
+        onChanged: CellularAsk.set,
+      ),
+    ),
+  );
 }

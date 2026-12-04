@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
+import '../../core/artifacts/cache.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/console_links.dart';
 import '../../core/last_read_store.dart';
@@ -220,6 +221,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// Gives the side panel this session's workspace and tasks.
   void _publish() {
     final s = _session;
+    final panel = _panel;
+    if (panel != null && !panel.artifactsEnabled) {
+      ArtifactsAvailability.of(AppScope.read(context).client).then((on) => panel.artifactsEnabled = on);
+    }
     _panel?.publish(
       PanelWorkspace(
         ref: WorkspaceRef(
@@ -504,6 +509,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
               model: agent?.model ?? s.model, effort: s.effort, permissionMode: s.permissionMode, agent: agent),
           header: header,
           older: older,
+          // The Mac: a card that arrives while this is open opens in the side panel (D23).
+          onArtifactCards: _panel == null
+              ? null
+              : (cards, composing) => _panel?.cardsArrived(s.sessionId, cards,
+                  composing: composing, app: AppScope.read(context)),
           onAtLatest: (at) {
             _atLatest = at;
             _markRead();
