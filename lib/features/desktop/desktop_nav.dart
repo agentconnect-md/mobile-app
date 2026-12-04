@@ -90,9 +90,9 @@ class DesktopNav extends ChangeNotifier {
         sessionIds: {for (final s in c.sessions) s.sessionId},
       );
 
-  void showNewChat(Agent a, {String? firstMessage, String? conversationId}) =>
-      _showSession(NewChatScreen(agent: a, firstMessage: firstMessage, conversationId: conversationId),
-          newChat: true);
+  void showNewChat(Agent a, {String? firstMessage, String? draft, String? conversationId}) => _showSession(
+      NewChatScreen(agent: a, firstMessage: firstMessage, draft: draft, conversationId: conversationId),
+      newChat: true);
 
   /// A console session link: loads the session, then shows it.
   void showLink(ConsoleLink link) => _showSession(linkedSession(link), sessionIds: {link.sessionId});

@@ -20,9 +20,12 @@ import 'schedules.dart';
 import 'workspace.dart';
 
 class ApiException implements Exception {
-  ApiException(this.status, [this.code, this.message]);
+  ApiException(this.status, [this.code, this.message, this.details]);
   final int status;
   final String? code;
+
+  /// The refusal's `details` object, when it sent one (a fork's `reason`).
+  final Map<String, dynamic>? details;
 
   /// Server message (never shown verbatim; used to tell a read-only grant apart).
   final String? message;
@@ -161,12 +164,14 @@ class ApiClient {
         if (status >= 400) {
           String? code;
           String? message;
+          Map<String, dynamic>? details;
           try {
             final m = asMap(jsonDecode(utf8.decode(bytes)));
             code = asStr(m['code']);
             message = asStr(m['message']);
+            if (m['details'] is Map) details = asMap(m['details']);
           } catch (_) {}
-          throw ApiException(status, code, message);
+          throw ApiException(status, code, message, details);
         }
         return bytes;
       } on SocketException {
@@ -704,6 +709,16 @@ class ApiClient {
         body: {'title': ?title, 'audience': ?audience}));
     if (a == null) throw BadResponseException();
     return a;
+  }
+
+  /// Copies one ready revision into a new artifact of the caller's (`createArtifactFork`); repeating
+  /// [idempotencyKey] answers the same fork. [agentId] only when the producing agent can't be used.
+  Future<ArtifactFork> forkArtifact(String org, String artifactId,
+      {required int revision, String? agentId, required String idempotencyKey}) async {
+    final f = ArtifactFork.fromJson(await request('POST', '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}/forks',
+        body: {'revision': revision, 'agentId': ?agentId, 'idempotencyKey': idempotencyKey}));
+    if (f == null) throw BadResponseException();
+    return f;
   }
 
   /// Deletes an artifact, every revision and every link, for good. 403 `ARTIFACT_DELETE_FORBIDDEN`.

@@ -260,7 +260,7 @@ class ArtifactRevisionSummary {
   }
 }
 
-/// The Edit with agent button for the caller on the latest revision (D29); read now, offered in a later phase.
+/// The Edit with agent button for the caller on the latest revision (D29); `lib/core/artifacts/edit.dart` turns it into a button.
 class ArtifactEdit {
   const ArtifactEdit({this.action = 'none', this.reason, this.agentId, this.sessionId, this.conversationId});
   final String action;
@@ -392,6 +392,22 @@ class Artifact {
       sharedAny: asMap(m['shared'])['any'] == true,
       sharedPublic: asMap(m['shared'])['public'] == true,
     );
+  }
+}
+
+/// `createArtifactFork`'s answer: the fork as `getArtifact` reads it, its console path and the agent to chat with.
+class ArtifactFork {
+  const ArtifactFork({required this.artifact, required this.agentId, required this.linkPath});
+  final Artifact artifact;
+  final String agentId;
+  final String linkPath;
+
+  static ArtifactFork? fromJson(dynamic j) {
+    final a = Artifact.fromJson(j);
+    final m = asMap(j);
+    final agentId = asStr(m['agentId']);
+    if (a == null || agentId == null || agentId.isEmpty) return null;
+    return ArtifactFork(artifact: a, agentId: agentId, linkPath: asStr(m['linkPath']) ?? '');
   }
 }
 

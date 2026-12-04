@@ -50,6 +50,7 @@ class ChatView extends StatefulWidget {
     this.headerSliver,
     this.trailing = const [],
     this.firstMessage,
+    this.draft,
     this.onTurnDone,
     this.model,
     this.hint,
@@ -145,6 +146,9 @@ class ChatView extends StatefulWidget {
   /// Widgets after the transcript (in-session approval cards).
   final List<Widget> trailing;
   final String? firstMessage;
+
+  /// Text the message box opens with, not sent (ignored with [draftController]).
+  final String? draft;
   final VoidCallback? onTurnDone;
   final String? model;
 
@@ -153,7 +157,7 @@ class ChatView extends StatefulWidget {
 }
 
 class _ChatViewState extends State<ChatView> {
-  late final _text = widget.draftController ?? TextEditingController();
+  late final _text = widget.draftController ?? TextEditingController(text: widget.draft);
   final _list = GlobalKey<TranscriptScrollState>();
   ChatController? _chat;
   bool _wasBusy = false;

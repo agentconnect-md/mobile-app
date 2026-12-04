@@ -109,6 +109,25 @@ void main() {
     expect(result, isFalse);
   });
 
+  Future<void> notice(BuildContext c) => noticeDialog(c, title: 'Edit with agent', body: 'Body', close: 'Close');
+
+  for (final (platform, alert, other) in [
+    (TargetPlatform.iOS, CupertinoAlertDialog, AlertDialog),
+    (TargetPlatform.android, AlertDialog, CupertinoAlertDialog),
+  ]) {
+    on('${platform.name}: a notice is a ${alert == AlertDialog ? 'Material dialog' : 'system alert'} with one button',
+        platform, (tester) async {
+      await tester.pumpWidget(app((c) => TextButton(onPressed: () => notice(c), child: const Text('go'))));
+      await tester.tap(find.text('go'));
+      await tester.pumpAndSettle();
+      expect(find.byType(alert), findsOneWidget);
+      expect(find.byType(other), findsNothing);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(find.byType(alert), findsNothing);
+    });
+  }
+
   Future<String?> rename(BuildContext c) =>
       textPromptDialog(c, title: 'Rename artifact', initial: 'Old', cancel: 'Cancel', confirm: 'Rename');
 

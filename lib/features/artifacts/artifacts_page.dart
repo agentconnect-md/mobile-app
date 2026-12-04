@@ -18,6 +18,7 @@ import '../desktop/desktop_nav.dart';
 import '../files/file_kind.dart';
 import '../nav.dart';
 import 'artifact_card.dart';
+import 'artifact_edit.dart';
 import 'artifact_list.dart';
 import 'artifact_open.dart';
 import 'artifact_share_sheet.dart';
@@ -221,6 +222,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
       cancel: l.cancel,
       note: !app.canWrite ? l.readOnlyGrant : (can.audienceFixed ? l.artifactAudienceFixed : null),
       actions: [
+        ?artifactEditMenuAction(l, artifactEditButtonFor(app, a, a.latestRevision), 'edit'),
         MenuAction('open', AppIcons.openInNew, l.artifactOpen),
         if (can.share) MenuAction('share', AppIcons.iosShare, l.artifactShare),
         if (can.rename) MenuAction('rename', AppIcons.driveFileRenameOutline, l.artifactRename),
@@ -230,6 +232,8 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
     );
     if (!mounted) return;
     switch (pick) {
+      case 'edit':
+        if (await beginArtifactEdit(context, a, a.latestRevision) && mounted) unawaited(_load());
       case 'open':
         _open(a);
       case 'share':
