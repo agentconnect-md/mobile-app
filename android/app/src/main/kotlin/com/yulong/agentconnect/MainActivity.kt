@@ -210,8 +210,9 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     /**
-     * A console session page (`https://<console>/<org>/sessions/<id>…`) or a QR sign-in
-     * link (`https://<console>/mobile/link#…`, `agentconnect://link#…`) opened as an app
+     * A console session page (`https://<console>/<org>/sessions/<id>…`), an artifact page
+     * (`/<org>/artifacts/<id>`), a share link (`/share/<token>`) or a QR sign-in link
+     * (`https://<console>/mobile/link#…`, `agentconnect://link#…`) opened as an app
      * link. Other console pages are left alone; Dart parses the rest.
      */
     private fun consoleLink(intent: Intent?): String? {
@@ -222,9 +223,10 @@ class MainActivity : FlutterFragmentActivity() {
         val hosts = listOf(getString(R.string.ac_callback_host), getString(R.string.ac_alt_callback_host))
         if (hosts.none { it.isNotEmpty() && data.host.equals(it, ignoreCase = true) }) return null
         if (data.path == "/mobile/link") return data.toString()
-        val segs = data.pathSegments
-        if (segs.size != 3 || segs[1] != "sessions") return null
-        return data.toString()
+        val segs = data.pathSegments.filter { it.isNotEmpty() }
+        val page = segs.size == 3 && (segs[1] == "sessions" || segs[1] == "artifacts")
+        val share = segs.size == 2 && segs[0] == "share"
+        return if (page || share) data.toString() else null
     }
 
     /** `<scheme>://oauth/callback?...`: hand it to the waiting sign-in (state is checked in Dart). */

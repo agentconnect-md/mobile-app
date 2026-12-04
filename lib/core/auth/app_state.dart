@@ -390,6 +390,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           if (_sessions[a.id]?.ended == false) a,
       ];
 
+  /// A client of [a]'s sign-in and whether the caller owns it (and closes it): the open account's own client, or a
+  /// new one. Null when that sign-in ended.
+  ({ApiClient client, bool owned})? clientFor(Account a) {
+    final open = _client;
+    if (a.id == current?.id && open != null) return (client: open, owned: false);
+    final s = _sessions[a.id];
+    if (s == null || s.ended) return null;
+    return (client: ApiClient(a.apiBase, s), owned: true);
+  }
+
   /// Runs [body] with [a]'s client: the open one's, or a short-lived one.
   Future<T> _withClient<T>(Account a, Future<T> Function(ApiClient c) body) async {
     final open = _client;

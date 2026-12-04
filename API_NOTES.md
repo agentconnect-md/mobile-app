@@ -302,3 +302,27 @@ no new server route.
 - Android transport: the page posts JSON strings to `window.acArtifactHost`; replies go back through the listener's
   `JavaScriptReplyProxy` as JSON strings, matched by `id`. Events (`path`, `viewer`, `fallback`, `rendered`, `failed`)
   get no reply. The page waits 30 s for an answer.
+
+## Artifact share links (2026-12-04; from agentconnect `artifacts.ts`, `artifact-shares.ts` and `dto/index.ts`, not yet run live)
+- Org routes (`mcp:write` for every write; a view-only grant gets 403 "read-only"): `GET /orgs/{org}/artifacts/{id}/shares`
+  → `{shares: [...]}` (live and off links, then live legacy ones; `token`/`linkPath`/`link` only for a caller who can
+  view the artifact, never for a legacy link). `POST …/shares` `{revision?, audience: public|org}` → the link plus
+  `turnedOn` (201 when this request turned it on, 200 when it was live already with the audience it keeps).
+  `PATCH …/shares/{shareId}` `{audience}` (owner or organization owner), `POST …/shares/{shareId}/reset` (409
+  `ARTIFACT_SHARE_LEGACY` for a legacy link), `DELETE …/shares/{shareId}` (204). Refusals: 403
+  `ARTIFACT_SHARE_FORBIDDEN`, 404 when the caller can't view (or manage) the artifact, 409
+  `ARTIFACT_REVISION_NOT_READY`.
+- `getArtifact` and `listSessionArtifacts` carry no `permissions` until agentconnect S1 is deployed; the app then
+  derives them as the console does (`viewerIsOwner`, or `role == owner` from `GET /orgs`).
+- Reading a link: `POST /artifact-shares/read` `{token}` and `POST /artifact-shares/file` `{token, path, revision?}`,
+  outside `/orgs/…`, `permission: read` (a view-only grant may open links). A `public` link never reads credentials
+  (the app sends none); an `org` link answers 401 without a bearer, 404 `ARTIFACT_SHARE_MEMBERS_ONLY` for a bearer of
+  another organization (an OAuth token is bound to one). 404 `ARTIFACT_SHARE_NOT_FOUND`, 410 `ARTIFACT_SHARE_REVOKED`
+  (off, or an address a reset replaced), 409 `ARTIFACTS_NOT_ENABLED`, and for `/file` with `revision` 409
+  `ARTIFACT_SHARE_REVISION_CHANGED` once a latest link moved on. Every answer carries `X-Robots-Tag: noindex` and
+  `Cache-Control: no-store`. The read gives `title`, `kind`, `audience`, `organization.name` (for the banner),
+  `sharedAt` and one revision with its manifest; no session, owner or conversation.
+- Universal links / App Links: the app takes `/*/artifacts/*` and `/share/*` on both console hosts, beside
+  `/*/sessions/*` and `/mobile/link`. The hosted consoles' `/.well-known/apple-app-site-association` (app ID
+  `46AQM38CPM.md.agentconnect.app`) and `/.well-known/assetlinks.json` (package `md.agentconnect.app`, the signing
+  certificate's SHA-256) must list those paths; they are served by the hosted deployment, outside this repository.

@@ -10,6 +10,7 @@ export '../auth/http_fetch.dart' show NetworkException;
 import '../push/push.dart';
 import '../webchat/attachments.dart';
 import 'approvals.dart';
+import 'artifact_shares.dart';
 import 'artifacts.dart';
 import 'assistant_drafts.dart';
 import 'capability_requests.dart';
@@ -33,16 +34,36 @@ class ApiException implements Exception {
   String toString() => 'ApiException($status)';
 }
 
+class _NoTokens implements TokenProvider {
+  const _NoTokens();
+  @override
+  Future<String> accessToken() async => throw SignInEnded();
+  @override
+  Future<bool> refreshAfter401(String rejected) async => false;
+  @override
+  bool get canWrite => false;
+}
+
 /// The server answered, but not with JSON (typically a web page).
 class BadResponseException implements Exception {}
 
 /// Thin HTTP client. It never logs URLs, headers or bodies.
 class ApiClient {
-  ApiClient(this.apiBase, this.tokens, {this.onUnauthorized}) {
+  ApiClient(this.apiBase, this.tokens, {this.onUnauthorized}) : anonymous = false {
     _http
       ..connectionTimeout = const Duration(seconds: 15)
       ..userAgent = 'AgentConnect-iOS/1.0';
   }
+
+  /// A client that sends no credentials, for public reads (a `public` share link, the runtime config).
+  ApiClient.anonymous(this.apiBase) : tokens = const _NoTokens(), onUnauthorized = null, anonymous = true {
+    _http
+      ..connectionTimeout = const Duration(seconds: 15)
+      ..userAgent = 'AgentConnect-iOS/1.0';
+  }
+
+  /// Sends no Authorization header.
+  final bool anonymous;
 
   final String apiBase;
 
@@ -116,7 +137,8 @@ class ApiClient {
     while (true) {
       try {
         final req = await _http.openUrl(method, uri(path, query));
-        final used = await authorize(req);
+        final used = anonymous ? '' : await authorize(req);
+        if (anonymous) req.headers.set(HttpHeaders.userAgentHeader, 'AgentConnect-iOS/1.0');
         req.headers.set(HttpHeaders.acceptHeader, accept);
         if (body != null) {
           req.headers.contentType = ContentType.json;
@@ -128,6 +150,7 @@ class ApiClient {
         final bytes = builder.takeBytes();
         final status = res.statusCode;
         if (status == 401) {
+          if (anonymous) throw ApiException(401);
           if (!retried && await recoverFromUnauthorized(used)) {
             retried = true;
             continue;
@@ -663,6 +686,64 @@ class ApiClient {
     final f = ArtifactFileUrl.fromJson(await request(
         'GET', '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}/revisions/$revision/file',
         query: {'path': path}));
+    if (f == null) throw BadResponseException();
+    return f;
+  }
+
+  String _shares(String org, String artifactId) => '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}/shares';
+
+  /// An artifact's links: its `latest` link and each revision's, live or off, then the live legacy ones. 404 when the
+  /// caller can neither view nor manage the artifact.
+  Future<List<ArtifactShare>> artifactShares(String org, String artifactId) async =>
+      asList(asMap(await request('GET', _shares(org, artifactId)))['shares'])
+          .map(ArtifactShare.fromJson)
+          .whereType<ArtifactShare>()
+          .toList();
+
+  /// Turns on, or gets, the `latest` link (no [revision]) or a revision's own; a live link keeps its audience.
+  /// 403 `ARTIFACT_SHARE_FORBIDDEN`, 409 `ARTIFACT_REVISION_NOT_READY`.
+  Future<CreatedArtifactShare> createArtifactShare(String org, String artifactId,
+      {int? revision, required String audience}) async {
+    final m = asMap(await request('POST', _shares(org, artifactId),
+        body: {'revision': ?revision, 'audience': audience}));
+    final s = ArtifactShare.fromJson(m);
+    if (s == null) throw BadResponseException();
+    return CreatedArtifactShare(s, turnedOn: m['turnedOn'] == true);
+  }
+
+  /// Switches a live link between `public` and `org`; its address stays.
+  Future<ArtifactShare> updateArtifactShare(String org, String artifactId, String shareId, String audience) async {
+    final s = ArtifactShare.fromJson(await request('PATCH', '${_shares(org, artifactId)}/${Uri.encodeComponent(shareId)}',
+        body: {'audience': audience}));
+    if (s == null) throw BadResponseException();
+    return s;
+  }
+
+  /// Gives a link a new address; the old one answers 410. 409 `ARTIFACT_SHARE_LEGACY` for a legacy link.
+  Future<ArtifactShare> resetArtifactShare(String org, String artifactId, String shareId) async {
+    final s = ArtifactShare.fromJson(
+        await request('POST', '${_shares(org, artifactId)}/${Uri.encodeComponent(shareId)}/reset'));
+    if (s == null) throw BadResponseException();
+    return s;
+  }
+
+  /// Turns a link off; sharing it again brings back the same address (not for a legacy link).
+  Future<void> revokeArtifactShare(String org, String artifactId, String shareId) =>
+      request('DELETE', '${_shares(org, artifactId)}/${Uri.encodeComponent(shareId)}');
+
+  /// What a share link shows. The token travels in the body. A `public` link needs no credentials (an [anonymous]
+  /// client); an `org` link a member of its organization: 401 without sign-in, 404 `ARTIFACT_SHARE_MEMBERS_ONLY`.
+  Future<SharedArtifact> readSharedArtifact(String token) async {
+    final a = SharedArtifact.fromJson(await request('POST', '/artifact-shares/read', body: {'token': token}));
+    if (a == null) throw BadResponseException();
+    return a;
+  }
+
+  /// A signed GET for one manifest path of the revision a share link shows; with [revision], 409
+  /// `ARTIFACT_SHARE_REVISION_CHANGED` once a `latest` link has moved on.
+  Future<ArtifactFileUrl> sharedArtifactFileUrl(String token, String path, {int? revision}) async {
+    final f = ArtifactFileUrl.fromJson(await request('POST', '/artifact-shares/file',
+        body: {'token': token, 'path': path, 'revision': ?revision}));
     if (f == null) throw BadResponseException();
     return f;
   }

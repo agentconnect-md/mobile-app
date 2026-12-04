@@ -38,7 +38,8 @@
                 <!-- The second server offered at sign-in (Production in the Test xcconfig). -->
                 <data android:scheme="${acAltUrlScheme}" android:host="oauth" android:path="/callback"/>
             </intent-filter>
-            <!-- Console session links (https://<console>/<org>/sessions/<id>…) open here.
+            <!-- Console session links (https://<console>/<org>/sessions/<id>…), artifact pages
+                 (/<org>/artifacts/<id>) and share links (/share/<token>) open here.
                  Verified App Links need the console to serve /.well-known/assetlinks.json
                  for this package; until then Android offers the app in the chooser. -->
             <intent-filter android:autoVerify="true">
@@ -47,6 +48,10 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https" android:host="${acCallbackHost}" android:pathPattern="/.*/sessions/.*"/>
                 <data android:scheme="https" android:host="${acAltCallbackHost}" android:pathPattern="/.*/sessions/.*"/>
+                <data android:scheme="https" android:host="${acCallbackHost}" android:pathPattern="/.*/artifacts/.*"/>
+                <data android:scheme="https" android:host="${acAltCallbackHost}" android:pathPattern="/.*/artifacts/.*"/>
+                <data android:scheme="https" android:host="${acCallbackHost}" android:pathPrefix="/share/"/>
+                <data android:scheme="https" android:host="${acAltCallbackHost}" android:pathPrefix="/share/"/>
             </intent-filter>
             <!-- QR sign-in links (https://<console>/mobile/link#v=1&s=…&c=…) scanned with the
                  system camera; verified once the console's assetlinks.json names this package. -->

@@ -288,17 +288,21 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
     url.scheme?.lowercased() == "agentconnect" && url.host == "link"
   }
 
-  /// A console session page (`https://<console>/<org>/sessions/<id>…`) or a QR sign-in link
+  /// A console session page (`https://<console>/<org>/sessions/<id>…`), an artifact page
+  /// (`/<org>/artifacts/<id>`), a share link (`/share/<token>`) or a QR sign-in link
   /// (`/mobile/link#…`) opened as a universal link, from either console in the app's
   /// Associated Domains. Other console pages (the sign-in callback among them) are left alone.
   private static func consoleLink(_ activity: NSUserActivity) -> String? {
     let hosts = [plist("ACCallbackHost"), plist("ACAltCallbackHost")].filter { !$0.isEmpty }
       .map { $0.lowercased() }
     guard activity.activityType == NSUserActivityTypeBrowsingWeb, let url = activity.webpageURL,
-      url.scheme == "https", let host = url.host?.lowercased(), hosts.contains(host),
-      url.path.contains("/sessions/") || url.path == "/mobile/link"
+      url.scheme == "https", let host = url.host?.lowercased(), hosts.contains(host)
     else { return nil }
-    return url.absoluteString
+    if url.path == "/mobile/link" { return url.absoluteString }
+    let segs = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+    let page = segs.count == 3 && (segs[1] == "sessions" || segs[1] == "artifacts")
+    let share = segs.count == 2 && segs[0] == "share"
+    return page || share ? url.absoluteString : nil
   }
 
   func scene(
