@@ -161,12 +161,14 @@ final class Push {
     toDart?("pushReceived", nil)
     let tags = Self.tags(raw)
     let org = ac["orgId"] as? String
+    // The badge only for an organization still registered here with
+    // notifications on: a late clear must not bring back a badge that was
+    // removed when notifications were turned off or the org signed out.
     var total: Int?
-    if let org, let n = Self.int(ac["badge"]) {
+    let registered = orgs
+    if enabled, let org, registered.contains(org), let n = Self.int(ac["badge"]) {
       setBadges([org: n])
-      let registered = orgs
-      total = badges.filter { registered.isEmpty || registered.contains($0.key) || $0.key == org }
-        .values.reduce(0, +)
+      total = badges.filter { registered.contains($0.key) }.values.reduce(0, +)
     }
     Notifier.shared.clear(tags) {
       guard let total else { return done(.newData) }

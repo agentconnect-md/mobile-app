@@ -201,8 +201,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   local notice about the same conversation and one removal clears both. Approvals arrive as time-sensitive (the
   server sets `interruption-level`; the app has the entitlement), so they break through a Focus where the person
   allows it. A clear is a background push (`content-available`) with `ac.clear` and that organization's
-  `ac.badge`: the app removes those notifications (by identifier and by thread) and sets the badge to the sum of
-  the organizations' last counts (the running app hands each organization's `/me/attention` count to the native
+  `ac.badge`: the app removes those notifications (by identifier and by thread) and, while notifications are on
+  and that organization is registered here, sets the badge to the sum of the registered organizations' last counts (the running app hands each organization's `/me/attention` count to the native
   side). iOS throttles background pushes and gives none to an app the person swiped away, so a read conversation's
   notice can stay until the next alert or the app's next start (design §5.4). In front, a push for the
   conversation open there, for an organization signed out here or with notifications turned off is dropped in
