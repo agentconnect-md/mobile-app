@@ -144,6 +144,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final agent = app.orgData?.agent(s.agentId);
     // A known agent with no git checkout has no pull request to read.
     if (s.coordinator || (agent != null && agent.workspace == null)) return;
+    // The list's hint says none is linked, and no session branch of its own could name one (§5.5, decision 6).
+    if (s.pullRequestLinked == false && !s.ownWorktree) return;
     final org = app.current!.orgId;
     final id = s.sessionId;
     _pr = PullRequestProbe(({bool refresh = false}) => app.client.pullRequest(org, id, refresh: refresh))

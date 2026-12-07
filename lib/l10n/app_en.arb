@@ -2305,5 +2305,6 @@
   "prBranchNoPullRequest": "Branch {branch} tracks {tracking}, and no pull request is linked to this session yet.",
   "@prBranchNoPullRequest": {"placeholders": {"branch": {"type": "String"}, "tracking": {"type": "String"}}},
   "prSessionNoPullRequest": "No pull request is linked to this session yet.",
-  "prCreateRequested": "A pull request was requested. It shows here once the branch is pushed and the pull request is created. Pull to refresh if it’s already up."
+  "prCreateRequested": "A pull request was requested. It shows here once the branch is pushed and the pull request is created. Pull to refresh if it’s already up.",
+  "prLinked": "Pull request"
 }
