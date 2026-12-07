@@ -255,3 +255,67 @@ class _HugColumnWidth extends IntrinsicColumnWidth {
   double maxIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) =>
       math.min(super.maxIntrinsicWidth(cells, containerWidth), _max);
 }
+
+final _boldStars = RegExp(r'\*\*([^\n]+?)\*\*');
+final _boldUnderscores = RegExp(r'__([^\n]+?)__');
+
+/// Drops paired bold markers within a line (the web console's `stripBoldMarks`): runtimes write a thought's
+/// headings as `**heading**`, which would read as a slab of bold. A stray `**` never pairs across lines.
+String stripBoldMarks(String s) =>
+    s.replaceAllMapped(_boldStars, (m) => m[1]!).replaceAllMapped(_boldUnderscores, (m) => m[1]!);
+
+const _blockTags = {'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'pre', 'blockquote', 'ul', 'ol', 'hr', 'table', 'tr'};
+
+/// An agent's thinking as one run of text, the way the web console shows a THINK row: bold markers dropped, the
+/// rest read as Markdown. Each block starts a line (list items with a bullet), inline code is in [code], links
+/// and emphasis keep only their text. Text the parser cannot take, or longer than [maxMarkdownChars], is shown
+/// with only its bold markers dropped.
+TextSpan reasoningSpan(String text, {required TextStyle code}) {
+  final plain = stripBoldMarks(text);
+  if (plain.length > maxMarkdownChars) return TextSpan(text: plain);
+  final List<md.Node> nodes;
+  try {
+    nodes = md.Document(extensionSet: md.ExtensionSet.gitHubWeb, encodeHtml: false)
+        .parseLines(const LineSplitter().convert(plain));
+  } catch (_) {
+    return TextSpan(text: plain);
+  }
+  final spans = <InlineSpan>[];
+  var lineOpen = false;
+  void add(String s, [TextStyle? style]) {
+    if (s.isEmpty) return;
+    spans.add(TextSpan(text: s, style: style));
+    lineOpen = !s.endsWith('\n');
+  }
+
+  void newLine() {
+    if (spans.isNotEmpty && lineOpen) add('\n');
+  }
+
+  void walk(md.Node n) {
+    if (n is md.Text) return add(n.text);
+    if (n is! md.Element) return add(n.textContent);
+    final block = _blockTags.contains(n.tag);
+    if (block) newLine();
+    switch (n.tag) {
+      case 'br':
+        add('\n');
+      case 'code':
+        add(n.textContent.trimRight(), code);
+      case 'img':
+        add(n.attributes['alt'] ?? '');
+      case 'li':
+        add('• ');
+        n.children?.forEach(walk);
+      default:
+        n.children?.forEach(walk);
+    }
+    if (block) newLine();
+  }
+
+  nodes.forEach(walk);
+  while (spans.isNotEmpty && (spans.last as TextSpan).text == '\n') {
+    spans.removeLast();
+  }
+  return TextSpan(children: spans);
+}

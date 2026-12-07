@@ -195,4 +195,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(copied, '**theirs** and more');
   });
+
+  group('thinking', () {
+    test('bold markers are dropped within a line, never paired across lines (the web console\'s)', () {
+      expect(stripBoldMarks('**Planning peer polling**\n\n**Testing retrieval**'),
+          'Planning peer polling\n\nTesting retrieval');
+      expect(stripBoldMarks('keep `code` and _italics_ and __under__'), 'keep `code` and _italics_ and under');
+      expect(stripBoldMarks('a stray ** here\nand ** another line'), 'a stray ** here\nand ** another line');
+    });
+
+    String flat(TextSpan s) => s.toPlainText();
+
+    test('the rest reads as Markdown: blocks on their own lines, list bullets, code apart, link text only', () {
+      const code = TextStyle(fontFamily: 'mono');
+      final s = reasoningSpan(
+          '**Checking the build**\n\nI need to look at `pubspec.yaml` and *then* the [docs](https://x.test).\n\n'
+          '- first\n- second',
+          code: code);
+      expect(flat(s), 'Checking the build\nI need to look at pubspec.yaml and then the docs.\n• first\n• second');
+      final spans = <TextSpan>[];
+      s.visitChildren((c) {
+        if (c is TextSpan && c.text != null) spans.add(c);
+        return true;
+      });
+      expect(spans.firstWhere((c) => c.text == 'pubspec.yaml').style, code);
+      expect(flat(reasoningSpan('a stray ** here', code: code)), 'a stray ** here');
+    });
+
+    testWidgets('a thinking row shows no Markdown markers', (tester) async {
+      final app = AppState(secrets: MemoryStore());
+      await tester.pumpWidget(AppScope(
+        state: app,
+        child: host(const EntryView(
+            entry: ReasoningEntry('**Planning the fix**\n\nRead `main.dart` first.'), agent: null)),
+      ));
+      final text = tester.widget<RichText>(find.descendant(of: find.byType(EntryView), matching: find.byType(RichText)));
+      expect(text.text.toPlainText(), 'Planning the fix\nRead main.dart first.');
+      expect(text.maxLines, 3);
+    });
+  });
 }

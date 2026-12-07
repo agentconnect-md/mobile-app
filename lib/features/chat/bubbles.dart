@@ -448,7 +448,10 @@ class EntryView extends StatelessWidget {
       InThreadEntry() => ThreadLink(icon: AppIcons.forumOutlined, text: l.inThread(e.excerpt ?? '…'), onOpen: e.onOpen),
       ReasoningEntry() => Padding(
           padding: const EdgeInsets.fromLTRB(42, 2, 16, 6),
-          child: Text(e.text,
+          // Markdown, de-bolded, as the web console's THINK rows.
+          child: Text.rich(
+              reasoningSpan(e.text,
+                  code: mono(context, size: 12, color: p.secondary).copyWith(fontStyle: FontStyle.normal)),
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: p.tertiary, fontStyle: FontStyle.italic, fontSize: 13)),

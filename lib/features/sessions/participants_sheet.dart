@@ -259,7 +259,7 @@ class RoomFaces extends StatelessWidget {
         );
     return Semantics(
       button: true,
-      label: '${l.headerAgents}: ${agents.map((a) => a.name).join(', ')}',
+      label: l.conversationAgentsLabel(agents.length, agents.map((a) => a.name).join(', ')),
       child: InkWell(
         borderRadius: BorderRadius.circular(22),
         onTap: onTap,
@@ -267,7 +267,9 @@ class RoomFaces extends StatelessWidget {
           constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
+            // The label names the agents; the faces' initials would only repeat them.
+            child: ExcludeSemantics(
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
               face(focused),
               for (final a in others.take(2)) Transform.translate(offset: const Offset(-6, 0), child: face(a)),
               if (others.length > 2)
@@ -275,7 +277,8 @@ class RoomFaces extends StatelessWidget {
                   offset: const Offset(-4, 0),
                   child: Text('+${others.length - 2}', style: mono(context, size: 11, color: p.secondary)),
                 ),
-            ]),
+              ]),
+            ),
           ),
         ),
       ),
