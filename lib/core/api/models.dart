@@ -568,10 +568,16 @@ class Conversation {
     required this.key,
     required this.platform,
     required this.sessions,
+    this.serverTitle,
   });
   final String key;
   final String platform;
   final List<SessionRow> sessions;
+
+  /// `conversations[].title`: a multi-agent webchat conversation's one title, its primary participant's
+  /// (agentconnect #4727), which the web list and push show too. Null when the server sent none (an older
+  /// control plane, a conversation of one, or a primary with no title yet).
+  final String? serverTitle;
 
   List<SessionRow> get _recent {
     final l = [...sessions];
@@ -582,7 +588,10 @@ class Conversation {
 
   SessionRow get primary => _recent.first;
 
+  /// The server's conversation title when it gives one, else the newest titled session's.
   String? get title {
+    final own = serverTitle?.trim();
+    if (own != null && own.isNotEmpty) return own;
     for (final s in _recent) {
       if (s.title != null && s.title!.trim().isNotEmpty) return s.title!.trim();
     }
@@ -627,6 +636,7 @@ class Conversation {
       platform:
           asStr(m['platform']) ?? (rows.isEmpty ? '' : rows.first.platform),
       sessions: rows,
+      serverTitle: asStr(m['title']),
     );
   }
 }
