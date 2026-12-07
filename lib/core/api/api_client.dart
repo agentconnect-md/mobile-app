@@ -16,6 +16,7 @@ import 'assistant_drafts.dart';
 import 'capability_requests.dart';
 import 'mcp_operations.dart';
 import 'models.dart';
+import 'pull_request.dart';
 import 'schedules.dart';
 import 'workspace.dart';
 
@@ -639,6 +640,18 @@ class ApiClient {
   /// A session's detail beyond its list row: access, and the conversation it is a task of.
   Future<SessionInfo> sessionInfo(String org, String sessionId) async =>
       SessionInfo.fromJson(await request('GET', '/orgs/$org/sessions/$sessionId'));
+
+  /// The session's pull request with GitHub's live state; null when there is none (404). [refresh] skips the
+  /// server's short cache.
+  Future<SessionPullRequest?> pullRequest(String org, String sessionId, {bool refresh = false}) async {
+    try {
+      return SessionPullRequest.fromJson(await request('GET', '/orgs/$org/sessions/$sessionId/pull-request',
+          query: {'refresh': refresh ? 'true' : null}));
+    } on ApiException catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
 
   /// Interrupts a task's current turn (or ends a follow-up). False when nothing was running.
   Future<bool> stopTask(String org, String agentId, String sessionId) async {

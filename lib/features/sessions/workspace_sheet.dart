@@ -12,6 +12,8 @@ import '../../ui/widgets.dart';
 import '../nav.dart';
 import '../artifacts/artifact_list.dart';
 import 'task_widgets.dart';
+import '../pull_request/pull_request_pane.dart';
+import '../pull_request/pull_request_probe.dart';
 import '../files/file_view_screen.dart';
 import '../files/workspace_files.dart';
 import '../../ui/icons.dart';
@@ -24,6 +26,7 @@ Future<void> openWorkspace(BuildContext context, WorkspaceRef ref,
     {required List<AgentTask> tasks,
     List<ThreadSummary> threads = const [],
     void Function(String rootId)? onOpenThread,
+    PullRequestProbe? pullRequest,
     int tab = 0}) {
   final app = AppScope.read(context);
   return showAppSheet<void>(
@@ -48,6 +51,7 @@ Future<void> openWorkspace(BuildContext context, WorkspaceRef ref,
                   onOpenThread(root);
                 },
           initialTab: tab,
+          pullRequest: pullRequest,
         ),
       ),
     ),
@@ -56,12 +60,20 @@ Future<void> openWorkspace(BuildContext context, WorkspaceRef ref,
 
 class _WorkspaceSheet extends StatefulWidget {
   const _WorkspaceSheet(
-      {required this.ws, required this.tasks, this.threads = const [], this.onOpenThread, required this.initialTab});
+      {required this.ws,
+      required this.tasks,
+      this.threads = const [],
+      this.onOpenThread,
+      required this.initialTab,
+      this.pullRequest});
   final WorkspaceRef ws;
   final List<AgentTask> tasks;
   final List<ThreadSummary> threads;
   final void Function(String rootId)? onOpenThread;
   final int initialTab;
+
+  /// The session's pull request: its segment shows while the probe offers it.
+  final PullRequestProbe? pullRequest;
   @override
   State<_WorkspaceSheet> createState() => _WorkspaceSheetState();
 }
@@ -70,12 +82,31 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
   late int _tab = widget.initialTab;
   GitStatus? _git;
 
-  /// The deployment offers artifacts: the fourth segment lists this session's.
+  /// The deployment offers artifacts: the last segment lists this session's.
   bool _artifacts = false;
+
+  /// The PR segment's index (after Git, as the console's dock orders it).
+  static const _pr = 4;
+
+  bool get _prShown => widget.pullRequest?.shown ?? false;
+
+  void _prChanged() {
+    if (!mounted) return;
+    setState(() {
+      if (_tab == _pr && !_prShown) _tab = 0;
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.pullRequest?.removeListener(_prChanged);
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
+    widget.pullRequest?.addListener(_prChanged);
     final sessionId = widget.ws.sessionId;
     if (sessionId == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -92,6 +123,9 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
     final p = context.pal;
     final running = widget.tasks.where((t) => t.running).length;
     final changes = _git?.files.length ?? 0;
+    final pr = widget.pullRequest?.view;
+    // Unresolved threads on the tab; none while GitHub is degraded (§3.1).
+    final threads = pr == null || pr.degraded ? 0 : pr.unresolvedCount;
     Widget tab(int i, IconData icon, String label, int badge) {
       final sel = i == _tab;
       return Expanded(
@@ -126,6 +160,7 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
           ws: widget.ws, tasks: widget.tasks, threads: widget.threads, onOpenThread: widget.onOpenThread),
       1 => WorkspaceFiles(ws: widget.ws),
       3 when _artifacts => SessionArtifacts(sessionId: widget.ws.sessionId!),
+      _pr when _prShown => PullRequestPane(probe: widget.pullRequest!),
       _ => WorkspaceGit(ws: widget.ws, onStatus: (g) => setState(() => _git = g)),
     };
     return Column(children: [
@@ -148,6 +183,7 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
               (0, running > 0 ? '${l.tabTasks} · $running' : l.tabTasks),
               (1, l.tabFiles),
               (2, changes > 0 ? '${l.tabGit} · $changes' : l.tabGit),
+              if (_prShown) (_pr, threads > 0 ? '${l.tabPullRequest} · $threads' : l.tabPullRequest),
               if (_artifacts) (3, l.tabArtifacts),
             ],
             value: _tab,
@@ -159,6 +195,7 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
           tab(0, AppIcons.checklist, l.tabTasks, running),
           tab(1, AppIcons.accountTreeOutlined, l.tabFiles, 0),
           tab(2, AppIcons.commit, l.tabGit, changes),
+          if (_prShown) tab(_pr, AppIcons.mergeType, l.tabPullRequest, threads),
           if (_artifacts) tab(3, AppIcons.layersOutlined, l.tabArtifacts, 0),
         ]),
       Divider(height: 1, color: p.hairline),

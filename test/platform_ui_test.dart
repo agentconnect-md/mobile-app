@@ -11,6 +11,9 @@ import 'package:agentconnect/features/desktop/session_panel.dart';
 import 'package:agentconnect/features/sessions/session_header_bar.dart';
 import 'package:agentconnect/features/sessions/session_tile.dart';
 import 'package:agentconnect/features/sessions/workspace_sheet.dart';
+import 'package:agentconnect/core/api/pull_request.dart';
+import 'package:agentconnect/features/pull_request/pull_request_pane.dart';
+import 'package:agentconnect/features/pull_request/pull_request_probe.dart';
 import 'package:agentconnect/features/settings/settings_screen.dart';
 import 'package:agentconnect/features/signin/signin_screen.dart';
 import 'package:agentconnect/l10n/app_localizations.dart';
@@ -753,5 +756,43 @@ void main() {
     expect(find.text(en.notificationsNotAllowedYet), findsOneWidget);
     expect(find.text(en.notificationsAllow), findsOneWidget);
     expect(find.text(en.macOpenSystemSettings), findsNothing);
+  });
+
+  testWidgets("a check's GitHub word is a tooltip on the Mac and a tap on phones", (tester) async {
+    Future<PullRequestProbe> pane({required bool dense}) async {
+      final probe = PullRequestProbe(({bool refresh = false}) async => SessionPullRequest.fromJson({
+            'repoFullName': 'example-org/example-repo',
+            'pullNumber': 7,
+            'state': 'open',
+            'checks': [
+              {'name': 'build', 'state': 'failure', 'detail': 'FAILURE'},
+            ],
+          }))
+        ..start();
+      await tester.pumpWidget(MaterialApp(
+        theme: buildTheme(Brightness.light),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(body: PullRequestPane(probe: probe, dense: dense)),
+      ));
+      await tester.pump();
+      return probe;
+    }
+
+    try {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final mac = await pane(dense: false);
+      expect(find.byTooltip('GitHub says: FAILURE'), findsOneWidget);
+      mac.dispose();
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final phone = await pane(dense: true);
+      expect(find.byTooltip('GitHub says: FAILURE'), findsNothing);
+      await tester.tap(find.text('build'));
+      await tester.pumpAndSettle();
+      expect(find.text('GitHub says: FAILURE'), findsOneWidget);
+      phone.dispose();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 }

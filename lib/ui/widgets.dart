@@ -408,7 +408,11 @@ class Segmented<T> extends StatelessWidget {
                         ? [BoxShadow(color: p.shadow, blurRadius: 3, offset: const Offset(0, 1))]
                         : null,
                   ),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  // Five segments on the narrowest phone, or larger text: a label ellipsizes, never wraps.
                   child: Text(label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                           fontSize: 14,
                           fontWeight: v == value ? FontWeight.w600 : FontWeight.w500,
