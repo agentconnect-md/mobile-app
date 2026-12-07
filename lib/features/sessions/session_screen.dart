@@ -138,7 +138,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   List<RoomMember> _members(AppState app) => [
         for (final x in widget.conversation.sessions)
           RoomMember(session: x, agent: app.orgData?.agent(x.agentId), focused: x.sessionId == _session.sessionId),
-      ]..sort((a, b) => (b.session.agentId == _primaryAgent ? 1 : 0) - (a.session.agentId == _primaryAgent ? 1 : 0));
+      ]..sort((a, b) => (b.agentId == _primaryAgent ? 1 : 0) - (a.agentId == _primaryAgent ? 1 : 0));
 
   /// The people who wrote in the loaded transcript, by sender id.
   Map<String, String> _humans() {
@@ -156,8 +156,12 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   void _openParticipants() {
     final app = AppScope.read(context);
+    // Reopened, a conversation's agents stay as they are (design §5.1); its owner is told why.
     showParticipants(context,
-        agents: _members(app), people: _humans().values.toList(), onFocus: (id) => _focus(id));
+        agents: _members(app),
+        people: _humans().values.toList(),
+        onFocus: (id) => _focus(id),
+        addOnlyAtCreation: _info?.ownsConversation == true && !_session.coordinator);
   }
 
   /// The focused session's pull request (mobile-pr-panel.md §3.1); null for a coordinator, whose page has none.

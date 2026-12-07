@@ -8,6 +8,7 @@ import 'package:agentconnect/core/auth/token_store.dart';
 import 'package:agentconnect/features/desktop/desktop_nav.dart';
 import 'package:agentconnect/features/desktop/desktop_shell.dart';
 import 'package:agentconnect/features/desktop/session_panel.dart';
+import 'package:agentconnect/features/sessions/participants_sheet.dart';
 import 'package:agentconnect/features/sessions/session_header_bar.dart';
 import 'package:agentconnect/features/sessions/session_tile.dart';
 import 'package:agentconnect/features/sessions/workspace_sheet.dart';
@@ -794,5 +795,33 @@ void main() {
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
+  });
+
+  // Removing an agent from a new chat's participants: a swipe on phones, a button on the Mac.
+  Future<void> participants(WidgetTester tester) async {
+    await tester.pumpWidget(app((c) => TextButton(
+          onPressed: () => showParticipants(c,
+              agents: const [
+                RoomMember(agent: Agent(id: 'a1', name: 'alpha'), primary: true),
+                RoomMember(agent: Agent(id: 'a2', name: 'beta')),
+              ],
+              people: const [],
+              edit: RosterActions(onAdd: () {}, onRemove: (_) {})),
+          child: const Text('open'),
+        )));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+  }
+
+  on('iOS: an agent is removed by swiping its row', TargetPlatform.iOS, (tester) async {
+    await participants(tester);
+    expect(find.byType(Dismissible), findsOneWidget);
+    expect(find.byTooltip('Remove beta'), findsNothing);
+  });
+
+  on('Mac: an agent is removed with its row\'s button', TargetPlatform.macOS, (tester) async {
+    await participants(tester);
+    expect(find.byType(Dismissible), findsNothing);
+    expect(find.byTooltip('Remove beta'), findsOneWidget);
   });
 }

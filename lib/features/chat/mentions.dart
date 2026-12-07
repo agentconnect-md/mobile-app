@@ -35,12 +35,20 @@ class MentionTextController extends TextEditingController {
   }
 }
 
-/// A member the @ list offers.
+/// An agent the @ list offers: a member, or on a new chat's page one that picking adds (design §5.4).
 class MentionCandidate {
-  const MentionCandidate(this.agentId, this.name, this.agent);
+  const MentionCandidate(this.agentId, this.name, this.agent, {this.adds = false, this.blocked});
   final String agentId;
   final String name;
   final Agent? agent;
+
+  /// Not in the conversation: picking it adds it.
+  final bool adds;
+
+  /// Why it can't be added (the row is dimmed and skipped); null: it can.
+  final String? blocked;
+
+  bool get pickable => blocked == null;
 }
 
 /// Height of one @ list row.
@@ -107,25 +115,35 @@ class _MentionListState extends State<MentionList> {
             itemCount: widget.candidates.length,
             itemBuilder: (context, i) {
               final c = widget.candidates[i];
+              final note = c.blocked ?? (c.adds ? l.mentionAddToConversation : l.mentionInConversation);
               return Semantics(
                 button: true,
+                enabled: c.pickable,
                 selected: i == widget.active,
                 child: InkWell(
-                  onTap: () => widget.onPick(c),
+                  onTap: c.pickable ? () => widget.onPick(c) : null,
                   child: Ink(
-                    color: i == widget.active ? p.sunken : null,
+                    color: i == widget.active && c.pickable ? p.sunken : null,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Row(children: [
-                      AgentAvatar(
-                          iconUrl: c.agent?.iconUrl, runtime: c.agent?.runtime, name: c.name, size: 24, showDot: false),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(c.name,
-                            maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, color: p.ink)),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(l.mentionInConversation, style: TextStyle(fontSize: 12, color: p.tertiary)),
-                    ]),
+                    child: Opacity(
+                      opacity: c.pickable ? 1 : 0.5,
+                      child: Row(children: [
+                        AgentAvatar(
+                            iconUrl: c.agent?.iconUrl, runtime: c.agent?.runtime, name: c.name, size: 24, showDot: false),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(c.name,
+                              maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, color: p.ink)),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(note,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: c.adds && c.pickable ? p.link : p.tertiary)),
+                        ),
+                      ]),
+                    ),
                   ),
                 ),
               );

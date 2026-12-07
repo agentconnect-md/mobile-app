@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 
 import '../../core/api/models.dart';
+import '../../core/coordinator.dart' show roomCap;
 import '../../l10n/app_localizations.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/icons.dart';
@@ -11,78 +13,189 @@ import '../nav.dart';
 
 /// One agent of a conversation, as its header and participants sheet show it.
 class RoomMember {
-  const RoomMember({required this.session, this.agent, this.focused = false});
+  const RoomMember({this.session, this.agent, this.focused = false, this.primary = false})
+      : assert(session != null || agent != null);
 
-  /// The agent's session in this conversation.
-  final SessionRow session;
+  /// The agent's session in this conversation; null on a new chat's page, which has none yet.
+  final SessionRow? session;
   final Agent? agent;
   final bool focused;
 
-  String get name => agent?.label ?? session.agentName;
+  /// The agent the conversation was created with: never removed.
+  final bool primary;
+
+  String get agentId => session?.agentId ?? agent!.id;
+  String get name => agent?.label ?? session!.agentName;
 }
 
-/// The conversation's agents and people (design §5.6): tapping an agent makes it the focus, ↗ opens the agent.
+/// What the participants sheet may change: only a conversation still on its new-chat page (design §5.1).
+class RosterActions {
+  const RosterActions({required this.onAdd, required this.onRemove, this.lockedReason, this.full = false});
+
+  /// Opens the add picker (the sheet has closed).
+  final VoidCallback onAdd;
+
+  /// Removes a member the person confirmed removing (the sheet has closed).
+  final ValueChanged<RoomMember> onRemove;
+
+  /// Why nothing can change right now; null: it can.
+  final String? lockedReason;
+
+  /// The roster is at the cap.
+  final bool full;
+}
+
+/// The conversation's agents and people (design §5.6); [edit] adds and removes, [addOnlyAtCreation] says why not.
 Future<void> showParticipants(BuildContext context,
-    {required List<RoomMember> agents, required List<String> people, ValueChanged<String>? onFocus}) {
+    {required List<RoomMember> agents,
+    required List<String> people,
+    ValueChanged<String>? onFocus,
+    RosterActions? edit,
+    bool addOnlyAtCreation = false}) {
   return showAppSheet<void>(
     context: context,
     showDragHandle: true,
     useSafeArea: true,
     isScrollControlled: true,
-    builder: (c) => _ParticipantsSheet(agents: agents, people: people, onFocus: onFocus),
+    builder: (c) => _ParticipantsSheet(
+        agents: agents, people: people, onFocus: onFocus, edit: edit, addOnlyAtCreation: addOnlyAtCreation),
   );
 }
 
 class _ParticipantsSheet extends StatelessWidget {
-  const _ParticipantsSheet({required this.agents, required this.people, this.onFocus});
+  const _ParticipantsSheet(
+      {required this.agents, required this.people, this.onFocus, this.edit, this.addOnlyAtCreation = false});
   final List<RoomMember> agents;
   final List<String> people;
   final ValueChanged<String>? onFocus;
+  final RosterActions? edit;
+  final bool addOnlyAtCreation;
+
+  /// Asks before removing [a]; on yes the sheet closes and the removal starts.
+  Future<bool> _confirmRemove(BuildContext context, RoomMember a) async {
+    final l = AppLocalizations.of(context);
+    final ok = await confirmDialog(context,
+            title: l.removeAgentTitle(a.name),
+            body: l.removeAgentBody,
+            cancel: l.cancel,
+            confirm: l.remove,
+            destructive: true) ??
+        false;
+    return ok && context.mounted;
+  }
+
+  void _removed(BuildContext context, RoomMember a) {
+    Navigator.of(context).maybePop();
+    edit?.onRemove(a);
+  }
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
+    final edit = this.edit;
+    final locked = edit?.lockedReason;
     Widget section(String text) => Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: Text(text.toUpperCase(), style: mono(context, size: 11, color: p.tertiary)),
         );
+    Widget agentRow(RoomMember a) {
+      final removable = edit != null && !a.primary;
+      final focusable = onFocus != null && a.session != null && agents.length > 1 && !a.focused;
+      final tile = ListTile(
+        minTileHeight: 52,
+        leading:
+            AgentAvatar(iconUrl: a.agent?.iconUrl, runtime: a.agent?.runtime, name: a.name, size: 30, showDot: false),
+        title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: a.focused && (a.agent?.model ?? a.session?.model) != null
+            ? Text([a.agent?.model ?? a.session?.model, a.agent?.daemonName].whereType<String>().join(' · '),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 12))
+            : null,
+        selected: a.focused && agents.length > 1,
+        onTap: focusable
+            ? () {
+                Haptics.selection();
+                Navigator.of(context).maybePop();
+                onFocus?.call(a.session!.sessionId);
+              }
+            : null,
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (a.focused && agents.length > 1)
+            Semantics(label: l.focusedAgent, child: Icon(AppIcons.check, size: 18, color: p.brandText)),
+          if (a.agent != null)
+            IconButton(
+              tooltip: l.openAgentNamed(a.name),
+              onPressed: () {
+                Navigator.of(context).maybePop();
+                openAgent(context, a.agent!);
+              },
+              icon: Icon(AppIcons.northEast, size: 18),
+            ),
+          // The Mac has no swipe: removing is a button.
+          if (removable && isMacOS)
+            IconButton(
+              tooltip: locked ?? l.removeAgentNamed(a.name),
+              onPressed: locked != null
+                  ? null
+                  : () async {
+                      if (await _confirmRemove(context, a) && context.mounted) _removed(context, a);
+                    },
+              icon: Icon(AppIcons.close, size: 18),
+            ),
+        ]),
+      );
+      if (!removable || isMacOS) return tile;
+      // Phones: swipe left to remove; screen readers get the same as an action.
+      return Semantics(
+        customSemanticsActions: locked != null
+            ? null
+            : {
+                CustomSemanticsAction(label: l.removeAgentNamed(a.name)): () async {
+                  if (await _confirmRemove(context, a) && context.mounted) _removed(context, a);
+                },
+              },
+        child: Dismissible(
+          key: ValueKey('member:${a.agentId}'),
+          direction: locked != null ? DismissDirection.none : DismissDirection.endToStart,
+          confirmDismiss: (_) => _confirmRemove(context, a),
+          onDismissed: (_) => _removed(context, a),
+          background: Container(
+            color: p.errorSoft,
+            alignment: Alignment.centerRight,
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Text(l.remove, style: TextStyle(color: p.error, fontWeight: FontWeight.w600)),
+          ),
+          child: tile,
+        ),
+      );
+    }
+
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           section(l.headerAgents),
-          for (final a in agents)
+          for (final a in agents) agentRow(a),
+          if (edit != null)
             ListTile(
+              key: const ValueKey('add-agent'),
               minTileHeight: 52,
-              leading: AgentAvatar(
-                  iconUrl: a.agent?.iconUrl, runtime: a.agent?.runtime, name: a.name, size: 30, showDot: false),
-              title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: a.focused && (a.agent?.model ?? a.session.model) != null
-                  ? Text([a.agent?.model ?? a.session.model, a.agent?.daemonName].whereType<String>().join(' · '),
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 12))
+              enabled: locked == null && !edit.full,
+              leading: Container(
+                width: 30,
+                height: 30,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: p.border)),
+                child: Icon(AppIcons.add, size: 18, color: p.secondary),
+              ),
+              title: Text(l.addAgentToRoom),
+              subtitle: locked != null || edit.full
+                  ? Text(locked ?? l.roomCapNote(roomCap), style: TextStyle(fontSize: 12, color: p.secondary))
                   : null,
-              selected: a.focused && agents.length > 1,
-              onTap: agents.length > 1 && !a.focused
-                  ? () {
-                      Haptics.selection();
-                      Navigator.of(context).maybePop();
-                      onFocus?.call(a.session.sessionId);
-                    }
-                  : null,
-              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                if (a.focused && agents.length > 1)
-                  Semantics(label: l.focusedAgent, child: Icon(AppIcons.check, size: 18, color: p.brandText)),
-                if (a.agent != null)
-                  IconButton(
-                    tooltip: l.openAgentNamed(a.name),
-                    onPressed: () {
-                      Navigator.of(context).maybePop();
-                      openAgent(context, a.agent!);
-                    },
-                    icon: Icon(AppIcons.northEast, size: 18),
-                  ),
-              ]),
+              onTap: () {
+                Navigator.of(context).maybePop();
+                edit.onAdd();
+              },
             ),
           if (people.isNotEmpty) ...[
             section(l.headerPeopleSection),
@@ -93,6 +206,11 @@ class _ParticipantsSheet extends StatelessWidget {
                 title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
           ],
+          if (addOnlyAtCreation)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Text(l.addAgentsAtCreation, style: TextStyle(fontSize: 13, color: p.secondary)),
+            ),
           const SizedBox(height: 8),
         ]),
       ),
