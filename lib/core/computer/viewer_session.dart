@@ -312,8 +312,9 @@ class ComputerViewerSession {
   }
 
   Future<void> start() async {
+    final ViewerGrant first;
     try {
-      _grant = await grant();
+      first = await grant();
     } on ApiException catch (e) {
       _end(ViewerError.fromStatus(e.status));
       return;
@@ -321,7 +322,9 @@ class ComputerViewerSession {
       _end(const ViewerError(ViewerErrorKind.network));
       return;
     }
+    // Stopped while the grant was out: the token is not kept.
     if (_stopped) return;
+    _grant = first;
     if (_grant!.relays.isEmpty) {
       _end(const ViewerError(ViewerErrorKind.unavailable));
       return;
@@ -354,6 +357,8 @@ class ComputerViewerSession {
   }
 
   void _end(ViewerError error) {
+    // Already stopped (or disposed): nothing to report.
+    if (_stopped) return;
     _stopped = true;
     _cancelTimers();
     _grant = null;

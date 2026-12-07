@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -306,6 +307,23 @@ void main() {
         expect(s.state.value.phase, ViewerPhase.live);
         async.elapse(const Duration(seconds: 10));
         expect(minted, 3);
+      });
+    });
+
+    test('a grant that lands after the session was disposed is dropped, refused or not', () {
+      fakeAsync((async) {
+        for (final refuse in [false, true]) {
+          final pending = Completer<ViewerGrant>();
+          final desk = _Desktop();
+          final s = ComputerViewerSession(grant: () => pending.future, computerId: _cid, transport: desk.call);
+          Object? failure;
+          s.start().catchError((Object e) => failure = e);
+          s.dispose();
+          refuse ? pending.completeError(ApiException(403)) : pending.complete(_grant());
+          async.elapse(const Duration(seconds: 10));
+          expect(failure, isNull, reason: 'refuse=$refuse');
+          expect(desk.calls, isEmpty, reason: 'refuse=$refuse');
+        }
       });
     });
 
