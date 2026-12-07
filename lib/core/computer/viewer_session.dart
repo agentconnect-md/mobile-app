@@ -690,12 +690,7 @@ class ComputerViewerSession {
         connected.completeError(StateError('ICE failed'));
       }
       // Once live, a dropped peer walks the ladder again instead of freezing.
-      if (established && _peer == peer && state.value.media != null && (s == 'failed' || s == 'closed' || s == 'disconnected')) {
-        _closePeer();
-        state.value = state.value.copyWith(clearMedia: true);
-        _restartFrames(now: true);
-        if (!_stopped) unawaited(_connectMedia());
-      }
+      if (established && _peer == peer && (s == 'failed' || s == 'closed' || s == 'disconnected')) _mediaDropped();
     });
     try {
       await peer.setRemoteOffer(asStr(offer['sdp']) ?? '');
@@ -764,8 +759,15 @@ class ComputerViewerSession {
     _channel = channel;
     _pingTimer?.cancel();
     // A ping every 2 s keeps the desktop's session; it closes one silent for 10 s.
+    _lastPong = _now();
     _pingTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (channel.open && _channel == channel) {
+      if (_channel != channel) return;
+      // The desktop answers every ping; ten silent seconds mean it closed the session, which ICE may not notice.
+      if (state.value.media != null && _now().difference(_lastPong) > pongTimeout) {
+        _mediaDropped();
+        return;
+      }
+      if (channel.open) {
         _pingAt = _now();
         channel.send('ping');
       }
@@ -780,6 +782,7 @@ class ComputerViewerSession {
         if (chunks != null) _showPushedFrame(BrowserFrameAssembler.join(chunks));
         return;
       }
+      if (m.text == 'pong') _lastPong = _now();
       if (m.text == 'pong' && _pingAt != null && _mediaSurface == ViewerSurface.browser) {
         final rtt = _now().difference(_pingAt!).inMilliseconds;
         state.value = state.value.copyWith(mediaStats: ViewerMediaStats(rttMs: rtt));
@@ -813,6 +816,19 @@ class ComputerViewerSession {
     } catch (_) {
       // Stats are a nicety.
     }
+  }
+
+  /// How long a live peer may go without a pong before it counts as dropped.
+  static const pongTimeout = Duration(seconds: 10);
+  DateTime _lastPong = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// A live peer stopped: screenshots carry on and the ladder is walked again.
+  void _mediaDropped() {
+    if (state.value.media == null || _stopped) return;
+    _closePeer();
+    state.value = state.value.copyWith(clearMedia: true);
+    _restartFrames(now: true);
+    unawaited(_connectMedia());
   }
 
   /// Stops any ladder under way and closes the peer.

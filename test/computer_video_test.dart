@@ -86,8 +86,10 @@ class _Rig {
     return p;
   }
 
-  ComputerViewerSession session({bool video = true, Future<ViewerGrant> Function()? grant, ViewerGrant? fixed}) =>
+  ComputerViewerSession session(
+          {bool video = true, Future<ViewerGrant> Function()? grant, ViewerGrant? fixed, DateTime Function()? now}) =>
       ComputerViewerSession(
+        now: now,
         grant: grant ??
             () async =>
                 fixed ??
@@ -385,6 +387,29 @@ void main() {
         expect(rig.peers.first.closed, isTrue);
         expect(s.state.value.notes.first, contains('no connection within 6 s'));
         expect(s.state.value.media, MediaPath.turn);
+        s.dispose();
+      });
+    });
+
+    test('a live peer whose desktop stops answering pings counts as dropped and reconnects', () {
+      fakeAsync((async) {
+        final rig = _Rig();
+        final t0 = DateTime(2026, 12, 7);
+        final s = rig.session(now: () => t0.add(async.elapsed));
+        s.start();
+        async.elapse(const Duration(milliseconds: 50));
+        final channel = FakeChannel();
+        rig.peers.single.channels_.add(channel);
+        async.elapse(Duration.zero);
+        // Answered pings keep it.
+        async.elapse(const Duration(seconds: 20));
+        expect(rig.peers, hasLength(1));
+        // Silence: ICE still says connected, but after 10 s the peer is replaced.
+        channel.autoPong = false;
+        async.elapse(const Duration(seconds: 13));
+        expect(rig.peers.first.closed, isTrue);
+        expect(rig.peers, hasLength(2));
+        expect(s.state.value.media, MediaPath.direct);
         s.dispose();
       });
     });
