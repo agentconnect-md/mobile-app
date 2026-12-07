@@ -187,6 +187,13 @@ All with existing endpoints / frames:
   least 5 s); a renewal refused 403/404/409 (or 401) ends watching, anything else retries after 10 s; a 503
   `computer_not_attached` tries the next relay. The viewer base and renewal rules are checked against agentconnect's
   shared vectors in `test/vectors/computer-viewer` (`scripts/viewer-vectors.sh <commit>` refreshes them).
+  Video: `POST …/view/api/rtc/offer {transport}` → `{id, sdp, candidates}`; answer with `rtc/answer {id, sdp}` (direct
+  and TURN: after gathering, every candidate in the SDP; STUN: at once, then `rtc/candidate {id, candidate}` up and
+  `rtc/candidates {id, after}` polled for the desktop's late ones). TURN uses the grant's `iceServers` with
+  `iceTransportPolicy: relay`. Only `rtc/offer` may move to another relay after a request that never left. On the
+  desktop's DataChannel: `ping` every 2 s (it closes a session silent for 10 s) and `{seq, type:'auth', token}` after
+  each renewal. The ladder, its timeouts and the Browser frame reassembly are checked against `ladder.json` and
+  `browser-frame-chunks.json`. `GET /runtime-config` `computerViewer.appVideo` false (or absent) keeps screenshots.
 
 ## Schedules (2026-11-19; read from the server source, not yet run live)
 From `packages/control-plane/src/http/routes/crons.ts` and the console's `lib/api.ts` / `lib/cron.ts`:
