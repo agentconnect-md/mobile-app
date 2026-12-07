@@ -21,6 +21,7 @@ import '../approvals/approval_card.dart';
 import '../chat/bubbles.dart';
 import '../../core/api/workspace.dart';
 import '../chat/chat_view.dart';
+import '../chat/mentions.dart';
 import '../chat/run_settings.dart';
 import '../desktop/session_panel.dart';
 import 'task_widgets.dart';
@@ -132,6 +133,21 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _newProbe();
     _loadTasks();
     _publish();
+  }
+
+  /// A chat thread several agents answered in (not a merged webchat timeline): a message continues one member's
+  /// session, picked above the box (design §5.6, web's recipient chip).
+  List<SessionRow> get _recipients =>
+      _merged ? const [] : [for (final x in _members0) if (x.canContinue && !x.isWebchat) x];
+
+  Future<void> _pickRecipient() async {
+    final app = AppScope.read(context);
+    final l = AppLocalizations.of(context);
+    final pick = await showActionMenu<String>(context, cancel: l.cancel, actions: [
+      for (final x in _recipients)
+        MenuAction(x.sessionId, AppIcons.smartToyOutlined, app.orgData?.agent(x.agentId)?.label ?? x.agentName),
+    ]);
+    if (pick != null && mounted) _focus(pick);
   }
 
   /// The conversation's agents for its header and participants sheet, the primary first once known.
@@ -768,6 +784,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
               ? widget.fillRequestId
               : null,
           conversationId: s.webchatConversationId,
+          recipient: _recipients.length > 1 && _recipients.any((x) => x.sessionId == s.sessionId)
+              ? (busy) => RecipientChip(name: agent?.label ?? s.agentName, onTap: busy ? null : _pickRecipient)
+              : null,
           // A webchat conversation's members are its roster until the chat connects and `ready` says.
           roster: s.isWebchat ? _agentIds.toList() : const [],
           byAuthor: _agentIds.length > 1,

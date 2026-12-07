@@ -257,6 +257,14 @@
   "removeAgentFailed": "Couldn't remove {agent}.",
   "@removeAgentFailed": {"placeholders": {"agent": {"type": "String"}}},
   "routeEveryone": "→ Everyone",
+  "sendTo": "To {agent}",
+  "@sendTo": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
   "routeTo": "→ {names}",
   "@routeTo": {
     "placeholders": {

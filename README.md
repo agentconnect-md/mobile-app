@@ -118,7 +118,9 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   members whose loaded rows end latest, so nothing is skipped. A member hidden from the person is left out; one
   whose machine is offline is named. Read marks are kept per member session. The focus (participants sheet) only
   picks whose workspace, tasks and details show; a link or push about one agent opens the whole conversation
-  focused on it.
+  focused on it. A chat thread several agents answered in (Slack and other chat apps) still reads
+  one member at a time; a "To <agent> ▾" chip above the box says which member's session a message continues and
+  picks another (not while a turn runs).
 - **Starting a conversation with several agents**: Home's ask box has a "+" beside the agent choice, and the New
   chat picker (Sessions, the Mac's ⌘N) a "+" on each row: the agents gather as chips (the first is the primary,
   unmarked; a chip is removed by tapping it; up to 8). Agents that can't join are dimmed with the reason (offline,
