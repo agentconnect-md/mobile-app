@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/api/models.dart';
 import '../../core/webchat/addressing.dart';
 import '../../l10n/app_localizations.dart';
+import '../../ui/icons.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 
@@ -171,6 +172,34 @@ class RoutingHint extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
       child: Text(names.isEmpty ? l.routeEveryone : l.routeTo(names.join(', ')),
           maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.secondary)),
+    );
+  }
+}
+
+/// "To Agent B ▾" above the box: the member of a chat thread a message continues (design §5.6).
+class RecipientChip extends StatelessWidget {
+  const RecipientChip({super.key, required this.name, this.onTap});
+  final String name;
+
+  /// Picks another member; null while a turn runs.
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 4, bottom: 4),
+        child: TextButton.icon(
+          onPressed: onTap,
+          icon: Icon(AppIcons.expandMore, size: 16),
+          iconAlignment: IconAlignment.end,
+          label: Text(l.sendTo(name),
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: onTap == null ? p.tertiary : p.ink)),
+        ),
+      ),
     );
   }
 }

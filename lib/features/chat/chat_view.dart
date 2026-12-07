@@ -74,6 +74,7 @@ class ChatView extends StatefulWidget {
     this.continuationThread = false,
     this.readOnly = false,
     this.connectOnOpen = false,
+    this.recipient,
     this.roster = const [],
     this.rosterEdit,
     this.onRoster,
@@ -102,6 +103,10 @@ class ChatView extends StatefulWidget {
 
   /// Resolve the grant and relay capability before enabling sends.
   final bool connectOnOpen;
+
+  /// Above the box in a chat thread several agents answered in: which one the message continues (design §5.6).
+  /// Given whether a turn runs, since the choice can't change then.
+  final Widget Function(bool busy)? recipient;
 
   /// The conversation's agents as known before the chat connects (its `ready` roster wins once it does).
   final List<String> roster;
@@ -1012,6 +1017,7 @@ class _ChatViewState extends State<ChatView> {
               ),
             // While the @ list is open these give way to it, so the keyboard leaves room for the transcript.
             if (c != null && !readOnly && !mentioning) QueuedMessages(chat: c),
+            if (widget.recipient != null && !readOnly && !mentioning) widget.recipient!(c?.busy ?? false),
             if (multi && !readOnly && !mentioning)
               RoutingHint(names: [
                 for (final id in routedTo) ?roster.where((r) => r.agentId == id).firstOrNull?.name,
