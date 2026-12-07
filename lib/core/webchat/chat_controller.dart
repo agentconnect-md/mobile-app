@@ -23,8 +23,13 @@ class LiveItem {
       this.fill,
       this.images = const [],
       this.files = const [],
-      this.waitTurn});
+      this.waitTurn,
+      this.agentId});
   final LiveKind kind;
+
+  /// The agent whose stream (or post) this came in; null for the person's own rows
+  /// and when the frame named none.
+  final String? agentId;
 
   /// A wait notice ("Starting sandbox…"): the turn it belongs to. It is shown
   /// only until that turn's next notice or first output. Null for every other row.
@@ -123,13 +128,39 @@ enum ComposerNoteKind {
 
   /// A message sent again after a reconnect was refused: the agent is busy.
   turnBusy,
+
+  /// A participant had left the conversation before the message reached it.
+  notParticipant,
 }
 
 /// Something that happened to a message the person sent, shown above the box.
 class ComposerNote {
-  const ComposerNote(this.kind, [this.count = 1]);
+  const ComposerNote(this.kind, [this.count = 1, this.agentId]);
   final ComposerNoteKind kind;
   final int count;
+
+  /// The agent the note is about, in a multi-agent room; null means the chat's own agent.
+  final String? agentId;
+}
+
+/// One agent's stream of one turn (`(turnId, agentId)`): a multi-target turn has one per target, and an
+/// agent-started turn one of its own. A single-agent chat has one lane per turn.
+class ChatLane {
+  ChatLane(this.turnId, this.agentId);
+  final String turnId;
+  final String agentId;
+  final OutputOrderer orderer = OutputOrderer();
+
+  /// The daemon took the turn (`ack.accepted`).
+  bool acked = false;
+
+  /// Its `done` came, or it can't be followed any more.
+  bool done = false;
+
+  /// Thinking / Using tool, as a code, and the tool's title.
+  String? statusLine;
+  String? statusTool;
+  bool waitingApproval = false;
 }
 
 /// A steer waiting for the daemon's verdict.
@@ -209,8 +240,26 @@ class ChatController extends ChangeNotifier {
   /// The runtime's predicted next prompt: offered, never sent by itself.
   String? suggestion;
 
+  /// The conversation's roster from `ready`, primary first; empty until connected.
+  List<Participant> roster = const [];
+
   /// Agents in the conversation, from `ready` (0 until connected).
-  int participants = 0;
+  int get participants => roster.length;
+
+  /// More than one agent: every send names them all and each answers in a lane of its own.
+  bool get multi => roster.length > 1;
+
+  /// The agent frames that name none belong to: the primary, else this chat's agent.
+  String get _defaultAgent {
+    for (final p in roster) {
+      if (p.primary) return p.agentId;
+    }
+    return roster.isNotEmpty ? roster.first.agentId : agentId;
+  }
+
+  /// Lanes of the running turn and of turns agents started, oldest first.
+  List<ChatLane> get lanes => List.unmodifiable(_lanes.values);
+  final Map<String, ChatLane> _lanes = {};
 
   /// The relay's `ready.features`; null until the first `ready`.
   Set<String>? features;
@@ -273,7 +322,9 @@ class ChatController extends ChangeNotifier {
   bool _ready = false;
   String? _turnId;
   OutputOrderer _orderer = OutputOrderer();
-  String? _pendingSend;
+
+  /// The turn sent before the connection was ready; it is encoded once `ready` names the roster.
+  Map<String, Object?>? _pendingSend;
   int _attempt = 0;
   Timer? _retry;
   final Map<String, LiveItem> _segments = {};
@@ -386,7 +437,7 @@ class ChatController extends ChangeNotifier {
     if (f == null) return;
     switch (f) {
       case ReadyFrame():
-        participants = f.participants;
+        roster = f.roster;
         features = f.features;
         final threadFeature = continuationThread ? continuationThreadsFeature : webchatThreadsFeature;
         if (thread != null && !anyThread && !f.features.contains(threadFeature)) {
@@ -411,9 +462,7 @@ class ChatController extends ChangeNotifier {
         final p = _pendingSend;
         if (p != null) {
           _pendingSend = null;
-          _write(p);
-          _turnSocket = _socket;
-          _unackedAt = clock();
+          _writeTurn(p);
         }
         // A steer nobody answered rides the new connection under the same turn
         // id: the daemon confirms a copy it already took, never runs it twice.
@@ -433,6 +482,17 @@ class ChatController extends ChangeNotifier {
       case AckFrame(accepted: false, reason: 'busy', turnId: final id?) when busy && _resent && id == _turnId:
         _attaching = true;
         _resume();
+      case AckFrame(:final accepted, :final turnId, :final reason) when multi && turnId != null && turnId == _turnId:
+        // One verdict per target: a refusal ends that agent's lane, and the turn once every lane has ended.
+        final lane = _lane(turnId, f.agentId);
+        if (accepted) {
+          lane.acked = true;
+          _unacked = null;
+        } else {
+          lane.done = true;
+          if (reason == 'not_participant') note = ComposerNote(ComposerNoteKind.notParticipant, 1, lane.agentId);
+          _endIfSettled();
+        }
       case AckFrame(:final accepted, :final turnId):
         if (!accepted) {
           busy = false;
@@ -488,6 +548,12 @@ class ChatController extends ChangeNotifier {
         if (f.turnId?.startsWith('fill:') ?? false) {
           // A card handed out on its own (`fill_open`): not part of any turn's stream.
           _apply(f);
+        } else if (multi && f.turnId != null) {
+          // Each agent numbers its own stream.
+          final lane = _lane(f.turnId!, f.agentId);
+          for (final o in lane.orderer.add(f)) {
+            _apply(o, lane);
+          }
         } else {
           for (final o in _orderer.add(f)) {
             _apply(o);
@@ -495,15 +561,35 @@ class ChatController extends ChangeNotifier {
         }
       case PostFrame(:final text, :final fromAgent, :final postId, :final images):
         final (body, files) = splitFilesMarker(text);
-        if (fromAgent && !_hasText(body)) {
-          items.add(LiveItem(LiveKind.agent, body, key: postId, images: images, files: files));
+        final by = f.agentId;
+        if (fromAgent && !_hasText(body, by)) {
+          items.add(LiveItem(LiveKind.agent, body, key: postId, images: images, files: files, agentId: by));
         } else if (fromAgent && (images.isNotEmpty || files.isNotEmpty)) {
           // The streamed text is already shown: attach the post's files to it.
-          final i = items.lastIndexWhere((x) => x.kind == LiveKind.agent && x.text == body);
+          final i = items.lastIndexWhere((x) => x.kind == LiveKind.agent && x.text == body && _same(x.agentId, by));
           final cur = items[i];
-          items[i] = LiveItem(LiveKind.agent, cur.text, key: cur.key, images: images, files: files);
+          items[i] = LiveItem(LiveKind.agent, cur.text,
+              key: cur.key, images: images, files: files, agentId: cur.agentId ?? by);
           _segments.updateAll((k, v) => identical(v, cur) ? items[i] : v);
         }
+      case DoneFrame(:final turnId, :final error) when multi && turnId != null:
+        // One agent's stream ended: the turn goes on until every lane has.
+        final lane = _lane(turnId, f.agentId);
+        for (final o in lane.orderer.flush()) {
+          _apply(o, lane);
+        }
+        for (final i in items) {
+          if (i.kind == LiveKind.elicit && i.elicitOutcome == null && i.turnId == turnId &&
+              _same(i.agentId, lane.agentId)) {
+            i.elicitOutcome = 'cancelled';
+          }
+        }
+        if (error == null) _endWait(_waitKey(turnId, lane));
+        lane
+          ..done = true
+          ..statusLine = null
+          ..waitingApproval = false;
+        if (turnId == _turnId) _endIfSettled();
       case DoneFrame(:final turnId, :final error):
         for (final o in _orderer.flush()) {
           _apply(o);
@@ -662,6 +748,7 @@ class ChatController extends ChangeNotifier {
   /// unless it is known to be over. The transcript reload that follows shows
   /// what the agent saved.
   void _loseTurn(ComposerNoteKind? why) {
+    _endLanes();
     busy = false;
     statusLine = null;
     waitingApproval = false;
@@ -697,8 +784,44 @@ class ChatController extends ChangeNotifier {
   /// Frames of another thread (or of the root, in a thread) aren't this chat's.
   bool _mine(String? frameThread) => anyThread || frameThread == thread;
 
-  bool _hasText(String t) =>
-      t.isNotEmpty && items.any((i) => i.kind == LiveKind.agent && i.text == t);
+  bool _hasText(String t, [String? by]) =>
+      t.isNotEmpty && items.any((i) => i.kind == LiveKind.agent && i.text == t && _same(i.agentId, by));
+
+  /// Same author, or one side doesn't say (a single-agent chat).
+  bool _same(String? a, String? b) => a == null || b == null || a == b;
+
+  /// The lane of [turnId] for [agent] (the default agent when the frame names none), made on first use.
+  ChatLane _lane(String turnId, String? agent) {
+    final a = agent ?? _defaultAgent;
+    return _lanes.putIfAbsent('$turnId $a', () => ChatLane(turnId, a));
+  }
+
+  /// A wait notice belongs to one agent's stream in a multi-agent room: the others' output doesn't end it.
+  String _waitKey(String? turnId, ChatLane? lane) => lane == null ? (turnId ?? '') : '${lane.turnId} ${lane.agentId}';
+
+  /// The running turn of a multi-agent room ends once every one of its lanes has.
+  void _endIfSettled() {
+    final id = _turnId;
+    if (id == null || _lanes.values.any((l) => l.turnId == id && !l.done)) return;
+    busy = false;
+    statusLine = null;
+    waitingApproval = false;
+    _turnId = null;
+    _forget();
+    _nextOwnTurn();
+  }
+
+  /// Every lane of the running turn ends (it can't be followed any more).
+  void _endLanes() {
+    for (final l in _lanes.values) {
+      if (l.turnId == _turnId) {
+        l
+          ..done = true
+          ..statusLine = null
+          ..waitingApproval = false;
+      }
+    }
+  }
 
   /// Takes the turn's wait notice off the list (see [NoticeEvent]).
   void _endWait(String? turnId) {
@@ -706,30 +829,33 @@ class ChatController extends ChangeNotifier {
     items.removeWhere((i) => i.kind == LiveKind.notice && i.waitTurn == turn);
   }
 
-  void _apply(OutputFrame o) {
+  void _apply(OutputFrame o, [ChatLane? lane]) {
     final e = o.event;
     if (e == null) return;
+    final by = lane?.agentId ?? o.agentId;
     // Output is the wait ending; a standing notice leaves the wait as it is.
-    if (e is! NoticeEvent || !e.standing) _endWait(o.turnId);
+    if (e is! NoticeEvent || !e.standing) _endWait(_waitKey(o.turnId, lane));
     switch (e) {
       case MessageEvent():
         statusLine = null;
-        final id = e.segmentId ?? e.postId ?? '_';
+        lane?.statusLine = null;
+        final id = e.segmentId ?? e.postId ?? (lane == null ? '_' : '_ ${lane.agentId}');
         final cur = _segments[id];
         if (cur != null) {
           cur.text += e.text;
         } else {
-          final it = LiveItem(LiveKind.agent, e.text, key: id);
+          final it = LiveItem(LiveKind.agent, e.text, key: id, agentId: by);
           _segments[id] = it;
           items.add(it);
         }
       case ThinkingEvent():
         statusLine = 'thinking';
+        lane?.statusLine = 'thinking';
         final last = items.isNotEmpty ? items.last : null;
-        if (last != null && last.kind == LiveKind.thinking) {
+        if (last != null && last.kind == LiveKind.thinking && _same(last.agentId, by)) {
           last.text += e.text;
         } else {
-          items.add(LiveItem(LiveKind.thinking, e.text));
+          items.add(LiveItem(LiveKind.thinking, e.text, agentId: by));
         }
       case ToolEvent():
         final cur = _tools[e.toolCallId];
@@ -737,33 +863,36 @@ class ChatController extends ChangeNotifier {
           cur.status = e.status;
           if (e.title != null && e.title!.isNotEmpty) cur.text = e.title!;
         } else if (!e.isUpdate || e.title != null) {
-          final it = LiveItem(LiveKind.tool, e.title ?? '',
-              key: e.toolCallId, status: e.status);
+          final it = LiveItem(LiveKind.tool, e.title ?? '', key: e.toolCallId, status: e.status, agentId: by);
           _tools[e.toolCallId] = it;
           items.add(it);
         }
         statusLine = 'tool';
         statusTool = cur?.text ?? e.title;
+        lane
+          ?..statusLine = 'tool'
+          ..statusTool = statusTool;
       case SessionInfoEvent():
         if (e.title.isNotEmpty) title = e.title;
       case NoticeEvent():
         if (e.text.isNotEmpty) {
-          items.add(LiveItem(LiveKind.notice, e.text, waitTurn: e.standing ? null : (o.turnId ?? '')));
+          items.add(LiveItem(LiveKind.notice, e.text,
+              waitTurn: e.standing ? null : _waitKey(o.turnId, lane), agentId: by));
         }
         // A refused answer is said in a standing notice and leaves its card open
         // (a wait notice is only the turn's progress).
         if (e.standing) {
           for (final i in items) {
-            if (i.kind == LiveKind.elicit && i.elicitOutcome == null) i.elicitSent = false;
+            if (i.kind == LiveKind.elicit && i.elicitOutcome == null && _same(i.agentId, by)) i.elicitSent = false;
           }
         }
       case PermissionEvent():
         waitingApproval = true;
-        items.add(LiveItem(LiveKind.permission, e.tool,
-            requestId: e.requestId, detail: e.detail));
+        lane?.waitingApproval = true;
+        items.add(LiveItem(LiveKind.permission, e.tool, requestId: e.requestId, detail: e.detail, agentId: by));
       case FillRequestEvent(:final card):
         if (!items.any((i) => i.kind == LiveKind.fill && i.fill?.requestId == card.requestId)) {
-          items.add(LiveItem(LiveKind.fill, card.origin, requestId: card.requestId, fill: card));
+          items.add(LiveItem(LiveKind.fill, card.origin, requestId: card.requestId, fill: card, agentId: by));
         }
       case FillResolvedEvent(:final requestId, :final outcome):
         for (final i in items) {
@@ -774,7 +903,7 @@ class ChatController extends ChangeNotifier {
         }
       case ElicitationEvent(:final card):
         if (!items.any((i) => i.kind == LiveKind.elicit && i.requestId == card.requestId)) {
-          items.add(LiveItem(LiveKind.elicit, card.message, requestId: card.requestId)
+          items.add(LiveItem(LiveKind.elicit, card.message, requestId: card.requestId, agentId: by)
             ..elicit = card
             ..turnId = o.turnId);
         }
@@ -787,7 +916,8 @@ class ChatController extends ChangeNotifier {
           }
         }
       case CapabilityRequestEvent(:final card):
-        final it = LiveItem(LiveKind.capability, card.summary, requestId: card.requestId)..capability = card;
+        final it = LiveItem(LiveKind.capability, card.summary, requestId: card.requestId, agentId: by)
+          ..capability = card;
         final at = items.indexWhere((i) => i.kind == LiveKind.capability && i.requestId == card.requestId);
         // Asked again (a declined request reopened): the card opens again in place.
         if (at >= 0) {
@@ -874,23 +1004,40 @@ class ChatController extends ChangeNotifier {
     _steerable = false;
     _orderer = OutputOrderer();
     _segments.clear();
+    _lanes.removeWhere((_, l) => l.done);
     _turnId = newTurnId();
-    final frame = _encode({
+    final payload = <String, Object?>{
       'text': t,
       'turnId': _turnId,
       if (thread != null) 'thread': thread,
       if (images.isNotEmpty) 'attachments': [for (final i in images) i.toJson()],
       if (files.isNotEmpty) 'files': [for (final f in files) f.toJson()],
-    });
+    };
     _forget();
-    _unacked = frame;
+    _unacked = _encode(payload);
     if (_ready) {
-      _write(frame);
-      _turnSocket = _socket;
-      _unackedAt = clock();
+      _writeTurn(payload);
     } else {
-      _pendingSend = frame;
+      _pendingSend = payload;
     }
+  }
+
+  /// Sends the running turn. In a multi-agent room it names the whole roster (`mentions`, the standing
+  /// mention made explicit, as the console sends it): each agent then answers as addressed, and none goes
+  /// silent for answering the same message as another. A lane waits for each.
+  void _writeTurn(Map<String, Object?> payload) {
+    final id = payload['turnId'] as String?;
+    if (multi && id != null) {
+      payload = {...payload, 'mentions': [for (final p in roster) p.agentId]};
+      for (final p in roster) {
+        _lane(id, p.agentId);
+      }
+    }
+    final frame = _encode(payload);
+    _unacked = frame;
+    _write(frame);
+    _turnSocket = _socket;
+    _unackedAt = clock();
   }
 
   /// Drops the finished live turns once the saved transcript shows them, so
@@ -899,6 +1046,7 @@ class ChatController extends ChangeNotifier {
   void dropSettled() {
     if (busy) return;
     items.clear();
+    _lanes.removeWhere((_, l) => l.done);
   }
 
   /// Answers an in-stream approval card.
@@ -907,11 +1055,14 @@ class ChatController extends ChangeNotifier {
     item.answered = true;
     item.allowed = allow;
     waitingApproval = false;
+    for (final l in _lanes.values) {
+      if (l.agentId == item.agentId) l.waitingApproval = false;
+    }
     _write(_encode({
       'type': 'permission_choice',
       'requestId': item.requestId,
       'allow': allow,
-      'agentId': agentId,
+      'agentId': item.agentId ?? agentId,
     }));
     notifyListeners();
   }
@@ -931,7 +1082,7 @@ class ChatController extends ChangeNotifier {
       'type': 'fill_submit',
       'requestId': id,
       if (cancel) 'cancel': true else 'values': values ?? const [],
-      'agentId': agentId,
+      'agentId': item.agentId ?? agentId,
     }));
     item.fillSent = true;
     item.fillError = null;
@@ -954,7 +1105,7 @@ class ChatController extends ChangeNotifier {
       notifyListeners();
       return false;
     }
-    _write(_encode({'type': 'elicitation_choice', 'requestId': id, 'value': value, 'agentId': agentId}));
+    _write(_encode({'type': 'elicitation_choice', 'requestId': id, 'value': value, 'agentId': item.agentId ?? agentId}));
     item.elicitSent = true;
     item.elicitError = null;
     notifyListeners();
