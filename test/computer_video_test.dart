@@ -37,6 +37,12 @@ class _Rig {
   /// The selected pair a connected peer reports.
   (String, String)? route;
 
+  /// Holds the next `rtc/offer` answer until completed (one use).
+  Completer<void>? holdOffer;
+
+  /// How long `rtc/answer` takes.
+  Duration answerDelay = Duration.zero;
+
   Future<ViewerResponse> get(Uri url, String token) async {
     gets.add(url.path.split('/view/api/').last);
     if (url.path.endsWith('/status')) {
@@ -51,9 +57,13 @@ class _Rig {
     posts.add((endpoint, body));
     switch (endpoint) {
       case 'rtc/offer':
+        final hold = holdOffer;
+        holdOffer = null;
+        if (hold != null) await hold.future;
         lastTransport = body['transport'] as String;
         return _json(200, {'id': 'rtc-1', 'sdp': 'offer-sdp', 'candidates': 1});
       case 'rtc/answer':
+        await Future<void>.delayed(answerDelay);
         // The desktop accepts the answer; a peer on a transport that works connects right after.
         final peer = peers.last;
         if (connectOn.contains(lastTransport)) scheduleMicrotask(() => peer.states.add('connected'));
@@ -306,6 +316,42 @@ void main() {
         async.elapse(const Duration(milliseconds: 10));
         expect(rig.peers.single.closed, isTrue);
         expect(s.state.value.media, isNull);
+        s.dispose();
+      });
+    });
+
+    test('an attempt overtaken while its offer is out leaves the newer peer alone', () {
+      fakeAsync((async) {
+        final rig = _Rig();
+        final first = Completer<void>();
+        rig.holdOffer = first;
+        final s = rig.session();
+        s.start();
+        async.elapse(const Duration(milliseconds: 10));
+        // Video off and on while the first offer is still out: a second attempt connects.
+        s.video = false;
+        s.video = true;
+        async.elapse(const Duration(milliseconds: 50));
+        expect(rig.peers, hasLength(1));
+        expect(s.state.value.media, MediaPath.direct);
+        // The first offer comes back late; its attempt is stale and must not touch the live peer.
+        first.complete();
+        async.elapse(const Duration(milliseconds: 50));
+        expect(rig.peers.first.closed, isFalse);
+        expect(s.state.value.media, MediaPath.direct);
+        s.dispose();
+      });
+    });
+
+    test('a deadline that passes while the answer is out falls to the next step cleanly', () {
+      fakeAsync((async) {
+        final rig = _Rig(connectOn: {'turn'})..answerDelay = const Duration(seconds: 7);
+        final s = rig.session();
+        s.start();
+        async.elapse(const Duration(seconds: 30));
+        expect(rig.peers.first.closed, isTrue);
+        expect(s.state.value.notes.first, contains('no connection within 6 s'));
+        expect(s.state.value.media, MediaPath.turn);
         s.dispose();
       });
     });

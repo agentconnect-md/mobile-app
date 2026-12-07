@@ -603,9 +603,9 @@ class ComputerViewerSession {
         _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) => _sampleStats());
         return;
       } catch (e) {
-        _closePeer();
-        notes.add('${_labels[transport]}: $e');
+        // A stale attempt says nothing: a newer one owns the peer and the state now.
         if (_stale(gen)) return;
+        notes.add('${_labels[transport]}: $e');
       }
     }
     if (ladder.turnMissing) notes.add('TURN: not configured');
@@ -621,7 +621,6 @@ class ComputerViewerSession {
     final offer = offerRes.json();
     if (offerRes.status != 200) throw StateError(asStr(offer['message']) ?? asStr(offer['error']) ?? 'HTTP ${offerRes.status}');
     if (_stale(gen)) throw StateError('viewer stopped');
-    final id = asStr(offer['id']) ?? '';
     final config = switch (transport) {
       MediaTransport.turn => {'iceServers': g.iceServers, 'iceTransportPolicy': 'relay'},
       MediaTransport.stun => {
@@ -637,12 +636,29 @@ class ComputerViewerSession {
       throw StateError('viewer stopped');
     }
     _peer = peer;
+    try {
+      await _negotiate(peer, transport, offer, gen);
+    } catch (_) {
+      // This attempt's peer only: a newer attempt may own `_peer` by now.
+      if (_peer == peer) {
+        _closePeer();
+      } else {
+        unawaited(peer.close().catchError((_) {}));
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _negotiate(ViewerPeer peer, MediaTransport transport, Map<String, dynamic> offer, int gen) async {
+    final id = asStr(offer['id']) ?? '';
     peer.channels.listen((c) => _peer == peer ? _attachChannel(c) : c.close());
     peer.videoStreams.listen((v) {
       if (_peer == peer) state.value = state.value.copyWith(video: v);
     });
     var established = false;
     final connected = Completer<void>();
+    // Handled from the start: a deadline that passes during slow signalling must not surface as an unhandled error.
+    unawaited(connected.future.catchError((_) {}));
     final timer = Timer(_timeouts[transport]!, () {
       if (!connected.isCompleted) connected.completeError(StateError('no connection within ${_timeouts[transport]!.inSeconds} s'));
     });
@@ -663,17 +679,22 @@ class ComputerViewerSession {
         if (!_stopped) unawaited(_connectMedia());
       }
     });
-    await peer.setRemoteOffer(asStr(offer['sdp']) ?? '');
-    if (transport == MediaTransport.stun) {
-      await _trickle(peer, id, (offer['candidates'] as num?)?.toInt() ?? 0, connected.future);
-      return;
+    try {
+      await peer.setRemoteOffer(asStr(offer['sdp']) ?? '');
+      if (transport == MediaTransport.stun) {
+        await _trickle(peer, id, (offer['candidates'] as num?)?.toInt() ?? 0, connected.future);
+        return;
+      }
+      await peer.answer();
+      // No trickle: the answer carries every candidate, TURN relays included.
+      await peer.gathered(transport == MediaTransport.turn ? const Duration(seconds: 8) : const Duration(seconds: 3));
+      final answer = await apiPost('rtc/answer', {'id': id, 'sdp': await peer.localSdp() ?? ''});
+      if (answer.status != 200) throw StateError(asStr(answer.json()['message']) ?? 'HTTP ${answer.status}');
+      if (_stale(gen)) throw StateError('viewer stopped');
+      await connected.future;
+    } finally {
+      timer.cancel();
     }
-    await peer.answer();
-    // No trickle: the answer carries every candidate, TURN relays included.
-    await peer.gathered(transport == MediaTransport.turn ? const Duration(seconds: 8) : const Duration(seconds: 3));
-    final answer = await apiPost('rtc/answer', {'id': id, 'sdp': await peer.localSdp() ?? ''});
-    if (answer.status != 200) throw StateError(asStr(answer.json()['message']) ?? 'HTTP ${answer.status}');
-    await connected.future;
   }
 
   /// The punched path answers at once and trickles over the relay: ours up, the desktop's late ones polled down.
