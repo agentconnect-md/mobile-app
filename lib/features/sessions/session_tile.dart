@@ -4,6 +4,7 @@ import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/format.dart';
+import '../../ui/icons.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 
@@ -85,6 +86,11 @@ class SessionTile extends StatelessWidget {
                       style: TextStyle(fontSize: 15, fontWeight: unread ? FontWeight.w600 : FontWeight.w500)),
                 ),
                 const SizedBox(width: 8),
+                // A linked pull request, from the list's own hint (no read per row).
+                if (c.sessions.any((x) => x.pullRequestLinked == true)) ...[
+                  Semantics(label: l.prLinked, child: Icon(AppIcons.mergeType, size: 13, color: p.tertiary)),
+                  const SizedBox(width: 6),
+                ],
                 Text(listTime(c.lastActivity), style: mono(context, size: 12)),
               ]),
               const SizedBox(height: 2),

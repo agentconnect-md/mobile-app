@@ -441,7 +441,12 @@ class SessionRow {
     this.canContinue = false,
     this.continuationAttachments = AttachPolicy.none,
     this.unread = false,
+    this.pullRequestLinked,
   });
+
+  /// The server links a GitHub pull request to this session (a review run, or one it opened); null from a server
+  /// that predates the hint. A pull request found only through the session's branch is not counted.
+  final bool? pullRequestLinked;
 
   /// The server's read state for the signed-in member (`unread`): a web chat
   /// with activity, its own or a task's it owns, after they last had it open on
@@ -547,6 +552,7 @@ class SessionRow {
       canContinue: m['canContinue'] == true,
       continuationAttachments: AttachPolicy.fromWire(m['continuationAttachments']),
       unread: m['unread'] == true,
+      pullRequestLinked: m['pullRequestLinked'] is bool ? m['pullRequestLinked'] as bool : null,
     );
   }
 }

@@ -178,8 +178,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final id = s.sessionId;
     _pr = PullRequestProbe(({bool refresh = false}) => app.client.pullRequest(org, id, refresh: refresh))
       ..setForeground(_looking)
-      ..addListener(_prChanged)
-      ..start();
+      ..addListener(_prChanged);
+    // The list's hint says none is linked and no session branch of its own could name one: no read on open; a
+    // turn's end still reads, since the turn may link one (§5.5, decision 6).
+    if (s.pullRequestLinked == false && !s.ownWorktree) return;
+    _pr!.start();
   }
 
   /// The pull request's writes for the session shown now.

@@ -112,8 +112,9 @@ class PullRequestProbe extends ChangeNotifier {
   }
 
   /// A turn ended: what the agent did to GitHub lands now, and a "none" gets its retries again.
+  /// A probe never started (the list said no pull request) starts here: the turn may have opened one.
   void turnEnded() {
-    if (!_started) return;
+    _started = true;
     _step = 0;
     read(refresh: true);
   }
