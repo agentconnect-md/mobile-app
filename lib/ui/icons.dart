@@ -79,6 +79,8 @@ abstract final class AppIcons {
   static IconData get linkOff => _sf ? CupertinoIcons.link : Icons.link_off;
   static IconData get lockClockOutlined => _sf ? CupertinoIcons.lock : Icons.lock_clock_outlined;
   static IconData get lockOutline => _sf ? CupertinoIcons.lock : Icons.lock_outline;
+  static IconData get monitor => _sf ? CupertinoIcons.desktopcomputer : Icons.monitor;
+  static IconData get language => _sf ? CupertinoIcons.globe : Icons.language;
   static IconData get logout => _sf ? CupertinoIcons.square_arrow_left : Icons.logout;
   static IconData get moreVert => _sf ? CupertinoIcons.ellipsis_circle : Icons.more_vert;
   static IconData get nightsStayOutlined => _sf ? CupertinoIcons.moon_stars : Icons.nights_stay_outlined;

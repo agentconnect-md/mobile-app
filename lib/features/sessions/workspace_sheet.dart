@@ -17,6 +17,7 @@ import '../pull_request/pull_request_probe.dart';
 import '../pull_request/merge_bar.dart';
 import '../files/file_view_screen.dart';
 import '../files/workspace_files.dart';
+import '../computer/computer_pane.dart';
 import '../../ui/icons.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/platform.dart';
@@ -93,6 +94,11 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
   /// The PR segment's index (after Git, as the console's dock orders it).
   static const _pr = 4;
 
+  /// The Computer segment's index: last, shown when the focused agent has Computers.
+  static const _computer = 5;
+
+  bool get _computerShown => ComputerPane.offered(widget.ws);
+
   bool get _prShown => widget.pullRequest?.shown ?? false;
 
   void _prChanged() {
@@ -166,6 +172,8 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
       1 => WorkspaceFiles(ws: widget.ws),
       3 when _artifacts => SessionArtifacts(sessionId: widget.ws.sessionId!),
       _pr when _prShown => PullRequestPane(probe: widget.pullRequest!, actions: widget.pullRequestActions),
+      // Built only while it is the segment on screen, so leaving it stops watching.
+      _computer when _computerShown => ComputerPane(ws: widget.ws),
       _ => WorkspaceGit(ws: widget.ws, onStatus: (g) => setState(() => _git = g)),
     };
     return Column(children: [
@@ -190,6 +198,7 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
               (2, changes > 0 ? '${l.tabGit} · $changes' : l.tabGit),
               if (_prShown) (_pr, threads > 0 ? '${l.tabPullRequest} · $threads' : l.tabPullRequest),
               if (_artifacts) (3, l.tabArtifacts),
+              if (_computerShown) (_computer, l.tabComputer),
             ],
             value: _tab,
             onChanged: (i) => setState(() => _tab = i),
@@ -202,6 +211,7 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
           tab(2, AppIcons.commit, l.tabGit, changes),
           if (_prShown) tab(_pr, AppIcons.mergeType, l.tabPullRequest, threads),
           if (_artifacts) tab(3, AppIcons.layersOutlined, l.tabArtifacts, 0),
+          if (_computerShown) tab(_computer, AppIcons.monitor, l.tabComputer, 0),
         ]),
       Divider(height: 1, color: p.hairline),
       Expanded(child: body),
