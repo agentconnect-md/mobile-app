@@ -51,7 +51,9 @@ class OrgData extends ChangeNotifier {
   /// Newest session activity per agent id, from the newest 200 sessions (the
   /// agents API has no such field). Agents missing here had none recently.
   Map<String, DateTime> lastSessionAt = const {};
+  /// [recent] hides conversations whose access could not be checked, and why.
   bool degraded = false;
+  List<SessionAccessIssue> accessIssues = const [];
   Object? agentsError;
   Object? machinesError;
   Object? recentError;
@@ -185,6 +187,7 @@ class OrgData extends ChangeNotifier {
       recent = page.conversations;
       recentAsOf = asOf;
       degraded = page.degraded;
+      accessIssues = page.accessIssues;
       recentError = null;
       _listed(page.conversations, asOf);
     } catch (e) {

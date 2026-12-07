@@ -636,11 +636,16 @@ class ConversationPage {
     required this.conversations,
     this.nextCursor,
     this.degraded = false,
+    this.accessIssues = const [],
     this.total,
   });
   final List<Conversation> conversations;
   final String? nextCursor;
+
+  /// Some conversations are hidden because their access could not be checked for
+  /// this sign-in (the server fails closed); [accessIssues] say why, when known.
   final bool degraded;
+  final List<SessionAccessIssue> accessIssues;
 
   /// Matching conversations across all pages; null when the server can't say.
   final int? total;
@@ -654,8 +659,29 @@ class ConversationPage {
           .toList(),
       nextCursor: asStr(m['nextCursor']),
       degraded: m['accessSyncDegraded'] == true,
+      accessIssues: [for (final i in asList(m['accessIssues'])) ?SessionAccessIssue.fromJson(i)],
       total: total is num ? total.toInt() : null,
     );
+  }
+}
+
+/// Why a provider could not check this sign-in's access to some conversations:
+/// `authorization` (the viewer's own account link), `app_authorization` (the
+/// app or bot's grant), `quota`, or `unavailable` (clears on its own).
+class SessionAccessIssue {
+  const SessionAccessIssue({required this.provider, required this.reason, this.region});
+  final String provider;
+  final String reason;
+
+  /// Feishu only: `feishu` or `lark`.
+  final String? region;
+
+  static SessionAccessIssue? fromJson(dynamic j) {
+    final m = asMap(j);
+    final provider = asStr(m['provider']);
+    final reason = asStr(m['reason']);
+    if (provider == null || reason == null) return null;
+    return SessionAccessIssue(provider: provider, reason: reason, region: asStr(m['region']));
   }
 }
 

@@ -20,6 +20,7 @@ import '../schedules/schedule_detail_screen.dart';
 import '../schedules/schedule_row.dart';
 import '../schedules/schedules_screen.dart';
 import '../settings/org_switcher.dart';
+import '../sessions/access_notice.dart';
 import '../sessions/session_tile.dart';
 import '../../ui/icons.dart';
 import '../../ui/platform.dart';
@@ -344,11 +345,13 @@ class _HomeScreenState extends State<HomeScreen> {
                       SessionTile(
                           conversation: c, unread: unread(c), onTap: () => openConversation(context, c)),
                   ]),
-                if (data?.degraded == true)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(l.degradedBanner, style: TextStyle(color: p.paused, fontSize: 13)),
-                  ),
+                // About the org-wide list only: the member's own web chats have no access checks.
+                if (!mine && data?.degraded == true)
+                  for (final line in accessNoticeLines(l, data!.accessIssues))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(line, style: TextStyle(color: p.paused, fontSize: 13)),
+                    ),
                 // Phones reach the Artifacts page from here; the Mac has it in the sidebar (Q5).
                 if (!isMacOS) ArtifactsEnabled(builder: (_) => RecentArtifacts(refresh: _artifactsRefresh)),
                 if (data?.schedules != null) ...[
