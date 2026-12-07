@@ -14,6 +14,7 @@ import 'artifact_shares.dart';
 import 'artifacts.dart';
 import 'assistant_drafts.dart';
 import 'capability_requests.dart';
+import 'computers.dart';
 import 'mcp_operations.dart';
 import 'models.dart';
 import 'pull_request.dart';
@@ -225,6 +226,27 @@ class ApiClient {
       asList(await request('GET', '/orgs/$org/agents'))
           .map(Agent.fromJson)
           .toList();
+
+  /// One Computer this member can see; 404 when it is gone or hidden.
+  Future<Computer> computer(String org, String id) async {
+    final c = Computer.fromJson(await request('GET', '/orgs/$org/computers/$id'));
+    if (c == null) throw BadResponseException();
+    return c;
+  }
+
+  /// Every Computer this member can see, for an agent's managed ones.
+  Future<List<Computer>> computers(String org) async =>
+      asList(await request('GET', '/orgs/$org/computers')).map(Computer.fromJson).whereType<Computer>().toList();
+
+  /// A watch-only viewer token (mobile-computer-viewer.md §2.2). 403 when not allowed to watch, 409 revoked or offline,
+  /// 429 at a viewer quota, 402 or 503 when Cloud compute or a relay is unavailable.
+  Future<ViewerGrant> computerViewer(String org, String id, {String? desktop}) async => ViewerGrant.fromJson(
+      await request('POST', '/orgs/$org/computers/$id/viewer',
+          query: {'mode': 'view', 'desktop': desktop}, body: const <String, Object>{}));
+
+  /// The organization's members, to name a person who took over a Computer.
+  Future<List<Member>> members(String org) async =>
+      asList(await request('GET', '/orgs/$org/members')).map(Member.fromJson).whereType<Member>().toList();
 
   /// The org's scheduled runs this sign-in can see (`GET /crons`).
   Future<List<Schedule>> schedules(String org) async =>

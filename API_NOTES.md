@@ -177,8 +177,16 @@ All with existing endpoints / frames:
 - **File previews**: text pages with `.../workspace/file?offset=` (`nextOffset` while `truncated`; `type: dir` for a
   folder). Images and PDFs read `GET .../workspace/file/download?path=&sessionId=` — the original bytes (≤ 8 MiB,
   413 `WORKSPACE_FILE_TOO_LARGE` above, 409 on daemons without downloads). Folder listings page with `cursor`.
-- **Computer** (not built for now, by decision): `GET /sessions/{id}/computer-screenshots` would give the latest
-  screenshot (short-lived signed `url`); the design's "X11 :1" display and resolution are not in the API.
+- **Computer** (watch only; agentconnect `docs/designs/mobile-computer-viewer.md`): the agent's `computerUse`
+  (`computers[]` ids, `managed`) on `GET /agents`; `GET /computers/{id}` and `GET /computers` (an agent's pool computers:
+  `ownerAgentId` + `allocation` `per-agent`, or `ephemeral` with `poolSessionId` = this session); `GET /members` for
+  names. `POST /computers/{id}/viewer?mode=view[&desktop=]` mints a `view` token for a device sign-in (a device that
+  leaves out `mode=view` gets 403; 403 not an allowed member, 409 revoked or offline, 429 quota, 402/503 Cloud or no
+  relay). The token goes only to the relays it names, never the CP's OAuth token: `GET <relay>/cr/computers/{id}[/d/
+  {desktop}]/view/api/{status,frame,browser,browser/frame}` with it as the bearer. Renew at half `expiresInMs` (at
+  least 5 s); a renewal refused 403/404/409 (or 401) ends watching, anything else retries after 10 s; a 503
+  `computer_not_attached` tries the next relay. The viewer base and renewal rules are checked against agentconnect's
+  shared vectors in `test/vectors/computer-viewer` (`scripts/viewer-vectors.sh <commit>` refreshes them).
 
 ## Schedules (2026-11-19; read from the server source, not yet run live)
 From `packages/control-plane/src/http/routes/crons.ts` and the console's `lib/api.ts` / `lib/cron.ts`:
