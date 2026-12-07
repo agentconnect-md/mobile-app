@@ -164,7 +164,11 @@ class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
   Future<void> _download(SharedArtifact a) async {
     final files = _files;
     final entry = a.revision.entryFile;
-    if (a.revision.files.length > 1 || files == null || entry == null) return _openInBrowser();
+    if (files == null) return _openInBrowser();
+    if (a.revision.files.length > 1) {
+      return downloadArtifactZip(context, files, a.revision.files, title: a.title, inBrowser: _openInBrowser);
+    }
+    if (entry == null) return _openInBrowser();
     await downloadArtifactFile(context, files, entry);
   }
 
@@ -173,7 +177,8 @@ class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
     final a = _result?.artifact;
     final multi = (a?.revision.files.length ?? 1) > 1;
     final pick = await showActionMenu<String>(context, cancel: l.cancel, actions: [
-      if (a != null) MenuAction('download', AppIcons.download, multi ? l.artifactDownloadInBrowser : l.artifactDownload),
+      if (a != null) MenuAction('download', AppIcons.download, l.artifactDownload),
+      if (a != null && multi) MenuAction('downloadInBrowser', AppIcons.openInNew, l.artifactDownloadInBrowser),
       MenuAction('browser', AppIcons.openInNew, l.artifactOpenInBrowser),
       MenuAction('copy', AppIcons.link, l.copyLink),
     ]);
@@ -181,7 +186,7 @@ class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
     switch (pick) {
       case 'download' when a != null:
         await _download(a);
-      case 'browser':
+      case 'downloadInBrowser' || 'browser':
         await _openInBrowser();
       case 'copy':
         await _copy();
