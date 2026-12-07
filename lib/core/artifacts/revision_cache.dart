@@ -253,8 +253,9 @@ class ArtifactRevisionCache {
           final e = _entry(entries, owner, artifactId, revision);
           // A revision is kept whole or not at all past the cap.
           if (e.bytes + f.bytes > capBytes) return null;
-          await _dir(e).create(recursive: true);
-          return File('${_fileOf(e, f.path).path}.part');
+          // Outside the revision's folder, which another save may evict meanwhile; leftovers go at the next start.
+          final parts = await Directory('${root.path}/parts').create(recursive: true);
+          return File('${parts.path}/${e.key}-${_hash(f.path)}.part');
         });
         if (part == null) return null;
         try {

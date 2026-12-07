@@ -133,7 +133,7 @@ void main() {
     await c.clear();
     expect(await c.file(other, id, 1, f), isNull);
     expect(await c.size(), 0);
-    expect(dir.listSync().whereType<Directory>(), isEmpty);
+    expect(dir.listSync().whereType<Directory>().where((d) => !d.path.endsWith('/parts')), isEmpty);
   });
 
   test('a sign-out forgets that account, and the last sign-out everything', () async {
