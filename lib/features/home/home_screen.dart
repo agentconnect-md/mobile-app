@@ -545,6 +545,32 @@ class _UpcomingSchedules extends StatelessWidget {
 class _Stats extends StatelessWidget {
   const _Stats({required this.data});
   final OrgData? data;
+
+  static const _labelStyle = TextStyle(fontSize: 12);
+  static const _bigStyle = TextStyle(fontSize: 20, fontWeight: FontWeight.w600);
+  static const _smallStyle = TextStyle(fontSize: 14);
+
+  /// Whether every word of [labels] and every [values] fits on one line of a tile [width] wide; larger text that
+  /// would break a word ("Daemon / s up") stacks the tiles instead.
+  static bool _fits(BuildContext context, double width, List<String> labels, List<String> values) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final base = DefaultTextStyle.of(context).style;
+    double w(String text, TextStyle style) {
+      final tp = TextPainter(
+        text: TextSpan(text: text, style: base.merge(style)),
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final width = tp.width;
+      tp.dispose();
+      return width;
+    }
+
+    return labels.every((l) => l.split(RegExp(r'\s+')).every((word) => w(word, _labelStyle) <= width)) &&
+        values.every((v) => w(v, _bigStyle) <= width);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -552,21 +578,33 @@ class _Stats extends StatelessWidget {
     final d = data;
     final agents = d?.agents;
     final machines = d?.fleet;
-    Widget tile(String label, String big, String? small) => Expanded(
+    final tiles = <(String, String, String?)>[
+      (l.agentsOnline, agents == null ? '–' : '${d!.agentsOnline}', agents == null ? null : '/${agents.length}'),
+      (l.runningNow, d?.recent == null ? '–' : '${d!.runningNow}', null),
+      (l.daemonsUp, machines == null ? '–' : '${d!.machinesUp}', machines == null ? null : '/${machines.length}'),
+    ];
+    Widget value(String big, String? small) => Text.rich(TextSpan(children: [
+          TextSpan(text: big, style: _bigStyle.copyWith(color: p.ink)),
+          if (small != null) TextSpan(text: small, style: _smallStyle.copyWith(color: p.tertiary)),
+        ]));
+    Widget column((String, String, String?) t) => Expanded(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(label, style: TextStyle(fontSize: 12, color: p.secondary)),
+              Text(t.$1, style: _labelStyle.copyWith(color: p.secondary)),
               const SizedBox(height: 4),
-              Text.rich(TextSpan(children: [
-                TextSpan(
-                    text: big,
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: p.ink)),
-                if (small != null)
-                  TextSpan(text: small, style: TextStyle(fontSize: 14, color: p.tertiary)),
-              ])),
+              value(t.$2, t.$3),
             ]),
           ),
+        );
+    // Stacked: the label leads and wraps between words, the figure trails.
+    Widget row((String, String, String?) t) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+            Expanded(child: Text(t.$1, style: _labelStyle.copyWith(color: p.secondary))),
+            const SizedBox(width: 12),
+            value(t.$2, t.$3),
+          ]),
         );
     return Container(
       decoration: BoxDecoration(
@@ -574,17 +612,28 @@ class _Stats extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: p.border),
       ),
-      child: IntrinsicHeight(
-        child: Row(children: [
-          tile(l.agentsOnline, agents == null ? '–' : '${d!.agentsOnline}',
-              agents == null ? null : '/${agents.length}'),
-          VerticalDivider(width: 1, color: p.hairline),
-          tile(l.runningNow, d?.recent == null ? '–' : '${d!.runningNow}', null),
-          VerticalDivider(width: 1, color: p.hairline),
-          tile(l.daemonsUp, machines == null ? '–' : '${d!.machinesUp}',
-              machines == null ? null : '/${machines.length}'),
-        ]),
-      ),
+      child: LayoutBuilder(builder: (context, box) {
+        // Each of the three tiles: a third of the card less the two dividers and its 12 pt sides.
+        final tile = (box.maxWidth - 2) / 3 - 24;
+        final side = _fits(context, tile, [for (final t in tiles) t.$1], [for (final t in tiles) '${t.$2}${t.$3 ?? ''}']);
+        if (!side) {
+          return Column(children: [
+            for (final (i, t) in tiles.indexed) ...[
+              if (i > 0) Divider(height: 1, color: p.hairline),
+              row(t),
+            ],
+          ]);
+        }
+        return IntrinsicHeight(
+          child: Row(children: [
+            column(tiles[0]),
+            VerticalDivider(width: 1, color: p.hairline),
+            column(tiles[1]),
+            VerticalDivider(width: 1, color: p.hairline),
+            column(tiles[2]),
+          ]),
+        );
+      }),
     );
   }
 }

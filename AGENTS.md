@@ -104,7 +104,10 @@ If a shared piece is missing what you need, extend it there so both platforms st
 - Never show state by color alone: pair it with a word or an icon (the status pills do this).
 - Text uses the theme's Geist family; mono metadata uses `mono(context, …)`. Nothing below 11 pt,
   except tab bar labels and badge counts (10 pt).
-- Do not clamp or disable text scaling. A row must survive larger text by wrapping or ellipsizing.
+- Do not clamp or disable text scaling. A row must survive larger text by wrapping or ellipsizing, and must not
+  break a word: a row of side-by-side figures stacks when a word no longer fits (Home's stat card). The one
+  exception is the tab bar, as in UIKit: its labels keep their size, and at the accessibility sizes a long press
+  shows the tab in the large content viewer.
 
 ### Haptics
 
