@@ -45,6 +45,7 @@ object Push {
     private const val PREFS = "agentconnect.push"
     private const val KEY_ENABLED = "enabled"
     private const val KEY_ORGS = "orgs"
+    private const val KEY_REGISTERED_AT = "registeredAt."
 
     /** The data keys a tapped push hands to Dart (`OpenTarget.fromPush`). */
     val DATA_KEYS = listOf("v", "kind", "orgId", "target", "targetKind", "targetId", "sessionId")
@@ -91,7 +92,14 @@ object Push {
 
     /** Whether the system allows notifications and which organizations registered; kept for a push with no app running. */
     fun setState(context: Context, enabled: Boolean, orgs: Collection<String>) {
-        prefs(context).edit().putBoolean(KEY_ENABLED, enabled).putStringSet(KEY_ORGS, orgs.toSet()).apply()
+        val prefs = prefs(context)
+        val before = prefs.getStringSet(KEY_ORGS, emptySet()).orEmpty()
+        val edit = prefs.edit().putBoolean(KEY_ENABLED, enabled).putStringSet(KEY_ORGS, orgs.toSet())
+        // When each organization joined the set: a farewell from before then ends an earlier sign-in.
+        val now = System.currentTimeMillis()
+        for (org in orgs.toSet() - before) edit.putLong(KEY_REGISTERED_AT + org, now)
+        for (org in before - orgs.toSet()) edit.remove(KEY_REGISTERED_AT + org)
+        edit.apply()
         if (enabled && available(context)) ensureChannels(context)
     }
 
@@ -124,11 +132,19 @@ object Push {
 
     fun isSignedOut(raw: String?): Boolean = raw == "1" || raw == "true"
 
+    /** An ISO-8601 instant in epoch milliseconds, or null. */
+    fun parseInstant(raw: String?): Long? =
+        try {
+            if (raw == null || Build.VERSION.SDK_INT < 26) null else java.time.Instant.parse(raw).toEpochMilli()
+        } catch (e: Exception) {
+            null
+        }
+
     /** Signed out on the server (agentconnect `mobile-devices-qr-login.md` §7.3): its pushes stop showing and the notices it posted go. */
     private fun farewell(context: Context, org: String) {
         val prefs = prefs(context)
         val orgs = prefs.getStringSet(KEY_ORGS, emptySet()).orEmpty() - org
-        prefs.edit().putStringSet(KEY_ORGS, orgs).apply()
+        prefs.edit().putStringSet(KEY_ORGS, orgs).remove(KEY_REGISTERED_AT + org).apply()
         if (Build.VERSION.SDK_INT < 23) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         try {
@@ -159,7 +175,13 @@ object Push {
         val clear = data["clear"]
         if (clear != null) {
             val org = data["orgId"]
-            if (org != null && isSignedOut(data["signedOut"])) farewell(context, org)
+            if (org != null && isSignedOut(data["signedOut"])) {
+                // Registered again after the revocation: this farewell ends an earlier sign-in.
+                val since = prefs(context).getLong(KEY_REGISTERED_AT + org, 0L)
+                val at = parseInstant(data["at"])
+                if (at != null && since > at) return notifyDart("pushReceived", null)
+                farewell(context, org)
+            }
             cancel(context, parseTags(clear))
             notifyDart("pushReceived", null)
             return
