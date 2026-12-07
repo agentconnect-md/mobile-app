@@ -89,6 +89,7 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
     _background = context.pal.surface;
     if (!_started) {
       _started = true;
+      widget.files.manifest(widget.revision.files);
       unawaited(_start());
     }
   }
@@ -111,8 +112,8 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
         path: HostPaths.of(widget.artifactId, _number),
       );
 
-  // Signed fresh for every request: the page caches the bytes, a signature lasts 30 minutes.
-  Future<String> _sign(String path) async => (await widget.files.sign(path, fresh: true)).url.toString();
+  // From the revision's batch signature, never within a minute of its expiry; the page caches the bytes.
+  Future<String> _sign(String path) async => (await widget.files.sign(path)).url.toString();
 
   void _event(HostEvent e) {
     if (!mounted) return;

@@ -780,6 +780,12 @@ class ApiClient {
     return f;
   }
 
+  /// Signed GETs for 1–200 distinct manifest paths of a revision in one request (S2), in request order; read-only
+  /// tokens may call it. 404 or 405 from a CP without the route.
+  Future<List<ArtifactFileUrl>> signArtifactFiles(String org, String artifactId, int revision, List<String> paths) async =>
+      _signedFiles(await request('POST', '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}/revisions/$revision/files/sign',
+          body: {'paths': paths}), paths.length);
+
   /// The organization's artifacts the caller can view, most recently updated first (`listArtifacts`), each with its
   /// kind, whether it is shared and what the caller may do. A `type` filter may return a short page, even an empty
   /// one, that still names a [ArtifactPage.nextCursor].
@@ -866,6 +872,17 @@ class ApiClient {
         body: {'token': token, 'path': path, 'revision': ?revision}));
     if (f == null) throw BadResponseException();
     return f;
+  }
+
+  /// [sharedArtifactFileUrl] for 1–200 distinct paths in one request (S2), with the same admission.
+  Future<List<ArtifactFileUrl>> signSharedArtifactFiles(String token, List<String> paths, {int? revision}) async =>
+      _signedFiles(await request('POST', '/artifact-shares/files',
+          body: {'token': token, 'paths': paths, 'revision': ?revision}), paths.length);
+
+  static List<ArtifactFileUrl> _signedFiles(dynamic answer, int count) {
+    final files = asList(asMap(answer)['files']).map(ArtifactFileUrl.fromJson).toList();
+    if (files.length != count || files.contains(null)) throw BadResponseException();
+    return files.cast<ArtifactFileUrl>();
   }
 
   /// What a continuation of this session may attach (`continuationAttachments`).

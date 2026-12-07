@@ -309,9 +309,8 @@ no new server route.
   a path). Absent on consoles from before the host page: the app then opens pages and Office files in the browser
   and loads nothing. A version other than 1 is treated the same way.
 - The page is public, does no sign-in and calls no CP route; everything it shows comes from the app over the bridge
-  (web `lib/artifact-content/mobile-host-protocol.ts`, `mobile-host-bridge.ts`). Its `sign` requests are answered with
-  `GET /orgs/{org}/artifacts/{id}/revisions/{n}/file?path=` (the signed URL only), for the open revision's manifest
-  paths only. The bucket's CORS admits the console origin, which is the page's.
+  (web `lib/artifact-content/mobile-host-protocol.ts`, `mobile-host-bridge.ts`). Its `sign` requests are answered from
+  the revision's batch signature (below; the signed URL only), for the open revision's manifest paths only. The bucket's CORS admits the console origin, which is the page's.
 - Android transport: the page posts JSON strings to `window.acArtifactHost`; replies go back through the listener's
   `JavaScriptReplyProxy` as JSON strings, matched by `id`. Events (`path`, `viewer`, `fallback`, `rendered`, `failed`)
   get no reply. The page waits 30 s for an answer.
@@ -355,6 +354,16 @@ no new server route.
   viewable, revision not ready or kept), 404 `ARTIFACT_FORK_SOURCE_GONE`; 409 `ARTIFACT_FORK_AGENT_REQUIRED` with
   `details.reason`, `ARTIFACT_ORG_LIMIT`, `ARTIFACT_IDEMPOTENCY_CONFLICT`, `ARTIFACTS_NOT_ENABLED`; 503
   `ARTIFACT_FORK_COPY_FAILED` (retry with the same key). Error bodies' `details` reach `ApiException.details`.
+
+## Artifact batch signing (2026-12-07; agentconnect S2, #4703, live on test since rc.68)
+- `POST /orgs/{org}/artifacts/{id}/revisions/{n}/files/sign` `{paths}` (1–200 distinct manifest paths; a read-only
+  `mcp:read` token may call it) and `POST /artifact-shares/files` `{token, paths, revision?}` (`/artifact-shares/file`'s
+  admission: 401 / 404 `ARTIFACT_SHARE_MEMBERS_ONLY`, 410, 409 `ARTIFACT_SHARE_REVISION_CHANGED`) → `{files: [{path,
+  sha256, bytes, mediaType, url, expiresAt}]}` in request order. A path outside the manifest is 404 for the whole request.
+- The app (`RevisionSigner` in `lib/core/artifacts/files.dart`, the console's `batchSignedFileUrl`) signs a revision's
+  manifest in chunks of 200 on the first read of each chunk, reuses a URL until a minute before `expiresAt`, signs one
+  path singly once it expired or the store answered 403 (one retry), and signs singly for good after a 404 or 405 (a CP
+  without the route). The zip download, the native renderers and the web view bridge's `sign` all go through it.
 
 ## Session pull request (2026-12-07; from agentconnect `sessions.ts` and `docs/designs/mobile-pr-panel.md`)
 

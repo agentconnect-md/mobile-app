@@ -221,8 +221,8 @@ class HostOpen {
   }
 }
 
-/// One open revision's bridge: answers `hello` with [open], `sign` only for that revision's manifest paths (signed
-/// fresh by [sign] each time), passes events to [onEvent], and refuses or ignores everything else.
+/// One open revision's bridge: answers `hello` with [open], `sign` only for that revision's manifest paths (from
+/// [sign], which batch-signs the revision), passes events to [onEvent], and refuses or ignores everything else.
 class ArtifactHostBridge {
   ArtifactHostBridge({required this.open, required this.sign, required this.onEvent});
 
