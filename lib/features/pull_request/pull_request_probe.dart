@@ -68,21 +68,24 @@ class PullRequestProbe extends ChangeNotifier {
     read();
   }
 
-  /// Reads now; [refresh] skips the server's short cache (pull to refresh, a turn's end).
-  Future<void> read({bool refresh = false}) async {
-    if (_disposed) return;
+  /// Reads now; [refresh] skips the server's short cache (pull to refresh, a turn's end). Answers what this
+  /// request itself got: `ok` false when it failed, whatever the view kept from earlier reads.
+  Future<({bool ok, SessionPullRequest? pr})> read({bool refresh = false}) async {
+    if (_disposed) return (ok: false, pr: null);
     final seq = ++_seq;
     _loading = true;
     _notify();
     try {
       final pr = await _load(refresh: refresh);
-      if (_disposed || seq != _seq) return;
+      if (_disposed || seq != _seq) return (ok: true, pr: pr);
       _view = pr;
       _answer = pr == null ? PrAnswer.none : PrAnswer.linked;
       if (pr != null) _step = 0;
+      return (ok: true, pr: pr);
     } catch (_) {
-      if (_disposed || seq != _seq) return;
+      if (_disposed || seq != _seq) return (ok: false, pr: null);
       _answer = PrAnswer.failed;
+      return (ok: false, pr: null);
     } finally {
       if (!_disposed && seq == _seq) {
         _loading = false;

@@ -210,17 +210,22 @@ class _MergeSheetState extends State<_MergeSheet> {
     });
   }
 
-  /// A fresh read the sheet keeps: later polls and turn ends do not change what it shows or sends.
+  /// This read failed: Confirm stays off until a fresh read succeeds (never on an earlier snapshot).
+  bool _readFailed = false;
+
+  /// A fresh read the sheet keeps: later polls and turn ends do not change what it shows or sends. Only this
+  /// request's own answer counts, not a view the probe kept from before.
   Future<void> _reread({String? note}) async {
     setState(() {
       _reading = true;
       _note = note;
     });
-    await widget.probe.read(refresh: true);
+    final r = await widget.probe.read(refresh: true);
     if (!mounted) return;
     setState(() {
-      _shown = widget.probe.view;
       _reading = false;
+      _readFailed = !r.ok || r.pr == null;
+      if (!_readFailed) _shown = r.pr;
     });
   }
 
@@ -260,6 +265,12 @@ class _MergeSheetState extends State<_MergeSheet> {
     final p = context.pal;
     final pr = _shown;
     if (pr == null) {
+      if (_readFailed) {
+        return SizedBox(
+          height: 220,
+          child: StateView(icon: AppIcons.cloudOff, title: l.prUnavailable, actionLabel: l.prRetry, onAction: _reread),
+        );
+      }
       return const SizedBox(height: 200, child: Center(child: Spinner()));
     }
     final failed = pr.count('failure'), running = pr.count('pending'), passed = pr.count('success');
@@ -297,6 +308,13 @@ class _MergeSheetState extends State<_MergeSheet> {
           Text(pr.linkBranch == null ? l.prAmbiguousSession : l.prAmbiguousBranch(pr.linkBranch!),
               style: TextStyle(fontSize: 13, color: p.secondary)),
         ],
+        if (_readFailed) ...[
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(child: Text(l.prUnavailable, style: TextStyle(fontSize: 13.5, color: p.error))),
+            TextButton(onPressed: _reading ? null : () => _reread(note: _note), child: Text(l.prRetry)),
+          ]),
+        ],
         if (_note != null) ...[
           const SizedBox(height: 10),
           Semantics(liveRegion: true, child: Text(_note!, style: TextStyle(fontSize: 13.5, color: p.error))),
@@ -310,7 +328,7 @@ class _MergeSheetState extends State<_MergeSheet> {
           Expanded(
             child: FilledButton(
               style: FilledButton.styleFrom(backgroundColor: p.error, foregroundColor: Colors.white),
-              onPressed: mergeable && !_reading && !_merging ? _confirm : null,
+              onPressed: mergeable && !_reading && !_merging && !_readFailed ? _confirm : null,
               child: _merging || _reading
                   ? const SizedBox(width: 16, height: 16, child: Spinner(strokeWidth: 2, onAccent: true))
                   : Text(l.prConfirmMerge),

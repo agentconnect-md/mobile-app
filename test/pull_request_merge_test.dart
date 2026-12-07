@@ -19,8 +19,15 @@ class _Server {
   Object? mergeError;
   Object? armError;
 
+  /// The next refreshing read fails.
+  bool failRefresh = false;
+
   Future<SessionPullRequest?> load({bool refresh = false}) async {
     reads.add(refresh);
+    if (refresh && failRefresh) {
+      failRefresh = false;
+      throw ApiException(503);
+    }
     return SessionPullRequest.fromJson(pr);
   }
 
@@ -80,6 +87,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(s.merges, ['sha_HEAD']);
     expect(find.text('Merge #1234?'), findsNothing);
+  });
+
+  testWidgets('a failed fresh read keeps Confirm off rather than confirming an older snapshot', (tester) async {
+    final (_, s) = await pump(tester);
+    s.failRefresh = true;
+    await tester.tap(find.widgetWithText(FilledButton, 'Merge'));
+    await tester.pumpAndSettle();
+    // The sheet says so (the pane behind it too) and offers no Confirm.
+    expect(find.text('Couldn’t read this session’s pull request.'), findsWidgets);
+    expect(find.text('Confirm merge'), findsNothing);
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm merge'));
+    await tester.pumpAndSettle();
+    expect(s.merges, ['sha_HEAD']);
   });
 
   testWidgets('a moved head reads again and asks again', (tester) async {
