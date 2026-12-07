@@ -132,9 +132,15 @@ class _NewChatScreenState extends State<NewChatScreen> {
           else
             Padding(
               padding: const EdgeInsets.only(right: 14),
-              child: multi
-                  ? Semantics(label: '${l.headerAgents}: $names', child: _Faces(agents: agents, size: 24))
-                  : AgentAvatar(iconUrl: a.iconUrl, runtime: a.runtime, name: a.label, size: 24, showDot: false),
+              // One agent or several, the faces are named for VoiceOver.
+              child: Semantics(
+                label: l.conversationAgentsLabel(agents.length, names),
+                image: true,
+                excludeSemantics: true,
+                child: multi
+                    ? _Faces(agents: agents, size: 24)
+                    : AgentAvatar(iconUrl: a.iconUrl, runtime: a.runtime, name: a.label, size: 24, showDot: false),
+              ),
             ),
         ],
       ),
@@ -157,10 +163,13 @@ class _NewChatScreenState extends State<NewChatScreen> {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      if (multi)
-                        _Faces(agents: agents, size: 48)
-                      else
-                        AgentAvatar(iconUrl: a.iconUrl, runtime: a.runtime, name: a.label, size: 48, showDot: false),
+                      // The names follow right under the faces.
+                      ExcludeSemantics(
+                        child: multi
+                            ? _Faces(agents: agents, size: 48)
+                            : AgentAvatar(
+                                iconUrl: a.iconUrl, runtime: a.runtime, name: a.label, size: 48, showDot: false),
+                      ),
                       const SizedBox(height: 14),
                       Text(names,
                           textAlign: TextAlign.center,

@@ -1792,6 +1792,8 @@
   "whoCanSee": "Who can see it",
   "headerPeople": "People in this session",
   "headerAgents": "Agents",
+  "conversationAgentsLabel": "{count, plural, =1{Agent: {names}} other{Agents: {names}}}",
+  "@conversationAgentsLabel": {"placeholders": {"count": {"type": "int"}, "names": {"type": "String"}}},
   "recordUnavailable": "{agent}'s record can't be read right now.",
   "@recordUnavailable": {
     "placeholders": {

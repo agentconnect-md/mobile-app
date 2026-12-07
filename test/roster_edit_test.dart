@@ -203,6 +203,24 @@ void main() {
       expect(api.calls, isEmpty, reason: 'not created yet: the first send creates it with both');
     });
 
+    testWidgets('the faces in the header are named for VoiceOver, one agent or several', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final api = _Api();
+      await tester.pumpWidget(_wrap(_App(api), NewChatScreen(agent: _agents[0])));
+      expect(find.bySemanticsLabel('Agent: alpha'), findsOneWidget);
+      // The initials drawn for an agent without an icon are not read out on their own.
+      expect(find.bySemanticsLabel(RegExp(r'^A$|\nA$')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(_wrap(_App(api), NewChatScreen(agent: _agents[0], roster: _agents.sublist(0, 2))));
+      expect(find.bySemanticsLabel('Agents: alpha, beta'), findsOneWidget);
+      // A coordinator conversation's agents never change: the faces are not a button, still named.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(_wrap(_App(api), NewChatScreen(agent: _agents[0], conversationId: _conv)));
+      expect(find.byType(RoomFaces), findsNothing);
+      expect(find.bySemanticsLabel('Agent: alpha'), findsOneWidget);
+      semantics.dispose();
+    });
+
     testWidgets('swiping an agent away asks first, then removes it', (tester) async {
       final api = _Api();
       await tester.pumpWidget(_wrap(_App(api), NewChatScreen(agent: _agents[0], roster: _agents.sublist(0, 2))));
