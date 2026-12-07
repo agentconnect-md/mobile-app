@@ -2,7 +2,8 @@
 name: Verify push farewell (temporary)
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [spacedragon/push-farewell-ios-tests]
 
 env:
   FLUTTER_VERSION: "3.47.9"
