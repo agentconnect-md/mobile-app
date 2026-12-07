@@ -408,6 +408,59 @@
       }
     }
   },
+  "askAgents": "Ask {count} agents anything…",
+  "@askAgents": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "addAgentToRoom": "Add an agent",
+  "removeAgentNamed": "Remove {agent}",
+  "@removeAgentNamed": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "roomCapNote": "Up to {count} agents",
+  "@roomCapNote": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "inRoom": "In conversation",
+  "roomOfflineShort": "Offline",
+  "roomUnsupportedShort": "Its daemon doesn't support multi-agent conversations",
+  "roomOffline": "{agent} is offline, so it can't join a conversation with other agents.",
+  "@roomOffline": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "roomUnsupported": "{agent}'s daemon doesn't support conversations with several agents yet.",
+  "@roomUnsupported": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "roomRefusedFallback": "Couldn't start a conversation with these agents. Nothing was sent.",
+  "startRoom": "{count, plural, =1{Start chat} other{Start chat with {count} agents}}",
+  "@startRoom": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "askAnyAgent": "Ask an agent anything…",
   "agentsOnline": "Agents online",
   "runningNow": "Running now",

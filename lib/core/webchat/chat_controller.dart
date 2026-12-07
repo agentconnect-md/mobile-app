@@ -131,6 +131,9 @@ enum ComposerNoteKind {
 
   /// A participant had left the conversation before the message reached it.
   notParticipant,
+
+  /// The server refused to create the multi-agent conversation ([ChatController.roomRefusal] says why).
+  roomRefused,
 }
 
 /// Something that happened to a message the person sent, shown above the box.
@@ -210,6 +213,7 @@ class ChatController extends ChangeNotifier {
     this.thread,
     this.anyThread = false,
     this.continuationThread = false,
+    this.newRoster = const [],
   });
   final ApiClient client;
   final String orgId;
@@ -226,6 +230,21 @@ class ChatController extends ChangeNotifier {
 
   /// A continued coordinator can send a native platform thread ID.
   final bool continuationThread;
+
+  /// The agents (ids, primary first) a new chat starts with; more than one creates a multi-agent conversation.
+  final List<String> newRoster;
+
+  /// The server's reason for refusing to create the multi-agent conversation (409); nothing was sent.
+  String? roomRefusal;
+
+  /// What a refused creation didn't send, for the message box to take back once.
+  String? takeUnsent() {
+    final t = _unsent;
+    _unsent = null;
+    return t;
+  }
+
+  String? _unsent;
 
   /// The relay did not advertise support for this chat's thread IDs.
   bool threadsMissing = false;
@@ -351,10 +370,15 @@ class ChatController extends ChangeNotifier {
     if (_disposed) return;
     conn = ChatConn.connecting;
     notifyListeners();
+    final creatingRoom = _creatingRoom;
     try {
       await _open(await _grant());
     } on ApiException catch (e) {
       if (_disposed) return;
+      if (creatingRoom && e.status == 409) {
+        _refuseRoom(e.message);
+        return;
+      }
       // A resume answers 404 to someone who may read the conversation but
       // not continue it (not its owner, nor a member who may continue it).
       final resuming = sessionId != null && conversationId != null;
@@ -389,9 +413,35 @@ class ChatController extends ChangeNotifier {
         ? await client.resumeChatGrant(orgId, agentId, conv)
         : sessionId != null
             ? await client.continueChatGrant(orgId, sessionId!)
-            : await client.newChatGrant(orgId, agentId);
+            : _creatingRoom
+                ? await client.newRoomGrant(orgId, newRoster)
+                : await client.newChatGrant(orgId, agentId);
     if (sessionId == null) conversationId = g.conversationId;
     return g;
+  }
+
+  /// The next grant creates a multi-agent conversation.
+  bool get _creatingRoom => conversationId == null && sessionId == null && newRoster.length > 1;
+
+  /// Nothing went out: the turn and the queue come off the chat, their text goes back to the message box.
+  void _refuseRoom(String? message) {
+    final texts = [
+      if (_pendingSend?['text'] case final String t when t.isNotEmpty) t,
+      for (final q in _queue) q.text,
+    ];
+    _unsent = texts.isEmpty ? null : texts.join('\n\n');
+    _pendingSend = null;
+    _queue.clear();
+    items.clear();
+    _lanes.clear();
+    busy = false;
+    statusLine = null;
+    _turnId = null;
+    _forget();
+    roomRefusal = message;
+    note = const ComposerNote(ComposerNoteKind.roomRefused);
+    conn = ChatConn.failed;
+    notifyListeners();
   }
 
   Future<void> _open(WebchatGrant g) async {
@@ -1126,6 +1176,9 @@ class ChatController extends ChangeNotifier {
     final t = text.trim();
     if (t.isEmpty && images.isEmpty && files.isEmpty) return;
     note = null;
+    // A refused creation is asked again by the next message (a daemon may have come back).
+    final retry = roomRefusal != null && conn == ChatConn.failed;
+    roomRefusal = null;
     // An unanswered steer may yet become a turn: nothing overtakes it.
     if (busy || _queue.isNotEmpty || _steers.isNotEmpty) {
       suggestion = null;
@@ -1138,6 +1191,7 @@ class ChatController extends ChangeNotifier {
       _start(t, images, files);
     }
     notifyListeners();
+    if (retry) connect();
   }
 
   /// Text only (a steer carries no attachment), nothing already waiting, one

@@ -531,6 +531,16 @@ class ApiClient {
     return WebchatGrant.fromJson(j);
   }
 
+  /// Creates a multi-agent webchat conversation, primary first; 409 when an agent's daemon can't take part.
+  Future<WebchatGrant> newRoomGrant(String org, List<String> agentIds) async {
+    final j = await request(
+      'POST',
+      '/orgs/$org/webchat/conversations/token',
+      body: {'agentIds': agentIds, 'protocol': 'legacy'},
+    );
+    return WebchatGrant.fromJson(j);
+  }
+
   /// Resumes a webchat conversation, as the web console does: the
   /// conversation-scoped mint first (it accepts any participant agent), the
   /// per-agent mint on 404 (a server that predates the conversation route).

@@ -98,6 +98,17 @@ Future<void> openNewChat(BuildContext context, Agent a, {String? firstMessage}) 
   push(context, NewChatScreen(agent: a, firstMessage: firstMessage, conversationId: conversationId));
 }
 
+/// A new conversation with several agents ([roster], primary first), never through the coordinator; one agent is [openNewChat].
+void openNewRoom(BuildContext context, List<Agent> roster, {String? firstMessage}) {
+  if (roster.length < 2) {
+    if (roster.isNotEmpty) openNewChat(context, roster.first, firstMessage: firstMessage);
+    return;
+  }
+  final desktop = desktopNav;
+  if (desktop != null) return desktop.showNewChat(roster.first, roster: roster, firstMessage: firstMessage);
+  push(context, NewChatScreen(agent: roster.first, roster: roster, firstMessage: firstMessage));
+}
+
 /// A new web chat with [a] whose message box holds [draft], not sent: never the member's coordinator conversation
 /// (an artifact's Edit with agent and Fork open a new web session, artifacts.md §11.7).
 void openNewWebChat(BuildContext context, Agent a, {required String draft}) {

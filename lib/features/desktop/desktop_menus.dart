@@ -171,16 +171,16 @@ class DesktopMenus extends StatelessWidget {
   }
 }
 
-/// New chat (⌘N, the Sessions list's button): choose an agent, then the chat
-/// opens beside the list.
+/// New chat (⌘N): choose an agent, or gather several, then the chat opens beside the list.
 Future<void> desktopNewChat() async {
   final nav = DesktopNav.current;
   final c = nav?.context;
   if (nav == null || c == null) return;
   await Native.showWindow();
   if (!c.mounted) return;
-  final agent = await pickAgent(c);
-  if (agent != null) nav.showNewChat(agent);
+  final agents = await pickAgents(c);
+  if (agents == null || agents.isEmpty) return;
+  nav.showNewChat(agents.first, roster: agents.length > 1 ? agents : const []);
 }
 
 /// Keeps the window's title bar (drawn by the system) in the app's theme:

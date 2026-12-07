@@ -18,6 +18,7 @@ import '../home/home_screen.dart' show SendButton;
 import 'attachment_views.dart';
 import 'bubbles.dart';
 import 'mcp_approval_card.dart';
+import 'new_room.dart' show roomRefusalText;
 import 'composer_commands.dart';
 import 'context_ring.dart';
 import 'live_turn.dart';
@@ -317,6 +318,7 @@ class _ChatViewState extends State<ChatView> {
       thread: widget.thread,
       anyThread: widget.anyThread,
       continuationThread: widget.continuationThread,
+      newRoster: widget.sessionId == null && widget.conversationId == null ? widget.roster : const [],
     )
       ..attachOnReady = widget.attachOnOpen
       ..addListener(_onChat);
@@ -330,6 +332,8 @@ class _ChatViewState extends State<ChatView> {
 
   void _onChat() {
     final c = _chat!;
+    // A refused multi-agent creation sent nothing: its text goes back into an empty box.
+    if (c.takeUnsent() case final back?) _text.text = _text.text.trim().isEmpty ? back : '$back\n\n${_text.text}';
     // A chat started here has no session yet: it is read through its
     // conversation, whose session the lists hold once the agent has it.
     final conversation = c.conversationId;
@@ -1019,6 +1023,7 @@ class ComposerNoteView extends StatelessWidget {
       ComposerNoteKind.turnUnconfirmed => l.turnUnconfirmed(agentName),
       ComposerNoteKind.turnBusy => l.turnBusy(agentName),
       ComposerNoteKind.notParticipant => l.notParticipant(agentName),
+      ComposerNoteKind.roomRefused => roomRefusalText(l, chat.roomRefusal, nameOf),
     };
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
