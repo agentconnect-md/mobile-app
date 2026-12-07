@@ -112,8 +112,13 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   daemon still answers a second copy `busy` rather than running it). The relay's `resync` (the agent's machine
   relinked) asks for the same replay. If the turn can't be picked up it ends and the transcript reloads: without
   a word when the daemon no longer holds the turn (it is over), with a note above the box when the agent may
-  still be working (too much was missed, the agent's machine is offline, or the conversation has several agents)
-  or when an unanswered message may never have arrived.
+  still be working (too much was missed, or the agent's machine is offline) or when an unanswered message may never
+  have arrived. With several agents each lane resumes on its own (`resume` names its `agentId`, with that lane's
+  generation and last index), a `resync` resumes only the agents it names, and a lane that can't be picked up ends
+  alone, its note naming the agent. A message no agent answered yet is sent again as a whole (it names every agent).
+- **Opening a conversation mid-reply**: a webchat conversation that the list shows as working connects on open and
+  asks each agent's daemon for a reply still being written (`attach`); one that answers with a turn is resumed from
+  its start, so the reply streams in. An idle agent, an older daemon or a relay without `attach` changes nothing.
 - **Fill card** (live chat and task threads): an agent with computer use asks the person to fill a website form.
   Shows the computer, the website origin and title (and a frame's origin), the agent's reason as plain text, and
   one control per field; every secret is masked (with a show toggle). Fill sends `fill_submit` with only what was

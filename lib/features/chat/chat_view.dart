@@ -69,6 +69,7 @@ class ChatView extends StatefulWidget {
     this.roster = const [],
     this.onRoster,
     this.byAuthor = false,
+    this.attachOnOpen = false,
     this.draftController,
     this.usage,
     this.onArtifactCards,
@@ -100,6 +101,10 @@ class ChatView extends StatefulWidget {
 
   /// Several agents wrote here (a chat thread several agents answered in, too): each message shows its author.
   final bool byAuthor;
+
+  /// A reply may be being written right now: connect on open and pick it up (`attach`), instead of waiting
+  /// for a first send.
+  final bool attachOnOpen;
   final bool readOnly;
   final bool continuationThread;
 
@@ -210,7 +215,7 @@ class _ChatViewState extends State<ChatView> {
     _text.addListener(_onDraftChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || widget.readOnly) return;
-      if (widget.connectOnOpen) _ensure();
+      if (widget.connectOnOpen || widget.attachOnOpen) _ensure();
       _initAttach();
     });
     final fill = widget.fillRequestId;
@@ -312,7 +317,9 @@ class _ChatViewState extends State<ChatView> {
       thread: widget.thread,
       anyThread: widget.anyThread,
       continuationThread: widget.continuationThread,
-    )..addListener(_onChat);
+    )
+      ..attachOnReady = widget.attachOnOpen
+      ..addListener(_onChat);
     _chat = c;
     c.connect();
     return c;

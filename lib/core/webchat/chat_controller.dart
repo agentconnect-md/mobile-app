@@ -157,6 +157,15 @@ class ChatLane {
   /// Its `done` came, or it can't be followed any more.
   bool done = false;
 
+  /// Resumes sent for this lane: the daemon takes only one numbered above the last.
+  int resumeGen = 0;
+
+  /// A resume waits for its verdict. [attaching]: it checks a `busy` answer to a turn sent again;
+  /// [lenient]: the relay asked for it (`resync`), so "not now" leaves the lane waiting.
+  bool resuming = false;
+  bool attaching = false;
+  bool lenient = false;
+
   /// Thinking / Using tool, as a code, and the tool's title.
   String? statusLine;
   String? statusTool;
@@ -217,6 +226,11 @@ class ChatController extends ChangeNotifier {
 
   /// The relay did not advertise support for this chat's thread IDs.
   bool threadsMissing = false;
+
+  /// On the first `ready`, ask each agent's daemon for a reply still being written (`attach`), so a
+  /// conversation opened mid-turn shows it streaming. Only at the root of a conversation.
+  bool attachOnReady = false;
+  bool _attachAsked = false;
 
   /// The webchat conversation this chat resumes. Set for a webchat session,
   /// and for a new chat once its first grant names one, so a reconnect lands
@@ -477,12 +491,16 @@ class ChatController extends ChangeNotifier {
           _write(s.frame);
         }
         _recover();
+        _probeAttach();
       case AckFrame(turnId: final id?) when _steerIds.contains(id):
         final s = _steers.remove(id);
         if (s != null) _settleSteer(id, s, f);
       // A turn sent again after a reconnect and answered `busy`: the first copy
       // may be the turn that is running (its ack was lost), or the agent is
       // busy with something else. A resume finds that turn's stream, or doesn't.
+      case AckFrame(accepted: false, reason: 'busy', turnId: final id?) when multi && busy && _resent && id == _turnId:
+        // The copy sent again on a new connection: that agent may be running the first one.
+        _resumeLane(_lane(id, f.agentId), attaching: true);
       case AckFrame(accepted: false, reason: 'busy', turnId: final id?) when busy && _resent && id == _turnId:
         _attaching = true;
         _resume();
@@ -504,6 +522,15 @@ class ChatController extends ChangeNotifier {
         } else if (turnId != null) {
           _turnId = turnId;
           _unacked = null;
+        }
+      case ResumedFrame(:final accepted, :final reason) when multi:
+        final lane = _resumingLane(f.turnId, f.agentId);
+        if (lane != null) _settleLaneResume(lane, accepted, reason);
+      case AttachedFrame(:final accepted, :final turnId):
+        if (_attachWaiting > 0) _attachWaiting--;
+        // A miss is idle (`stream_not_found`), an older daemon (`unsupported`) or no link: nothing to pick up.
+        if (accepted && turnId != null && !_lanes.containsKey('$turnId ${f.agentId ?? _defaultAgent}')) {
+          _attached(turnId, f.agentId, f.generation);
         }
       case ResumedFrame(:final accepted, :final turnId, :final reason):
         // Only the verdict this connection waits for, on the turn still running.
@@ -631,6 +658,20 @@ class ChatController extends ChangeNotifier {
         } else if (reason.isNotEmpty) {
           items.add(LiveItem(LiveKind.notice, reason));
         }
+      case ErrorFrame() when multi && _lanes.values.any((l) => l.resuming):
+        // A resume failed on the relay: one the relay asked for leaves its lane waiting, the others end.
+        for (final l in _lanes.values.where((l) => l.resuming).toList()) {
+          l.resuming = l.attaching = false;
+          if (l.lenient) {
+            l.lenient = false;
+          } else {
+            _endLane(l, ComposerNoteKind.turnLost);
+          }
+        }
+        error = StateError('frame');
+      case ErrorFrame() when _attachWaiting > 0 && !busy:
+        // A relay that predates `attach` answers the probe `unrecognized frame`: nothing to pick up.
+        _attachWaiting = 0;
       case ErrorFrame():
         if (_resuming && _lenient) {
           // The relay couldn't deliver a resume it asked for: the turn goes on.
@@ -648,8 +689,15 @@ class ChatController extends ChangeNotifier {
         error = StateError('frame');
       // The agent's daemon relinked to the relay: what it streamed meanwhile
       // never got here, so ask for it again.
-      case OtherFrame(type: 'resync'):
-        if (busy && _ready && _turnId != null && _unacked == null && participants <= 1) {
+      case ResyncFrame(:final agentIds) when multi:
+        if (busy && _ready) {
+          for (final l in _lanes.values.where((l) =>
+              l.turnId == _turnId && !l.done && l.acked && (agentIds.isEmpty || agentIds.contains(l.agentId)))) {
+            _resumeLane(l, lenient: true);
+          }
+        }
+      case ResyncFrame():
+        if (busy && _ready && _turnId != null && _unacked == null) {
           _lenient = true;
           _resume();
         }
@@ -721,11 +769,7 @@ class ChatController extends ChangeNotifier {
   void _recover() {
     if (!busy || _turnId == null || _turnSocket == _socket) return;
     _turnSocket = _socket;
-    // A room's turn streams from each agent on its own; this chat follows one
-    // stream, so it can't say where each stopped.
-    if (participants > 1) {
-      return _loseTurn(_unacked == null ? ComposerNoteKind.turnLost : ComposerNoteKind.turnUnconfirmed);
-    }
+    if (multi) return _recoverLanes();
     final frame = _unacked;
     final at = _unackedAt;
     if (frame != null && at != null && clock().difference(at) < _resendWindow) {
@@ -734,6 +778,112 @@ class ChatController extends ChangeNotifier {
     } else {
       _resume();
     }
+  }
+
+  /// A multi-agent room's turn on a new connection: sent again while no agent has answered it (it named every
+  /// agent, so a copy reaches the same ones; a daemon that has the first answers `busy`), else each unfinished
+  /// lane resumes on its own.
+  void _recoverLanes() {
+    final id = _turnId!;
+    final open = _lanes.values.where((l) => l.turnId == id && !l.done).toList();
+    final frame = _unacked;
+    final at = _unackedAt;
+    if (open.every((l) => !l.acked) && frame != null && at != null && clock().difference(at) < _resendWindow) {
+      _resent = true;
+      _write(frame);
+      return;
+    }
+    for (final l in open) {
+      _resumeLane(l);
+    }
+    _endIfSettled();
+  }
+
+  /// Asks [lane]'s daemon for its stream on this connection, replayed after the last output applied here.
+  void _resumeLane(ChatLane lane, {bool attaching = false, bool lenient = false}) {
+    lane
+      ..resuming = true
+      ..attaching = attaching
+      ..lenient = lenient;
+    _write(_encode({
+      'type': 'resume',
+      'turnId': lane.turnId,
+      'agentId': lane.agentId,
+      'generation': ++lane.resumeGen,
+      'afterIndex': lane.orderer.applied,
+    }));
+  }
+
+  /// The lane a `resumed` verdict is for: refusals that don't name the turn name the agent.
+  ChatLane? _resumingLane(String? turnId, String? agentId) {
+    final a = agentId ?? _defaultAgent;
+    for (final l in _lanes.values) {
+      if (l.resuming && l.agentId == a && (turnId == null || l.turnId == turnId)) return l;
+    }
+    return null;
+  }
+
+  /// One lane's resume verdict, as [_onFrame] judges the single stream's.
+  void _settleLaneResume(ChatLane lane, bool accepted, String? reason) {
+    final attaching = lane.attaching, lenient = lane.lenient;
+    lane.resuming = lane.attaching = lane.lenient = false;
+    if (accepted) {
+      lane.acked = true;
+      _unacked = null;
+    } else if (lenient && (reason == 'stream_stale' || reason == 'no_agent')) {
+      // Not now: the lane waits for the next resync.
+    } else if (attaching && reason == 'stream_not_found') {
+      // No stream: `busy` was that agent's answer to this message, which never ran.
+      _endLane(lane, ComposerNoteKind.turnBusy);
+    } else if (reason == 'stream_not_found') {
+      // Over (the reload shows it), or never arrived if that agent never answered.
+      _endLane(lane, lane.acked ? null : ComposerNoteKind.turnUnconfirmed);
+    } else {
+      _endLane(lane, ComposerNoteKind.turnLost);
+    }
+  }
+
+  /// [lane] can't be followed any more: it ends, with a note naming its agent unless it is known to be over.
+  void _endLane(ChatLane lane, ComposerNoteKind? why) {
+    lane
+      ..done = true
+      ..resuming = false
+      ..statusLine = null
+      ..waitingApproval = false;
+    if (why != null) note = ComposerNote(why, 1, lane.agentId);
+    if (lane.turnId == _turnId) _endIfSettled();
+  }
+
+  /// Probe answers still to come: an `unrecognized frame` error meanwhile is the probe's, not a failed turn.
+  int _attachWaiting = 0;
+
+  /// Asks, once, whether each agent is still writing a reply here (design §5.10).
+  void _probeAttach() {
+    if (!attachOnReady || _attachAsked || busy || thread != null || anyThread) return;
+    _attachAsked = true;
+    final ids = roster.isEmpty ? [agentId] : [for (final p in roster) p.agentId];
+    _attachWaiting = ids.length;
+    for (final id in ids) {
+      _write(_encode({'type': 'attach', 'agentId': id}));
+    }
+  }
+
+  /// A probe found [turnId] still streaming for [agent]: it becomes the running turn here and is replayed.
+  void _attached(String turnId, String? agent, int? generation) {
+    if (busy && turnId != _turnId) return;
+    if (!multi) {
+      _openTurn(turnId, 0);
+      _resumeGen = generation ?? 0;
+      _unacked = null;
+      _resume();
+      return;
+    }
+    busy = true;
+    _turnId ??= turnId;
+    final lane = _lane(turnId, agent)
+      ..acked = true
+      ..resumeGen = generation ?? 0;
+    _resumeLane(lane);
   }
 
   /// Asks the daemon to send the running turn's stream on this connection,

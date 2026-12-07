@@ -301,17 +301,6 @@ void main() {
       c.dispose();
     });
 
-    test('in a room the turn ends with a note instead: its streams cannot be told apart here', () {
-      final sent = <Map<String, dynamic>>[];
-      final c = _chat(sent)..debugFrame(_ready(participants: 2));
-      _startTurn(c, sent, 'go');
-      _reconnect(c, sent, participants: 2);
-      expect(_resumes(sent), isEmpty);
-      expect(sent, hasLength(1));
-      expect(c.busy, isFalse);
-      expect(c.note!.kind, ComposerNoteKind.turnLost);
-      c.dispose();
-    });
   });
 
   group('a turn nobody answered', () {
