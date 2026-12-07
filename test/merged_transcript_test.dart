@@ -3,6 +3,7 @@ import 'package:agentconnect/core/api/models.dart';
 import 'package:agentconnect/core/auth/app_state.dart';
 import 'package:agentconnect/core/auth/token_store.dart';
 import 'package:agentconnect/features/chat/bubbles.dart';
+import 'package:agentconnect/features/chat/chat_view.dart';
 import 'package:agentconnect/l10n/app_localizations.dart';
 import 'package:agentconnect/ui/theme.dart';
 import 'package:flutter/material.dart';
@@ -180,5 +181,37 @@ void main() {
     ));
     expect(find.text('Agent B ran 2 commands'), findsOneWidget);
     expect(find.text('Ran 1 command'), findsOneWidget, reason: 'a single-agent chat keeps the plain line');
+  });
+
+  testWidgets("a link lands on its own member's message when two members share a seq", (tester) async {
+    await tester.pumpWidget(AppScope(
+      state: AppState(secrets: MemoryStore()),
+      child: MaterialApp(
+        theme: buildTheme(Brightness.light),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const Scaffold(
+          body: ChatView(
+            agent: null,
+            agentId: _a,
+            agentName: 'Agent A',
+            focusSeq: 5,
+            focusSource: 's-b',
+            header: [
+              AgentEntry('from A', seq: 5, agentId: _a, source: 's-a'),
+              AgentEntry('from B', seq: 5, agentId: _b, source: 's-b'),
+            ],
+          ),
+        ),
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.takeException(), isNull, reason: 'one row holds the focus key');
+    final highlighted = tester
+        .widgetList<EntryView>(find.byType(EntryView))
+        .where((v) => v.highlight)
+        .map((v) => (v.entry as AgentEntry).text);
+    expect(highlighted, ['from B']);
+    await tester.pump(const Duration(seconds: 3));
   });
 }

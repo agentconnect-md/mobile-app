@@ -118,6 +118,13 @@ int? entrySeq(Entry e) => switch (e) {
       _ => null,
     };
 
+/// The member session a message was read from in a merged timeline; null otherwise.
+String? entrySource(Entry e) => switch (e) {
+      UserEntry(:final source) => source,
+      AgentEntry(:final source) => source,
+      _ => null,
+    };
+
 /// A task the agent started, under the message that started it.
 class TaskEntry extends Entry {
   const TaskEntry(this.task, this.onOpen);

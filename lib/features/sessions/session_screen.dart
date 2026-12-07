@@ -617,7 +617,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     if (seq == null) return;
     final pager = _pager;
     var guard = 0;
-    while (mounted && pager == _pager && pager.hasOlder && !_items.any((i) => i.seq <= seq && (i.source == null || i.source == _session.sessionId)) && guard++ < 100) {
+    while (mounted && pager == _pager && pager.hasOlder && !_items.any((i) => i.seq <= seq && (i.source == null || i.source == (widget.focusSessionId ?? _session.sessionId))) && guard++ < 100) {
       if (!await _loadOlder()) break; // that page failed
     }
   }
@@ -755,6 +755,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           sessionId: s.sessionId,
           firstMessage: widget.firstMessage,
           focusSeq: _mainFocus,
+          focusSource: _merged ? (widget.focusSessionId ?? _session.sessionId) : null,
           // Only the session the link names: not another agent's in the switcher.
           fillRequestId: s.sessionId == (widget.focusSessionId ?? widget.conversation.primary.sessionId)
               ? widget.fillRequestId

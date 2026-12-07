@@ -63,6 +63,7 @@ class ChatView extends StatefulWidget {
     this.thread,
     this.anyThread = false,
     this.focusSeq,
+    this.focusSource,
     this.fillRequestId,
     this.attachPolicy,
     this.linkSessionId,
@@ -127,6 +128,16 @@ class ChatView extends StatefulWidget {
 
   /// A message a link names: scrolled to and briefly highlighted once shown.
   final int? focusSeq;
+
+  /// The member session [focusSeq] belongs to in a merged timeline, whose seqs repeat across members.
+  final String? focusSource;
+
+  /// [e] is the message a link names.
+  bool _isFocus(Entry e) {
+    if (focusSeq == null || entrySeq(e) != focusSeq) return false;
+    final want = focusSource, src = entrySource(e);
+    return want == null || src == null || src == want;
+  }
 
   /// A Fill card a link names (`?fill=<requestId>`): the chat connects and
   /// asks for it (`fill_open`) as soon as the view opens.
@@ -205,7 +216,7 @@ class _ChatViewState extends State<ChatView> {
   void _maybeFocus() {
     final seq = widget.focusSeq;
     if (seq == null || _focused == seq) return;
-    if (!widget.header.any((e) => entrySeq(e) == seq) && !widget.older.any((e) => entrySeq(e) == seq)) return;
+    if (!widget.header.any(widget._isFocus) && !widget.older.any(widget._isFocus)) return;
     _focused = seq;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final ctx = _focusKey.currentContext;
@@ -851,7 +862,7 @@ class _ChatViewState extends State<ChatView> {
     final suggestion = readOnly || _text.text.isNotEmpty ? null : c?.suggestion;
     Agent? agentOf(String id) => app.orgData?.agent(id);
     Widget row(Entry e, {bool showAuthor = true}) => EntryView(
-          key: widget.focusSeq != null && entrySeq(e) == widget.focusSeq
+          key: widget._isFocus(e)
               ? _focusKey
               : e is NewDividerEntry
                   ? _newKey
@@ -861,7 +872,7 @@ class _ChatViewState extends State<ChatView> {
           sessionId: widget.linkSessionId ?? widget.sessionId,
           linkThread: widget.linkThread ?? widget.thread,
           chat: c,
-          highlight: _highlight && entrySeq(e) == widget.focusSeq,
+          highlight: _highlight && widget._isFocus(e),
           agentOf: byAuthor ? agentOf : null,
           showAuthor: showAuthor,
         );
