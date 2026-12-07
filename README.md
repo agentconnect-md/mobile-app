@@ -225,6 +225,11 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   dropped peer falls back to screenshots and tries again; a renewed token reaches the desktop over the DataChannel
   (`{type:'auth'}`), with a ping every 2 s. Receive only: no camera or microphone is asked for (iOS carries a microphone
   purpose string only because the video component links capture; the Mac's sandbox gains `network.server` for ICE).
+  The **Browser view** uses the same switch (**Live** / **Screenshots**): live, its frames are pushed over the
+  DataChannel (an `rtc/offer` with `browser: {maxWidth, maxHeight}` sized to the phone's screen in device pixels,
+  `ACBF` chunks reassembled into JPEGs, a frame only when the page changes), and its status line reads "Browser ·
+  Direct · KB per frame · ms" (ms is the DataChannel's ping round trip). A live peer whose desktop stops answering
+  pings for 10 s counts as dropped: screenshots resume and the ladder is walked again.
 - **Artifacts** (agentconnect design `docs/designs/mobile-artifacts.md`, phase 1 "view"; shown only where
   `GET /runtime-config` says `artifacts.enabled`). An agent message ending in `[artifact: <id> r<n> "<title>"]` (parsed
   exactly as the console's `parseArtifactMarker`; the title is a JSON string) shows the text before it and a card: type

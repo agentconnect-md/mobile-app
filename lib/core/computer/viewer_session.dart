@@ -370,12 +370,12 @@ class ComputerViewerSession {
     if (s == _surface) return;
     _surface = s;
     _samples.clear();
-    // Video is the desktop's; the Browser view polls its frames.
+    // Each surface has its own peer: desktop video, or Browser frames over the DataChannel.
     if (_peer != null || state.value.connectingMedia) {
       _cancelMedia();
       state.value = state.value.copyWith(clearMedia: true, connectingMedia: false);
     }
-    if (s == ViewerSurface.desktop && _video && peers != null && _grant != null && !_stopped) unawaited(_connectMedia());
+    if (_video && peers != null && _grant != null && !_stopped) unawaited(_connectMedia());
     _restartFrames(now: true);
   }
 
@@ -413,7 +413,7 @@ class ComputerViewerSession {
     if (_stopped) return;
     _statusTimer = Timer.periodic(statusInterval, (_) => _pollStatus());
     _restartFrames(now: true);
-    if (_video && peers != null && _surface == ViewerSurface.desktop) unawaited(_connectMedia());
+    if (_video && peers != null) unawaited(_connectMedia());
   }
 
   /// Ends watching: timers stop, the frame is dropped, the token is forgotten.
@@ -569,14 +569,16 @@ class ComputerViewerSession {
   Future<void> _connectMedia() async {
     final factory = peers;
     final g = _grant;
-    if (factory == null || g == null || _stopped || !_video || _surface != ViewerSurface.desktop) return;
+    if (factory == null || g == null || _stopped || !_video) return;
     final gen = ++_ladderGen;
+    _mediaSurface = _surface;
     final notes = <String>[];
     final ladder = viewerLadder(
       stunUrls: g.stunUrls,
       iceServers: g.iceServers.length,
       directMedia: g.directMedia,
       webrtc: state.value.status?.webrtc,
+      browser: _mediaSurface == ViewerSurface.browser,
     );
     if (ladder.unavailable != null) {
       state.value = state.value.copyWith(notes: ['WebRTC: ${ladder.unavailable}']);
@@ -613,11 +615,27 @@ class ComputerViewerSession {
     _restartFrames(now: true);
   }
 
-  bool _stale(int gen) => _stopped || gen != _ladderGen || !_video || _surface != ViewerSurface.desktop;
+  bool _stale(int gen) => _stopped || gen != _ladderGen || !_video || _surface != _mediaSurface;
+
+  /// The surface the peer under way is for.
+  ViewerSurface? _mediaSurface;
+
+  /// The Browser view's frame size in device pixels, which the desktop's screencast fits within (§6.4).
+  ({int width, int height}) browserViewport = (width: 1280, height: 1024);
+  final _assembler = BrowserFrameAssembler();
+  DateTime? _pingAt;
 
   Future<void> _connectPeer(ViewerPeerFactory factory, MediaTransport transport, int gen) async {
     final g = _grant!;
-    final offerRes = await apiPost('rtc/offer', {'transport': transport.name});
+    final browser = _mediaSurface == ViewerSurface.browser;
+    final offerRes = await apiPost('rtc/offer', {
+      'transport': transport.name,
+      if (browser)
+        'browser': {
+          'maxWidth': browserViewport.width.clamp(64, 2048),
+          'maxHeight': browserViewport.height.clamp(64, 2048),
+        },
+    });
     final offer = offerRes.json();
     if (offerRes.status != 200) throw StateError(asStr(offer['message']) ?? asStr(offer['error']) ?? 'HTTP ${offerRes.status}');
     if (_stale(gen)) throw StateError('viewer stopped');
@@ -672,12 +690,7 @@ class ComputerViewerSession {
         connected.completeError(StateError('ICE failed'));
       }
       // Once live, a dropped peer walks the ladder again instead of freezing.
-      if (established && _peer == peer && state.value.media != null && (s == 'failed' || s == 'closed' || s == 'disconnected')) {
-        _closePeer();
-        state.value = state.value.copyWith(clearMedia: true);
-        _restartFrames(now: true);
-        if (!_stopped) unawaited(_connectMedia());
-      }
+      if (established && _peer == peer && (s == 'failed' || s == 'closed' || s == 'disconnected')) _mediaDropped();
     });
     try {
       await peer.setRemoteOffer(asStr(offer['sdp']) ?? '');
@@ -746,10 +759,49 @@ class ComputerViewerSession {
     _channel = channel;
     _pingTimer?.cancel();
     // A ping every 2 s keeps the desktop's session; it closes one silent for 10 s.
+    _lastPong = _now();
     _pingTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (channel.open && _channel == channel) channel.send('ping');
+      if (_channel != channel) return;
+      // The desktop answers every ping; ten silent seconds mean it closed the session, which ICE may not notice.
+      if (state.value.media != null && _now().difference(_lastPong) > pongTimeout) {
+        _mediaDropped();
+        return;
+      }
+      if (channel.open) {
+        _pingAt = _now();
+        channel.send('ping');
+      }
     });
-    channel.messages.listen((_) {});
+    channel.messages.listen((m) {
+      if (_channel != channel || _stopped) return;
+      final binary = m.binary;
+      if (binary != null) {
+        // Browser frames: reassembled from ACBF chunks, shown like a pulled one.
+        if (_surface != ViewerSurface.browser || _mediaSurface != ViewerSurface.browser) return;
+        final chunks = _assembler.push(binary);
+        if (chunks != null) _showPushedFrame(BrowserFrameAssembler.join(chunks));
+        return;
+      }
+      if (m.text == 'pong') _lastPong = _now();
+      if (m.text == 'pong' && _pingAt != null && _mediaSurface == ViewerSurface.browser) {
+        final rtt = _now().difference(_pingAt!).inMilliseconds;
+        state.value = state.value.copyWith(mediaStats: ViewerMediaStats(rttMs: rtt));
+      }
+    });
+  }
+
+  void _showPushedFrame(Uint8List jpeg) {
+    final at = _now();
+    _samples.add((at, jpeg.length));
+    _samples.removeWhere((s) => at.difference(s.$1) > const Duration(seconds: 10));
+    final span = at.difference(_samples.first.$1).inMilliseconds;
+    final bytes = _samples.fold<int>(0, (sum, s) => sum + s.$2);
+    state.value = state.value.copyWith(
+      frame: jpeg,
+      frameSurface: ViewerSurface.browser,
+      relayError: false,
+      stats: ViewerStats(frameBytes: jpeg.length, kbps: span >= 1000 ? bytes * 8 / span : null),
+    );
   }
 
   Future<void> _sampleStats() async {
@@ -757,10 +809,26 @@ class ComputerViewerSession {
     if (peer == null || _stopped) return;
     try {
       final st = await peer.stats();
-      if (st != null && _peer == peer && !_stopped) state.value = state.value.copyWith(mediaStats: st);
+      // The Browser view's RTT comes from its pings; its frames carry the rest.
+      if (st != null && _peer == peer && !_stopped && _mediaSurface == ViewerSurface.desktop) {
+        state.value = state.value.copyWith(mediaStats: st);
+      }
     } catch (_) {
       // Stats are a nicety.
     }
+  }
+
+  /// How long a live peer may go without a pong before it counts as dropped.
+  static const pongTimeout = Duration(seconds: 10);
+  DateTime _lastPong = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// A live peer stopped: screenshots carry on and the ladder is walked again.
+  void _mediaDropped() {
+    if (state.value.media == null || _stopped) return;
+    _closePeer();
+    state.value = state.value.copyWith(clearMedia: true);
+    _restartFrames(now: true);
+    unawaited(_connectMedia());
   }
 
   /// Stops any ladder under way and closes the peer.
@@ -814,9 +882,9 @@ class ComputerViewerSession {
 
   void _restartFrames({bool now = false}) {
     _frameTimer?.cancel();
-    // Live video carries the desktop; screenshots stop meanwhile.
-    final videoLive = _surface == ViewerSurface.desktop && state.value.media != null;
-    if (_stopped || _framesPaused || _grant == null || videoLive) return;
+    // A live peer carries the picture (desktop video or pushed Browser frames); pulls stop meanwhile.
+    final mediaLive = state.value.media != null && _mediaSurface == _surface;
+    if (_stopped || _framesPaused || _grant == null || mediaLive) return;
     _frameTimer = Timer(now ? Duration.zero : _frameInterval, _pullFrame);
   }
 
@@ -833,6 +901,8 @@ class ComputerViewerSession {
     try {
       final res = await api(surface == ViewerSurface.browser ? 'browser/frame' : 'frame');
       if (_stopped || surface != _surface) return;
+      // A live peer took over while this pull was out: its frames are newer, so this one is dropped.
+      if (state.value.media != null && _mediaSurface == surface) return;
       if (res.status == 200 && res.body.isNotEmpty) {
         final at = _now();
         _samples.add((at, res.body.length));

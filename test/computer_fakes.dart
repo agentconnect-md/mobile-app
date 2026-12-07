@@ -10,10 +10,18 @@ class FakeChannel implements ViewerChannel {
   bool closed = false;
   @override
   bool get open => !closed;
+  /// Answers each ping as the desktop does; false plays a desktop that stopped answering.
+  bool autoPong = true;
   @override
-  void send(String text) => sent.add(text);
+  void send(String text) {
+    sent.add(text);
+    if (text == 'ping' && autoPong) scheduleMicrotask(() => _messages.add(const ViewerChannelMessage.text('pong')));
+  }
   @override
   Stream<ViewerChannelMessage> get messages => _messages.stream;
+
+  /// A message from the desktop.
+  void push(ViewerChannelMessage m) => _messages.add(m);
   @override
   Future<void> close() async => closed = true;
 }
