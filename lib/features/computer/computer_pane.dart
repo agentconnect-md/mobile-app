@@ -866,7 +866,8 @@ class _ComputerFullScreenState extends State<ComputerFullScreen> with WidgetsBin
           if (_chrome) _scheduleHide();
         },
         onDoubleTap: () => _zoom.value = Matrix4.identity(),
-        child: Stack(children: [
+        // Expanded: a Stack sized by its loose constraints would shrink to the bar and squeeze the picture into it.
+        child: Stack(fit: StackFit.expand, children: [
           Positioned.fill(
             child: InteractiveViewer(
               transformationController: _zoom,
@@ -884,7 +885,11 @@ class _ComputerFullScreenState extends State<ComputerFullScreen> with WidgetsBin
               ),
             ),
           ),
-          AnimatedOpacity(
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: AnimatedOpacity(
             opacity: _chrome ? 1 : 0,
             duration: const Duration(milliseconds: 200),
             child: IgnorePointer(
@@ -919,6 +924,7 @@ class _ComputerFullScreenState extends State<ComputerFullScreen> with WidgetsBin
                 ),
               ),
             ),
+          ),
           ),
         ]),
         ),

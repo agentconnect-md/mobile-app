@@ -309,12 +309,13 @@ void main() {
     await tester.tap(find.text('Full screen'));
     await tester.pumpAndSettle(const Duration(milliseconds: 50));
     expect(find.byType(ComputerFullScreen), findsOneWidget);
-    // A decoded frame fills the screen's width, fitted and centred, not at its own pixel size.
+    // The picture gets the whole screen (fitted and centred inside it), not the bar's strip or its own pixel size.
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
     await tester.pump();
     final image = find.descendant(of: find.byType(ComputerFullScreen), matching: find.byType(RawImage));
     expect(image, findsOneWidget);
-    expect(tester.getSize(image).width, 390);
+    expect(tester.getSize(image), const Size(390, 844));
+    expect(tester.getSize(find.byType(InteractiveViewer)), const Size(390, 844));
     expect(find.descendant(of: find.byType(ComputerFullScreen), matching: find.byType(FrameImage)), findsOneWidget);
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
