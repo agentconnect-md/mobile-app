@@ -69,4 +69,39 @@ void main() {
     expect(picked, 's-b');
     expect(find.text('Ann'), findsNothing, reason: 'the sheet closed');
   });
+
+  testWidgets('Add closes the sheet before the picker opens, so picking leaves no stale sheet', (tester) async {
+    final members = [
+      RoomMember(session: _row('s-a', _a, 'agent-a'), focused: true, primary: true),
+      RoomMember(session: _row('s-b', _b, 'agent-b')),
+    ];
+    late BuildContext host;
+    await tester.pumpWidget(AppScope(
+      state: AppState(secrets: MemoryStore()),
+      child: MaterialApp(
+        theme: buildTheme(Brightness.light),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(body: Builder(builder: (c) {
+          host = c;
+          return const SizedBox();
+        })),
+      ),
+    ));
+    showParticipants(host,
+        agents: members,
+        people: const [],
+        edit: RosterActions(
+          onAdd: () => showModalBottomSheet<void>(context: host, builder: (_) => const Text('picker')),
+          onRemove: (_) {},
+        ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(AppLocalizations.of(host).addAgentToRoom));
+    await tester.pumpAndSettle();
+    expect(find.text('picker'), findsOneWidget);
+    expect(find.text('agent-b'), findsNothing, reason: 'the participants sheet closed');
+    Navigator.of(host).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('agent-b'), findsNothing, reason: 'no stale sheet under the picker');
+  });
 }

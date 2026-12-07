@@ -616,6 +616,12 @@ class _ChatViewState extends State<ChatView> {
     return c != null && c.roster.isNotEmpty ? c.multi : widget.roster.length > 1;
   }
 
+  /// How many agents the conversation has, from `ready` once connected.
+  int get _rosterCount {
+    final c = _chat;
+    return c != null && c.roster.isNotEmpty ? c.participants : widget.roster.length;
+  }
+
   /// The console commands the toolbar would allow right now.
   List<ControlCommand> _controls() {
     final l = AppLocalizations.of(context);
@@ -1074,7 +1080,8 @@ class _ChatViewState extends State<ChatView> {
                         maxLines: 5,
                         textCapitalization: TextCapitalization.sentences,
                         decoration: InputDecoration(
-                          hintText: widget.hint ?? l.messageAgent(widget.agentName),
+                          hintText: widget.hint ??
+                              (multi ? l.messageAgents(_rosterCount) : l.messageAgent(widget.agentName)),
                           border: InputBorder.none,
                           enabledBorder: InputBorder.none,
                           focusedBorder: InputBorder.none,

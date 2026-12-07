@@ -968,6 +968,14 @@
       }
     }
   },
+  "messageAgents": "Message {count} agents…",
+  "@messageAgents": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "messageAgent": "Message {agent}…",
   "@messageAgent": {
     "placeholders": {

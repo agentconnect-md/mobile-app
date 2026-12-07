@@ -85,7 +85,7 @@ class _ParticipantsSheet extends StatelessWidget {
   }
 
   void _removed(BuildContext context, RoomMember a) {
-    Navigator.of(context).maybePop();
+    Navigator.of(context).pop();
     edit?.onRemove(a);
   }
 
@@ -115,7 +115,7 @@ class _ParticipantsSheet extends StatelessWidget {
         onTap: focusable
             ? () {
                 Haptics.selection();
-                Navigator.of(context).maybePop();
+                Navigator.of(context).pop();
                 onFocus?.call(a.session!.sessionId);
               }
             : null,
@@ -126,7 +126,8 @@ class _ParticipantsSheet extends StatelessWidget {
             IconButton(
               tooltip: l.openAgentNamed(a.name),
               onPressed: () {
-                Navigator.of(context).maybePop();
+                // Closed at once (not maybePop), so the closing sheet can't take the agent page with it.
+                Navigator.of(context).pop();
                 openAgent(context, a.agent!);
               },
               icon: Icon(AppIcons.northEast, size: 18),
@@ -193,7 +194,8 @@ class _ParticipantsSheet extends StatelessWidget {
                   ? Text(locked ?? l.roomCapNote(roomCap), style: TextStyle(fontSize: 12, color: p.secondary))
                   : null,
               onTap: () {
-                Navigator.of(context).maybePop();
+                // Closed at once, before the picker opens: an async pop could close the picker instead.
+                Navigator.of(context).pop();
                 edit.onAdd();
               },
             ),

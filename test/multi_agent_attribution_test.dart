@@ -115,11 +115,25 @@ void main() {
         );
     await tester.pumpWidget(view(const [_a, _b]));
     expect(find.byType(RunChips), findsNothing);
+    expect(find.text('Message 2 agents…'), findsOneWidget);
     await tester.tap(find.text('2 agents'));
     expect(opened, 1);
 
     await tester.pumpWidget(view(const [_a]));
     expect(find.byType(RunChips), findsOneWidget);
     expect(find.text('1 agent'), findsNothing);
+  });
+
+  test("this device's own notes keep their place between agents' runs", () {
+    LiveItem it(LiveKind k, String t, String? a) => LiveItem(k, t, agentId: a);
+    final items = [
+      it(LiveKind.user, 'hello', null),
+      it(LiveKind.agent, 'A1', _a),
+      it(LiveKind.agent, 'B1', _b),
+      it(LiveKind.notice, 'Added C', null),
+      it(LiveKind.agent, 'B2', _b),
+      it(LiveKind.agent, 'A2', _a),
+    ];
+    expect(groupLiveByAgent(items).map((i) => i.text), ['hello', 'A1', 'B1', 'Added C', 'B2', 'A2']);
   });
 }
