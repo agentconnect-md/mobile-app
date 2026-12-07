@@ -549,6 +549,20 @@ class ApiClient {
     return WebchatGrant.fromJson(j);
   }
 
+  /// Adds [agentId] to a conversation the caller owns (idempotent); the roster it answers with, primary first.
+  Future<List<RosterEntry>> addConversationAgent(String org, String conversationId, String agentId) async =>
+      _roster(await request('POST', '/orgs/$org/webchat/conversations/$conversationId/agents',
+          body: {'agentId': agentId}));
+
+  /// Removes a non-primary [agentId] from a conversation the caller owns (idempotent); the roster left.
+  Future<List<RosterEntry>> removeConversationAgent(String org, String conversationId, String agentId) async =>
+      _roster(await request('DELETE', '/orgs/$org/webchat/conversations/$conversationId/agents/$agentId'));
+
+  List<RosterEntry> _roster(dynamic j) => [
+        for (final x in asList(asMap(j)['participants']))
+          if (asStr(asMap(x)['agentId']) case final id?) RosterEntry(id, primary: asMap(x)['primary'] == true),
+      ];
+
   /// Resumes a webchat conversation, as the web console does: the
   /// conversation-scoped mint first (it accepts any participant agent), the
   /// per-agent mint on 404 (a server that predates the conversation route).

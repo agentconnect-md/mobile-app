@@ -13,13 +13,16 @@ import '../../core/webchat/addressing.dart';
 import '../../core/webchat/attach_tray.dart';
 import '../../core/webchat/attachments.dart';
 import '../../core/webchat/chat_controller.dart';
+import '../../core/webchat/roster_edit.dart';
+import '../../core/coordinator.dart' show roomBlock;
 import '../../l10n/app_localizations.dart';
 import '../../ui/theme.dart';
 import '../home/home_screen.dart' show SendButton;
 import 'attachment_views.dart';
 import 'bubbles.dart';
 import 'mcp_approval_card.dart';
-import 'new_room.dart' show roomRefusalText;
+import 'agent_picker.dart' show chatAgents;
+import 'new_room.dart' show roomBlockShort, roomRefusalText;
 import 'composer_commands.dart';
 import 'context_ring.dart';
 import 'live_turn.dart';
@@ -72,6 +75,7 @@ class ChatView extends StatefulWidget {
     this.readOnly = false,
     this.connectOnOpen = false,
     this.roster = const [],
+    this.rosterEdit,
     this.onRoster,
     this.byAuthor = false,
     this.attachOnOpen = false,
@@ -101,6 +105,9 @@ class ChatView extends StatefulWidget {
 
   /// The conversation's agents as known before the chat connects (its `ready` roster wins once it does).
   final List<String> roster;
+
+  /// A conversation still on its new-chat page, whose agents may change (design §5.1 `canEditRoster`); else null.
+  final RosterEdit? rosterEdit;
 
   /// Opens the conversation's participants; the roster summary that stands in for run settings calls it.
   final VoidCallback? onRoster;
@@ -242,7 +249,7 @@ class _ChatViewState extends State<ChatView> {
     final v = _text.value;
     final sel = v.selection;
     ({int start, String query})? next;
-    if (_multi && sel.isValid && sel.isCollapsed) {
+    if ((_multi || _editable) && sel.isValid && sel.isCollapsed) {
       final composing = v.isComposingRangeValid && !v.composing.isCollapsed && v.composing.start < sel.baseOffset;
       next = (composing ? mentionQueryAt(v.text, v.composing.start) : null) ?? mentionQueryAt(v.text, sel.baseOffset);
     }
@@ -264,18 +271,33 @@ class _ChatViewState extends State<ChatView> {
 
   List<RosterName> _rosterNames() => [for (final m in _members()) RosterName(m.agentId, m.name)];
 
-  /// The members the @ list offers now: those whose name holds what follows the `@`, ignoring case.
+  /// The agents may still change here (design §5.1 `canEditRoster`).
+  bool get _editable => widget.rosterEdit != null;
+
+  /// What the @ list offers for the text after `@`: the members, then agents a pick would add (while it can).
   List<MentionCandidate> _mentionMatches() {
     final m = _mention;
-    if (m == null || !_multi) return const [];
+    if (m == null || !(_multi || _editable)) return const [];
     final q = m.query.toLowerCase();
-    return [for (final c in _members()) if (c.name.toLowerCase().contains(q)) c];
+    final members = _members();
+    final out = [for (final c in members) if (c.name.toLowerCase().contains(q)) c];
+    final edit = widget.rosterEdit;
+    if (edit == null || !edit.canAdd) return out;
+    final l = AppLocalizations.of(context);
+    final data = AppScope.read(context).orgData;
+    final inRoom = {for (final c in members) c.agentId};
+    for (final a in chatAgents(data?.agents)) {
+      if (inRoom.contains(a.id) || !a.label.toLowerCase().contains(q)) continue;
+      final block = roomBlock(a, data?.machines);
+      out.add(MentionCandidate(a.id, a.label, a, adds: true, blocked: block == null ? null : roomBlockShort(l, block)));
+    }
+    return out;
   }
 
   /// Replaces the whole `@` token with `@Name ` and keeps typing after it.
   void _pickMention(MentionCandidate c) {
     final m = _mention;
-    if (m == null) return;
+    if (m == null || !c.pickable) return;
     final t = _text.text;
     if (m.start >= t.length || t[m.start] != '@') return;
     final end = mentionSpanEnd(t, m.start);
@@ -284,6 +306,19 @@ class _ChatViewState extends State<ChatView> {
     _mention = null;
     _text.value = TextEditingValue(text: next, selection: TextSelection.collapsed(offset: m.start + inserted.length));
     _field.requestFocus();
+    if (c.adds) _join(c, m.start, inserted);
+  }
+
+  /// Adds [c], picked from the @ list; if it can't join, the `@Name ` it put in goes back out unless edited since.
+  Future<void> _join(MentionCandidate c, int start, String inserted) async {
+    final edit = widget.rosterEdit;
+    if (edit == null) return;
+    final after = _text.text;
+    final ok = await edit.add(c.agentId, notice: AppLocalizations.of(context).agentJoined(c.name));
+    if (ok || !mounted || _text.text != after || !after.startsWith(inserted, start)) return;
+    _text.value = TextEditingValue(
+        text: after.substring(0, start) + after.substring(start + inserted.length),
+        selection: TextSelection.collapsed(offset: start));
   }
 
   /// The "@" button: an `@` at the caret, which opens the list.
@@ -309,7 +344,13 @@ class _ChatViewState extends State<ChatView> {
     final n = matches.length;
     if (k == LogicalKeyboardKey.arrowDown || k == LogicalKeyboardKey.arrowUp) {
       final step = k == LogicalKeyboardKey.arrowDown ? 1 : n - 1;
-      setState(() => _mentionIndex = (_mentionIndex.clamp(0, n - 1) + step) % n);
+      // Dimmed rows are skipped.
+      var i = _mentionIndex.clamp(0, n - 1);
+      for (var tries = 0; tries < n; tries++) {
+        i = (i + step) % n;
+        if (matches[i].pickable) break;
+      }
+      setState(() => _mentionIndex = i);
       return KeyEventResult.handled;
     }
     if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter || k == LogicalKeyboardKey.tab) {
@@ -343,6 +384,7 @@ class _ChatViewState extends State<ChatView> {
     super.initState();
     _attachHandle(widget.handle);
     _text.addListener(_onDraftChanged);
+    widget.rosterEdit?.addListener(_onRosterEdit);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || widget.readOnly) return;
       if (widget.connectOnOpen || widget.attachOnOpen) _ensure();
@@ -369,9 +411,14 @@ class _ChatViewState extends State<ChatView> {
     _chat?.dispose();
     _tray?.dispose();
     _text.removeListener(_onDraftChanged);
+    widget.rosterEdit?.removeListener(_onRosterEdit);
     if (widget.draftController == null) _text.dispose();
     _field.dispose();
     super.dispose();
+  }
+
+  void _onRosterEdit() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -380,6 +427,10 @@ class _ChatViewState extends State<ChatView> {
     if (old.handle != widget.handle) {
       old.handle?._detach(_sendStandalone);
       _attachHandle(widget.handle);
+    }
+    if (old.rosterEdit != widget.rosterEdit) {
+      old.rosterEdit?.removeListener(_onRosterEdit);
+      widget.rosterEdit?.addListener(_onRosterEdit);
     }
     // The session refreshes its transcript when a turn ends; once that holds
     // the live turn, the stored rows take the live copy's place.
@@ -458,6 +509,7 @@ class _ChatViewState extends State<ChatView> {
       ..attachOnReady = widget.attachOnOpen
       ..addListener(_onChat);
     _chat = c;
+    widget.rosterEdit?.attach(c);
     c.connect();
     return c;
   }
@@ -784,15 +836,20 @@ class _ChatViewState extends State<ChatView> {
     return _text.text.trim().isNotEmpty || (tray != null && !tray.isEmpty);
   }
 
+  /// An agent is being added or removed: sending waits for the roster it goes to.
+  bool get _rosterPending => widget.rosterEdit?.pending ?? false;
+
   bool get _canSend {
     final tray = _tray;
     if (widget.connectOnOpen && _chat?.conn != ChatConn.ready) return false;
+    if (_rosterPending) return false;
     if (tray != null && !tray.ready) return false;
     return _hasDraft;
   }
 
   void _send([String? text]) {
     if (widget.readOnly || (widget.connectOnOpen && _chat?.conn != ChatConn.ready)) return;
+    if (text == null && _rosterPending) return;
     final t = (text ?? _text.text).trim();
     final tray = text == null ? _tray : null;
     final hasFiles = tray != null && !tray.isEmpty;
@@ -948,6 +1005,11 @@ class _ChatViewState extends State<ChatView> {
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (c?.note != null) ComposerNoteView(
                   chat: c!, agentName: widget.agentName, nameOf: (id) => app.orgData?.agent(id)?.label),
+            if (widget.rosterEdit?.failure case final f? when !readOnly)
+              ComposerNotice(
+                text: rosterFailureText(l, f, (id) => app.orgData?.agent(id)?.label),
+                onDismiss: widget.rosterEdit!.dismissFailure,
+              ),
             // While the @ list is open these give way to it, so the keyboard leaves room for the transcript.
             if (c != null && !readOnly && !mentioning) QueuedMessages(chat: c),
             if (multi && !readOnly && !mentioning)
@@ -1031,7 +1093,7 @@ class _ChatViewState extends State<ChatView> {
                         )
                       else
                         const SizedBox(width: 6),
-                      if (multi)
+                      if (multi || _editable)
                         IconButton(
                           tooltip: l.mentionAgent,
                           onPressed: _insertAt,
@@ -1196,7 +1258,6 @@ class ComposerNoteView extends StatelessWidget {
     final note = chat.note;
     if (note == null) return const SizedBox.shrink();
     final l = AppLocalizations.of(context);
-    final p = context.pal;
     final about = note.agentId;
     final agentName = (about == null ? null : nameOf?.call(about)) ?? this.agentName;
     final text = switch (note.kind) {
@@ -1210,6 +1271,27 @@ class ComposerNoteView extends StatelessWidget {
       ComposerNoteKind.notParticipant => l.notParticipant(agentName),
       ComposerNoteKind.roomRefused => roomRefusalText(l, chat.roomRefusal, nameOf),
     };
+    return ComposerNotice(text: text, onDismiss: chat.dismissNote);
+  }
+}
+
+/// Why an agent couldn't be added or removed: the server's reason, its agent ids written as names.
+String rosterFailureText(AppLocalizations l, RosterFailure f, String? Function(String agentId) nameOf) {
+  final name = nameOf(f.agentId) ?? shortAgentId(f.agentId);
+  return roomRefusalText(l, f.message, nameOf,
+      fallback: f.adding ? l.addAgentFailed(name) : l.removeAgentFailed(name));
+}
+
+/// A line above the box about something that didn't happen, with a dismiss button.
+class ComposerNotice extends StatelessWidget {
+  const ComposerNotice({super.key, required this.text, required this.onDismiss});
+  final String text;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Container(
@@ -1231,7 +1313,7 @@ class ComposerNoteView extends StatelessWidget {
           IconButton(
             tooltip: l.dismiss,
             constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-            onPressed: chat.dismissNote,
+            onPressed: onDismiss,
             icon: Icon(AppIcons.close, size: 16, color: p.secondary),
           ),
         ]),

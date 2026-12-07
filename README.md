@@ -126,6 +126,17 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   mint `POST /webchat/conversations/token {agentIds, protocol: 'legacy'}`, never the coordinator; a 409 shows the
   server's reason (agent ids written as names) above the box, nothing is sent, the text and attachments go back into the box and
   the next send asks again. One agent opens as before.
+- **Adding and removing agents**: only on the new-chat page the conversation was created on, and never in a
+  coordinator conversation (the console's playground rule); a conversation reopened from the list, a push or a link
+  keeps its agents, and its owner's participants sheet says so. There the header's faces open the participants
+  sheet: "Add an agent" opens the picker (search, members checked, agents that can't join dimmed with the reason,
+  up to 8), and a non-primary agent is removed by swiping its row (a button on the Mac), after a confirmation. The
+  @ list also offers agents outside the conversation, marked "Add to conversation" (also in a single-agent new
+  chat, where `@` and the "@" button exist for this). Before the first send a change only edits the roster the
+  conversation will be created with. After it, `POST` / `DELETE /webchat/conversations/:id/agents` runs (sending
+  waits meanwhile), the roster it answers with shows at once, the chat rebuilds its socket so the relay verifies
+  the new roster, and the transcript notes the change; a refusal shows the server's reason above the box and takes
+  back the `@Name ` the pick wrote unless it was edited. Nothing changes while a reply is written or messages wait.
 - **Reconnecting mid-turn**: when the chat's connection drops while a turn runs, the new connection picks the turn
   up again with the console's `resume` op (turn id, a `generation` that rises with each resume, and `afterIndex`,
   the last output applied): the daemon replays what was missed and the turn ends on its `done`. A turn nobody had

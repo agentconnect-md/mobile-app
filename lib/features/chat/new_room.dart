@@ -21,10 +21,11 @@ String roomBlockText(AppLocalizations l, RoomBlock b, String name) => switch (b)
 
 final _uuid = RegExp(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}');
 
-/// The server's refusal of a multi-agent conversation, with the agent ids it names written as their names.
-String roomRefusalText(AppLocalizations l, String? message, String? Function(String agentId)? nameOf) {
+/// The server's refusal of a room or a change to it, agent ids written as names; [fallback] when it gave none.
+String roomRefusalText(AppLocalizations l, String? message, String? Function(String agentId)? nameOf,
+    {String? fallback}) {
   final m = message?.trim() ?? '';
-  if (m.isEmpty) return l.roomRefusedFallback;
+  if (m.isEmpty) return fallback ?? l.roomRefusedFallback;
   return m.replaceAllMapped(_uuid, (x) => nameOf?.call(x[0]!) ?? x[0]!);
 }
 

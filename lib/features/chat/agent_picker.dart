@@ -49,6 +49,9 @@ class _PickerState extends State<_Picker> {
   /// [_Picker.several]: the agents gathered so far, primary first.
   final List<Agent> _chosen = [];
 
+  /// Adding to a conversation: what the search box holds.
+  String _query = '';
+
   void _toggle(Agent a) => setState(() {
         if (!_chosen.any((c) => c.id == a.id)) {
           _chosen.add(a);
@@ -65,10 +68,14 @@ class _PickerState extends State<_Picker> {
     return ListenableBuilder(
       listenable: data ?? ValueNotifier(0),
       builder: (context, _) {
-        final agents = chatAgents(data?.agents);
         final machines = data?.machines;
         final roster = widget.roster;
         final adding = roster != null;
+        final q = _query.trim().toLowerCase();
+        final agents = [
+          for (final a in chatAgents(data?.agents))
+            if (q.isEmpty || a.label.toLowerCase().contains(q)) a,
+        ];
         final gathering = widget.several && _chosen.isNotEmpty;
         final full = (adding ? roster.length : _chosen.length) >= roomCap;
         final h = MediaQuery.sizeOf(context).height * 0.6;
@@ -81,6 +88,8 @@ class _PickerState extends State<_Picker> {
               title: l.agentsErrorTitle,
               actionLabel: l.tryAgain,
               onAction: () => data?.refresh());
+        } else if (agents.isEmpty && q.isNotEmpty) {
+          body = Center(child: Text(l.noMatches, style: TextStyle(color: p.secondary)));
         } else if (agents.isEmpty) {
           body = StateView(icon: AppIcons.smartToyOutlined, title: l.noAgentsTitle, body: l.noAgentsBody);
         } else {
@@ -158,6 +167,27 @@ class _PickerState extends State<_Picker> {
                     style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
               ),
             ),
+            if (adding)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: TextField(
+                  key: const ValueKey('agent-search'),
+                  onChanged: (v) => setState(() => _query = v),
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: l.searchAgents,
+                    isDense: true,
+                    prefixIcon: Icon(AppIcons.search, size: 20, color: p.tertiary),
+                    filled: true,
+                    fillColor: p.surface,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: p.border)),
+                    enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: p.border)),
+                  ),
+                ),
+              ),
             Expanded(child: body),
             if (gathering)
               SafeArea(

@@ -243,8 +243,8 @@ class ChatController extends ChangeNotifier {
   /// A continued coordinator can send a native platform thread ID.
   final bool continuationThread;
 
-  /// The agents (ids, primary first) a new chat starts with; more than one creates a multi-agent conversation.
-  final List<String> newRoster;
+  /// The agents (ids, primary first) a new chat starts with, changeable until it exists; several make a room.
+  List<String> newRoster;
 
   /// The server's reason for refusing to create the multi-agent conversation (409); nothing was sent.
   String? roomRefusal;
@@ -476,14 +476,52 @@ class ChatController extends ChangeNotifier {
     _ws = ws;
     _ready = false;
     _socket++;
+    // A socket [reconnect] let go of says nothing more here.
     ws.listen(
       (data) {
-        if (data is String) _onFrame(data);
+        if (data is String && identical(_ws, ws)) _onFrame(data);
       },
-      onDone: _onClosed,
-      onError: (_) => _onClosed(),
+      onDone: () {
+        if (identical(_ws, ws)) _onClosed();
+      },
+      onError: (_) {
+        if (identical(_ws, ws)) _onClosed();
+      },
       cancelOnError: true,
     );
+  }
+
+  /// Nothing is running, waiting or being steered: the socket can be rebuilt without losing anything.
+  bool get idle => !busy && !streaming && _queue.isEmpty && _steers.isEmpty && _pendingSend == null;
+
+  /// Between turns, rebuilds the socket on a fresh grant so the relay verifies the roster again; false when it can't.
+  Future<bool> reconnect() async {
+    if (_disposed || conversationId == null || conn == ChatConn.readOnly || !idle) return false;
+    _retry?.cancel();
+    final old = _ws;
+    _ws = null;
+    _ready = false;
+    conn = ChatConn.connecting;
+    notifyListeners();
+    if (old != null) unawaited(old.close());
+    try {
+      await _open(await _grant());
+    } catch (_) {
+      if (_disposed) return false;
+      conn = ChatConn.lost;
+      notifyListeners();
+      _scheduleRetry();
+      return false;
+    }
+    return true;
+  }
+
+  /// An agent joined or left: shows [next] at once, notes [notice], and rebuilds the socket (the relay caches rosters).
+  Future<bool> changeRoster(List<Participant> next, {String? notice}) {
+    roster = List.unmodifiable(next);
+    if (notice != null) items.add(LiveItem(LiveKind.notice, notice));
+    notifyListeners();
+    return reconnect();
   }
 
   void _onClosed() {
