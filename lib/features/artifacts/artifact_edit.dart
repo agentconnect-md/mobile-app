@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/artifacts.dart';
 import '../../core/api/models.dart';
+import '../../core/artifacts/cache.dart';
 import '../../core/artifacts/edit.dart';
 import '../../core/auth/app_state.dart';
 import '../../l10n/app_localizations.dart';
@@ -65,6 +66,7 @@ Future<bool> beginArtifactEdit(BuildContext context, Artifact a, int shown) asyn
       if (!context.mounted) return false;
       final fork = await showArtifactForkSheet(context,
           artifact: a, revision: shown, reason: reason, agentId: agentId, agents: agents);
+      if (fork != null) ArtifactCache.changed(fork.artifact.id, fork.artifact);
       if (fork == null || !context.mounted) return fork != null;
       final f = fork.artifact;
       final agent = agents.where((x) => x.id == fork.agentId).firstOrNull;
