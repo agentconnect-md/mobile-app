@@ -220,6 +220,28 @@ class ErrorFrame extends ChatFrame {
   final String message;
 }
 
+/// The relay's verdict on a cold-load probe (`attached`): the turn still streaming for that agent, if any.
+class AttachedFrame extends ChatFrame {
+  const AttachedFrame({required this.accepted, this.turnId, this.agentId, this.generation, this.reason});
+  final bool accepted;
+  final String? turnId;
+  final String? agentId;
+
+  /// The daemon's resume generation for that stream: a resume names one above it.
+  final int? generation;
+
+  /// Why not: `stream_not_found` (idle), `unsupported`, `no_agent`, `stream_gap`.
+  final String? reason;
+}
+
+/// The agents' daemons relinked to the relay (`resync`): their streams are asked for again.
+class ResyncFrame extends ChatFrame {
+  const ResyncFrame(this.agentIds);
+
+  /// Empty: every agent.
+  final List<String> agentIds;
+}
+
 class OtherFrame extends ChatFrame {
   const OtherFrame(this.type);
   final String type; // resync, refused, unknown
@@ -492,6 +514,17 @@ ChatFrame? decodeFrame(String raw) {
           turnId: asStr(a['turnId']),
           agentId: asStr(a['agentId']),
           reason: asStr(a['reason']));
+    case 'attached':
+      final a = asMap(m['ack']);
+      final g = a['generation'];
+      return AttachedFrame(
+          accepted: a['accepted'] == true,
+          turnId: asStr(a['turnId']),
+          agentId: asStr(a['agentId']),
+          generation: g is num ? g.toInt() : null,
+          reason: asStr(a['reason']));
+    case 'resync':
+      return ResyncFrame([for (final id in asList(m['agentIds'])) ?asStr(id)]);
     case 'output':
       final o = asMap(m['output']);
       final idx = o['index'];

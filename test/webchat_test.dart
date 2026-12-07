@@ -20,7 +20,7 @@ void main() {
     final d = decodeFrame('{"type":"done","done":{"turnId":"t","stopReason":"end_turn"}}') as DoneFrame;
     expect(d.stopReason, 'end_turn');
     expect(decodeFrame('{"type":"error","message":"x"}'), isA<ErrorFrame>());
-    expect(decodeFrame('{"type":"resync"}'), isA<OtherFrame>());
+    expect(decodeFrame('{"type":"resync","agentIds":["a"]}'), isA<ResyncFrame>().having((f) => f.agentIds, 'agentIds', ['a']));
     expect(decodeFrame('garbage'), isNull);
     final u = decodeFrame(out(2, {'kind': 'app'})) as OutputFrame;
     expect(u.event, isA<UnsupportedEvent>());

@@ -375,6 +375,14 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     return out;
   }
 
+  /// The list says the member is in a turn (`prompting`; its activity state can still read idle), or it was
+  /// active moments ago, so a reply may still be streaming when the conversation opens.
+  static bool _mayBeWriting(SessionRow x) {
+    if (x.status == 'prompting' || x.state == ActivityState.working) return true;
+    final at = x.lastActivityAt;
+    return at != null && DateTime.now().difference(at) < const Duration(minutes: 2);
+  }
+
   Set<String> get _agentIds => widget.conversation.sessions.map((s) => s.agentId).toSet();
 
   Future<void> _load({bool silent = false}) async {
@@ -577,6 +585,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           roster: s.isWebchat ? _agentIds.toList() : const [],
           byAuthor: _agentIds.length > 1,
           onRoster: conv.sessions.length > 1 ? _openParticipants : null,
+          // A webchat conversation opened while an agent may still be writing picks the reply up live.
+          attachOnOpen: s.isWebchat && conv.sessions.any(_mayBeWriting),
           usage: s.usage,
           model: agent?.model ?? s.model,
           onTurnDone: () {
