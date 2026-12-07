@@ -364,7 +364,9 @@ void main() {
     expect(desk.urls.where((u) => u.path.endsWith('/browser/frame')), isNotEmpty);
     expect(find.textContaining('Browser · every 1 s'), findsOneWidget);
 
-    // A tab can't be switched from here.
+    // A tab is a 44 pt target, and can't be switched from here.
+    final tab = find.ancestor(of: find.text('Mail'), matching: find.byType(GestureDetector)).first;
+    expect(tester.getSize(tab).height, greaterThanOrEqualTo(44));
     await tester.tap(find.text('Mail'));
     await tester.pump();
     expect(find.text('View only: tabs can’t be switched from here.'), findsOneWidget);

@@ -641,8 +641,9 @@ class BrowserChrome extends StatelessWidget {
       if (browser.pages.isNotEmpty)
         Semantics(
           label: l.computerBrowserTabs,
+          // 44 pt rows of touch for 34 pt chips (AGENTS.md: every tappable thing is at least 44 × 44).
           child: SizedBox(
-            height: 34,
+            height: 44,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: browser.pages.length,
@@ -651,12 +652,14 @@ class BrowserChrome extends StatelessWidget {
                 final page = browser.pages[i];
                 final sel = page.id == browser.frontPageId;
                 return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
                   onTap: sel
                       ? null
                       : () => ScaffoldMessenger.maybeOf(context)
                           ?.showSnackBar(SnackBar(content: Text(l.computerTabViewOnly), duration: const Duration(seconds: 2))),
                   child: Container(
-                    constraints: const BoxConstraints(maxWidth: 180),
+                    constraints: const BoxConstraints(maxWidth: 180, minWidth: 44),
+                    margin: const EdgeInsets.symmetric(vertical: 5),
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
