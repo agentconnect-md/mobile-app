@@ -90,9 +90,9 @@ List<ControlChoice> matchChoices(List<ControlChoice> choices, String arg) {
 }
 
 /// Skills a typed word reaches (skills only answer to `/`).
-List<RuntimeCommand> matchSkills(List<RuntimeCommand> skills, String query) {
+List<SkillRow> matchSkills(List<SkillRow> skills, String query) {
   final q = query.trim().toLowerCase();
-  return _ranked(skills, (s) => _rank([s.name.toLowerCase()], q));
+  return _ranked(skills, (s) => _rank([s.skill.name.toLowerCase()], q));
 }
 
 /// One row of the picker.
@@ -112,13 +112,16 @@ class ChoiceRow extends CommandRow {
 }
 
 class SkillRow extends CommandRow {
-  const SkillRow(this.skill);
+  const SkillRow(this.skill, [this.owner]);
   final RuntimeCommand skill;
+
+  /// The agent whose runtime offers it, in a multi-agent room; picking it narrows the send to that agent.
+  final String? owner;
 }
 
 /// What the picker lists for [text]: a command's choices once its word is
 /// finished, else console commands then skills.
-List<CommandRow> commandRows(String text, List<ControlCommand> controls, List<RuntimeCommand> skills) {
+List<CommandRow> commandRows(String text, List<ControlCommand> controls, List<SkillRow> skills) {
   final d = parseCommandDraft(text);
   if (d == null) return const [];
   if (d.hasSpace) {
@@ -131,6 +134,6 @@ List<CommandRow> commandRows(String text, List<ControlCommand> controls, List<Ru
   return [
     for (final c in matchControls(controls, d.word)) ControlRow(c),
     if (d.sigil == '/')
-      for (final s in matchSkills(skills, d.word)) SkillRow(s),
+      ...matchSkills(skills, d.word),
   ];
 }

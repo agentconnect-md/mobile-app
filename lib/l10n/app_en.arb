@@ -239,6 +239,18 @@
   "steering": "Steering…",
   "dismiss": "Dismiss",
   "laneWorking": "Working…",
+  "mentionInConversation": "In conversation",
+  "mentionAgent": "Mention an agent",
+  "mentionList": "Agents to mention",
+  "routeEveryone": "→ Everyone",
+  "routeTo": "→ {names}",
+  "@routeTo": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
   "agentsCount": "{count, plural, =1{1 agent} other{{count} agents}}",
   "@agentsCount": {
     "placeholders": {

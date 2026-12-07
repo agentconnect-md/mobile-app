@@ -14,8 +14,8 @@ const _controls = [
 ];
 
 const _skills = [
-  RuntimeCommand(name: 'review', skill: true),
-  RuntimeCommand(name: 'code-review', skill: true),
+  SkillRow(RuntimeCommand(name: 'review', skill: true)),
+  SkillRow(RuntimeCommand(name: 'code-review', skill: true)),
 ];
 
 void main() {

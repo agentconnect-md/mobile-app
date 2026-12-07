@@ -1,14 +1,15 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/api/artifacts.dart';
 import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/read_state.dart';
+import '../../core/webchat/addressing.dart';
 import '../../core/webchat/attach_tray.dart';
 import '../../core/webchat/attachments.dart';
 import '../../core/webchat/chat_controller.dart';
@@ -21,12 +22,14 @@ import 'mcp_approval_card.dart';
 import 'composer_commands.dart';
 import 'context_ring.dart';
 import 'live_turn.dart';
+import 'mentions.dart';
 import 'run_settings.dart';
 import 'transcript_scroll.dart';
 import '../../ui/icons.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/desktop_keys.dart';
 import '../../ui/platform.dart';
+import '../../ui/widgets.dart';
 
 /// A conversation surface: [header] entries (stored transcript, empty state),
 /// then the live chat (in memory only), then the message box.
@@ -109,7 +112,7 @@ class ChatView extends StatefulWidget {
   final bool continuationThread;
 
   /// An optional caller-owned controller that stays stable for this view's key.
-  final TextEditingController? draftController;
+  final MentionTextController? draftController;
 
   /// The thread this box writes in (see [ChatController.thread]).
   final String? thread;
@@ -174,7 +177,15 @@ class ChatView extends StatefulWidget {
 }
 
 class _ChatViewState extends State<ChatView> {
-  late final _text = widget.draftController ?? TextEditingController(text: widget.draft);
+  late final _text = widget.draftController ?? MentionTextController(text: widget.draft);
+  final _field = FocusNode();
+
+  /// The `@` mention being typed (multi-agent rooms only), and the @ list row the keyboard is on.
+  ({int start, String query})? _mention;
+  int _mentionIndex = 0;
+
+  /// The `/` skill last picked: its owner narrows the send while its token still leads.
+  CommandPick? _commandPick;
   final _list = GlobalKey<TranscriptScrollState>();
   ChatController? _chat;
   bool _wasBusy = false;
@@ -206,7 +217,94 @@ class _ChatViewState extends State<ChatView> {
 
   void _onDraftChanged() {
     if (_text.text.trimLeft().startsWith('/')) _loadSkills();
+    _syncMention();
     setState(() {});
+  }
+
+  /// Finds the `@` mention at the caret; text still composing after the `@` neither filters nor closes the list.
+  void _syncMention() {
+    final v = _text.value;
+    final sel = v.selection;
+    ({int start, String query})? next;
+    if (_multi && sel.isValid && sel.isCollapsed) {
+      final composing = v.isComposingRangeValid && !v.composing.isCollapsed && v.composing.start < sel.baseOffset;
+      next = (composing ? mentionQueryAt(v.text, v.composing.start) : null) ?? mentionQueryAt(v.text, sel.baseOffset);
+    }
+    if (next?.start != _mention?.start || next?.query != _mention?.query) _mentionIndex = 0;
+    _mention = next;
+  }
+
+  /// The room's members as the composer names them, primary first.
+  List<MentionCandidate> _members() {
+    final app = AppScope.read(context);
+    final c = _chat;
+    final ids = c != null && c.roster.isNotEmpty ? [for (final p in c.roster) p.agentId] : widget.roster;
+    MentionCandidate member(String id) {
+      final a = app.orgData?.agent(id);
+      return MentionCandidate(id, a?.label ?? shortAgentId(id), a);
+    }
+    return [for (final id in ids) member(id)];
+  }
+
+  List<RosterName> _rosterNames() => [for (final m in _members()) RosterName(m.agentId, m.name)];
+
+  /// The members the @ list offers now: those whose name holds what follows the `@`, ignoring case.
+  List<MentionCandidate> _mentionMatches() {
+    final m = _mention;
+    if (m == null || !_multi) return const [];
+    final q = m.query.toLowerCase();
+    return [for (final c in _members()) if (c.name.toLowerCase().contains(q)) c];
+  }
+
+  /// Replaces the whole `@` token with `@Name ` and keeps typing after it.
+  void _pickMention(MentionCandidate c) {
+    final m = _mention;
+    if (m == null) return;
+    final t = _text.text;
+    if (m.start >= t.length || t[m.start] != '@') return;
+    final end = mentionSpanEnd(t, m.start);
+    final inserted = '@${c.name} ';
+    final next = t.substring(0, m.start) + inserted + t.substring(end);
+    _mention = null;
+    _text.value = TextEditingValue(text: next, selection: TextSelection.collapsed(offset: m.start + inserted.length));
+    _field.requestFocus();
+  }
+
+  /// The "@" button: an `@` at the caret, which opens the list.
+  void _insertAt() {
+    final v = _text.value;
+    final sel = v.selection.isValid ? v.selection : TextSelection.collapsed(offset: v.text.length);
+    final before = v.text.substring(0, sel.start);
+    // Glued to a word an `@` addresses no one: a space goes first.
+    final inserted = before.isNotEmpty && isMentionNameChar(before[before.length - 1]) ? ' @' : '@';
+    _text.value = TextEditingValue(
+        text: before + inserted + v.text.substring(sel.end),
+        selection: TextSelection.collapsed(offset: before.length + inserted.length));
+    _field.requestFocus();
+  }
+
+  /// Hardware keys while the @ list is open: ↑↓ move, Return or Tab picks, Esc closes; a composing IME keeps them.
+  KeyEventResult _mentionKey(FocusNode _, KeyEvent e) {
+    final matches = _mentionMatches();
+    if (matches.isEmpty || e is KeyUpEvent) return KeyEventResult.ignored;
+    final v = _text.value;
+    if (v.isComposingRangeValid && !v.composing.isCollapsed) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    final n = matches.length;
+    if (k == LogicalKeyboardKey.arrowDown || k == LogicalKeyboardKey.arrowUp) {
+      final step = k == LogicalKeyboardKey.arrowDown ? 1 : n - 1;
+      setState(() => _mentionIndex = (_mentionIndex.clamp(0, n - 1) + step) % n);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter || k == LogicalKeyboardKey.tab) {
+      if (e is KeyDownEvent) _pickMention(matches[_mentionIndex.clamp(0, n - 1)]);
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.escape) {
+      setState(() => _mention = null);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   @override
@@ -239,6 +337,7 @@ class _ChatViewState extends State<ChatView> {
     _tray?.dispose();
     _text.removeListener(_onDraftChanged);
     if (widget.draftController == null) _text.dispose();
+    _field.dispose();
     super.dispose();
   }
 
@@ -388,20 +487,31 @@ class _ChatViewState extends State<ChatView> {
     await showRunSettings(context, chat: chat, defaults: d, fallbackModels: _fallbackModels ?? const []);
   }
 
-  List<RuntimeCommand>? _skills;
-  bool _skillsAsked = false;
+  List<SkillRow>? _skills;
 
-  /// The agent's skills, asked once, when a `/` is first typed.
+  /// The agents [_skills] were asked for.
+  String? _skillsFor;
+
+  /// The agent's skills, asked once when a `/` is first typed; in a multi-agent room each member's, by owner.
   Future<void> _loadSkills() async {
-    if (_skillsAsked) return;
-    _skillsAsked = true;
+    final ids = _multi ? [for (final m in _members()) m.agentId] : [widget.agentId];
+    final key = ids.join(' ');
+    if (_skillsFor == key) return;
+    _skillsFor = key;
     final app = AppScope.read(context);
-    try {
-      final all = await app.client.runtimeCommands(app.current!.orgId, widget.agentId);
-      if (mounted) setState(() => _skills = all.where((c) => c.isSkill).toList());
-    } catch (_) {
-      // No skills listed; console commands still work.
-    }
+    final org = app.current?.orgId;
+    if (org == null) return;
+    // A member whose skills can't be listed offers none; console commands still work.
+    final lists = await Future.wait([
+      for (final id in ids)
+        app.client.runtimeCommands(org, id).then((v) => v, onError: (Object _) => const <RuntimeCommand>[]),
+    ]);
+    if (!mounted || _skillsFor != key) return;
+    setState(() => _skills = [
+          for (final (i, id) in ids.indexed)
+            for (final c in lists[i])
+              if (c.isSkill) SkillRow(c, ids.length > 1 ? id : null),
+        ]);
   }
 
   /// Several agents answer here: each message shows its author and run settings aren't offered.
@@ -476,8 +586,9 @@ class _ChatViewState extends State<ChatView> {
         }
       case ChoiceRow(:final command, :final choice):
         _runControl(command, choice.value);
-      case SkillRow(:final skill):
+      case SkillRow(:final skill, :final owner):
         _setDraft('/${skill.name} ');
+        _commandPick = owner == null ? null : CommandPick(owner, skill.name);
     }
   }
 
@@ -657,7 +768,11 @@ class _ChatViewState extends State<ChatView> {
     }
     // While a turn runs this steers it or waits in the queue (see [ChatController.send]).
     final (images, files) = hasFiles ? tray.take() : (const <ImageAttachment>[], const <UploadedFile>[]);
-    chat.send(t, images: images, files: files);
+    // Typed `@Name`s and a picked skill's owner narrow a multi-agent send; none: everyone.
+    final pick = text == null ? _commandPick : null;
+    if (text == null) _commandPick = null;
+    final mentions = text == null && _multi ? sendMentions(_rosterNames(), t, pick) : null;
+    chat.send(t, images: images, files: files, mentions: mentions);
     if (text == null) _text.clear();
   }
 
@@ -691,7 +806,15 @@ class _ChatViewState extends State<ChatView> {
     final mcpConversation = c?.conversationId ?? widget.conversationId;
     _maybeFocus();
     final focusing = widget.focusSeq != null && _focused != null;
-    final rows = readOnly ? const <CommandRow>[] : commandRows(_text.text, _controls(), _skills ?? const []);
+    final mentionRows = readOnly ? const <MentionCandidate>[] : _mentionMatches();
+    final mentioning = mentionRows.isNotEmpty;
+    final rows = readOnly || mentioning ? const <CommandRow>[] : commandRows(_text.text, _controls(), _skills ?? const []);
+    final roster = multi ? _rosterNames() : const <RosterName>[];
+    _text
+      ..roster = roster
+      ..highlight = p.link;
+    final pick = _commandPick;
+    final routedTo = sendMentions(roster, _text.text, pick);
     final suggestion = readOnly || _text.text.isNotEmpty ? null : c?.suggestion;
     Agent? agentOf(String id) => app.orgData?.agent(id);
     Widget row(Entry e, {bool showAuthor = true}) => EntryView(
@@ -781,7 +904,12 @@ class _ChatViewState extends State<ChatView> {
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (c?.note != null) ComposerNoteView(
                   chat: c!, agentName: widget.agentName, nameOf: (id) => app.orgData?.agent(id)?.label),
-            if (c != null && !readOnly) QueuedMessages(chat: c),
+            // While the @ list is open these give way to it, so the keyboard leaves room for the transcript.
+            if (c != null && !readOnly && !mentioning) QueuedMessages(chat: c),
+            if (multi && !readOnly && !mentioning)
+              RoutingHint(names: [
+                for (final id in routedTo) ?roster.where((r) => r.agentId == id).firstOrNull?.name,
+              ]),
             readOnly
               ? Container(
                   width: double.infinity,
@@ -803,7 +931,12 @@ class _ChatViewState extends State<ChatView> {
                   padding: const EdgeInsets.fromLTRB(4, 2, 8, 8),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     if (_tray != null && !_tray!.isEmpty) _TrayStrip(tray: _tray!),
-                    if (rows.isNotEmpty) _CommandList(rows: rows, onPick: _pick),
+                    if (mentioning)
+                      MentionList(
+                          candidates: mentionRows,
+                          active: _mentionIndex.clamp(0, mentionRows.length - 1),
+                          onPick: _pickMention),
+                    if (rows.isNotEmpty) _CommandList(rows: rows, onPick: _pick, ownerOf: multi ? agentOf : null),
                     if (suggestion != null)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
@@ -823,8 +956,13 @@ class _ChatViewState extends State<ChatView> {
                     sendOnReturn(
                       text: _text,
                       onSend: _send,
-                      child: TextField(
+                      child: Focus(
+                        canRequestFocus: false,
+                        skipTraversal: true,
+                        onKeyEvent: _mentionKey,
+                        child: TextField(
                         controller: _text,
+                        focusNode: _field,
                         autofocus: isMacOS,
                         minLines: 1,
                         maxLines: 5,
@@ -838,6 +976,7 @@ class _ChatViewState extends State<ChatView> {
                           contentPadding: const EdgeInsets.fromLTRB(10, 12, 10, 4),
                         ),
                       ),
+                      ),
                     ),
                     Row(children: [
                       if (_tray != null)
@@ -848,6 +987,12 @@ class _ChatViewState extends State<ChatView> {
                         )
                       else
                         const SizedBox(width: 6),
+                      if (multi)
+                        IconButton(
+                          tooltip: l.mentionAgent,
+                          onPressed: _insertAt,
+                          icon: Icon(AppIcons.alternateEmail),
+                        ),
                       Expanded(
                         child: multi && widget.footnote == null
                             ? Align(
@@ -1052,9 +1197,12 @@ class ComposerNoteView extends StatelessWidget {
 
 /// The `/` and `!` picker above the box: console commands, then skills.
 class _CommandList extends StatelessWidget {
-  const _CommandList({required this.rows, required this.onPick});
+  const _CommandList({required this.rows, required this.onPick, this.ownerOf});
   final List<CommandRow> rows;
   final void Function(CommandRow) onPick;
+
+  /// A multi-agent room's agents by id: each skill row ends with its owner's avatar.
+  final Agent? Function(String agentId)? ownerOf;
 
   @override
   Widget build(BuildContext context) {
@@ -1067,7 +1215,10 @@ class _CommandList extends StatelessWidget {
           ControlName.permission => l.cmdPermission,
           ControlName.fast => l.cmdFast,
         };
-    return ConstrainedBox(
+    // Its own Material: the box's background would otherwise hide the rows' ink.
+    return Material(
+      type: MaterialType.transparency,
+      child: ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 240),
       child: ListView(
         shrinkWrap: true,
@@ -1090,17 +1241,37 @@ class _CommandList extends StatelessWidget {
                   title: Text(choice.label, style: mono(context, size: 13, color: p.ink)),
                   onTap: () => onPick(r),
                 ),
-              SkillRow(:final skill) => ListTile(
+              SkillRow(:final skill, :final owner) => ListTile(
                   dense: true,
                   leading: Icon(AppIcons.boltOutlined, size: 18, color: p.secondary),
                   title: Text(['/${skill.name}', ?skill.hint].join(' '), style: mono(context, size: 13, color: p.ink)),
                   subtitle: skill.description.isEmpty
                       ? null
                       : Text(skill.description, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: owner == null || ownerOf == null ? null : _SkillOwner(id: owner, agent: ownerOf!(owner)),
                   onTap: () => onPick(r),
                 ),
             },
         ],
+      ),
+      ),
+    );
+  }
+}
+
+/// Whose runtime offers a skill, in a multi-agent room: the agent's avatar, named for screen readers.
+class _SkillOwner extends StatelessWidget {
+  const _SkillOwner({required this.id, required this.agent});
+  final String id;
+  final Agent? agent;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = agent?.label ?? shortAgentId(id);
+    return Semantics(
+      label: name,
+      child: ExcludeSemantics(
+        child: AgentAvatar(iconUrl: agent?.iconUrl, runtime: agent?.runtime, name: name, size: 20, showDot: false),
       ),
     );
   }

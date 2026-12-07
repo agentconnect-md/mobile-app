@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../api/api_client.dart';
 import '../api/capability_requests.dart';
 import '../api/models.dart';
+import 'addressing.dart';
 import 'attachments.dart';
 import 'elicit.dart';
 import 'frames.dart';
@@ -96,13 +97,16 @@ enum ChatConn { connecting, ready, lost, readOnly, failed }
 /// A message sent while a turn was running: it goes out when that turn ends.
 /// Held in memory only, with its attachments.
 class QueuedMessage {
-  QueuedMessage._(this.seq, this.text, this.images, this.files);
+  QueuedMessage._(this.seq, this.text, this.images, this.files, [this.mentions]);
 
   /// Send order across queued and steered messages.
   final int seq;
   final String text;
   final List<ImageAttachment> images;
   final List<UploadedFile> files;
+
+  /// The agents it narrows to in a multi-agent room; null or empty: everyone.
+  final List<String>? mentions;
 }
 
 enum ComposerNoteKind {
@@ -790,9 +794,7 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  /// A multi-agent room's turn on a new connection: sent again while no agent has answered it (it named every
-  /// agent, so a copy reaches the same ones; a daemon that has the first answers `busy`), else each unfinished
-  /// lane resumes on its own.
+  /// A room's turn on a new connection: the same frame (same targets) again while unanswered, else each open lane resumes.
   void _recoverLanes() {
     final id = _turnId!;
     final open = _lanes.values.where((l) => l.turnId == id && !l.done).toList();
@@ -948,7 +950,7 @@ class ChatController extends ChangeNotifier {
   void _drain() {
     if (busy || !_ready || _queue.isEmpty || _steers.isNotEmpty) return;
     final q = _queue.removeAt(0);
-    _start(q.text, q.images, q.files);
+    _start(q.text, q.images, q.files, q.mentions);
   }
 
   void _dropQueue(ComposerNoteKind why) {
@@ -1115,13 +1117,9 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  /// Sends a turn. [images] travel inline (one at most, within the image
-  /// budget); [files] were uploaded first and are named by upload id.
-  ///
-  /// While a turn is running the message goes into that turn when the runtime
-  /// takes one ([steerable]); otherwise it waits in [queue], with its
-  /// attachments, and goes out when the turn ends.
-  void send(String text, {List<ImageAttachment> images = const [], List<UploadedFile> files = const []}) {
+  /// Sends a turn (mid-turn: steers or queues), with inline [images], uploaded [files] and the agents it [mentions].
+  void send(String text,
+      {List<ImageAttachment> images = const [], List<UploadedFile> files = const [], List<String>? mentions}) {
     if (conn == ChatConn.readOnly) return;
     final t = text.trim();
     if (t.isEmpty && images.isEmpty && files.isEmpty) return;
@@ -1132,10 +1130,10 @@ class ChatController extends ChangeNotifier {
       if (_canSteer && images.isEmpty && files.isEmpty) {
         _steer(t);
       } else {
-        _queue.add(QueuedMessage._(++_seq, t, images, files));
+        _queue.add(QueuedMessage._(++_seq, t, images, files, mentions));
       }
     } else {
-      _start(t, images, files);
+      _start(t, images, files, mentions);
     }
     notifyListeners();
   }
@@ -1166,7 +1164,7 @@ class ChatController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _start(String t, List<ImageAttachment> images, List<UploadedFile> files) {
+  void _start(String t, List<ImageAttachment> images, List<UploadedFile> files, [List<String>? mentions]) {
     items.add(LiveItem(LiveKind.user, t, images: [
       ...images,
       for (final f in files)
@@ -1188,6 +1186,7 @@ class ChatController extends ChangeNotifier {
       if (thread != null) 'thread': thread,
       if (images.isNotEmpty) 'attachments': [for (final i in images) i.toJson()],
       if (files.isNotEmpty) 'files': [for (final f in files) f.toJson()],
+      if (mentions != null && mentions.isNotEmpty) 'mentions': [...mentions],
     };
     _forget();
     _unacked = _encode(payload);
@@ -1198,16 +1197,21 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  /// Sends the running turn. In a multi-agent room it names the whole roster (`mentions`, the standing
-  /// mention made explicit, as the console sends it): each agent then answers as addressed, and none goes
-  /// silent for answering the same message as another. A lane waits for each.
+  /// Sends the running turn; a multi-agent room's names its addressees, else the whole roster, and a lane waits for each.
   void _writeTurn(Map<String, Object?> payload) {
     final id = payload['turnId'] as String?;
     if (multi && id != null) {
-      payload = {...payload, 'mentions': [for (final p in roster) p.agentId]};
-      for (final p in roster) {
-        _lane(id, p.agentId);
+      final ids = [for (final p in roster) p.agentId];
+      // Only members: one who left since the message was written isn't named.
+      final asked = (payload['mentions'] as List<String>?) ?? const <String>[];
+      final typed = [for (final a in asked) if (ids.contains(a)) a];
+      final targets = wireMentions(ids, typed);
+      payload = {...payload, 'mentions': targets};
+      for (final a in targets) {
+        _lane(id, a);
       }
+    } else {
+      payload = {...payload}..remove('mentions');
     }
     final frame = _encode(payload);
     _unacked = frame;

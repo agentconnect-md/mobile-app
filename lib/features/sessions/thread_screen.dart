@@ -15,6 +15,7 @@ import '../../ui/widgets.dart';
 import '../approvals/approval_card.dart';
 import '../chat/bubbles.dart';
 import '../chat/chat_view.dart';
+import '../chat/mentions.dart';
 import '../chat/run_settings.dart';
 import '../desktop/session_panel.dart';
 import '../nav.dart';
@@ -92,7 +93,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
   SessionRow? _coordinatorDetail;
   SessionRow? _replyDetail;
   Listenable? _orgData;
-  final _drafts = <String, TextEditingController>{};
+  final _drafts = <String, MentionTextController>{};
 
   bool get _slack => widget.session.platform == 'slack';
 
@@ -332,7 +333,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
           connectOnOpen: _slack && writable,
           // Keep the draft when the composer is rebuilt for the same target.
           draftController: _slack
-              ? _drafts.putIfAbsent(taskSession ?? widget.session.sessionId, TextEditingController.new)
+              ? _drafts.putIfAbsent(taskSession ?? widget.session.sessionId, MentionTextController.new)
               : null,
           focusSeq: widget.focusSeq,
           anyThread: taskSession != null,

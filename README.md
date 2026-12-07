@@ -99,8 +99,14 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   turn instead (`steer: true`; one agent, root conversation, nothing already queued) and is tagged "Steering…",
   then "Steered" once the daemon confirms; a `busy` refusal puts it back in the queue where it was sent. With an
   empty box the send button is Stop while a turn runs. Console commands are never queued.
-- **Several agents in one conversation**: a message names every agent of the roster `ready` sends (`mentions`, as
-  the console's standing mention), and each answers in a lane of its own, keyed by turn and agent: its own output
+- **Several agents in one conversation**: a message names the agents it addresses as `@Name` (the console's
+  matching: the longest roster name at each `@`, not glued to a word on either side), else every agent of the
+  roster `ready` sends (`mentions`, as the console's standing mention). In the box, `@` at a word start (or the
+  "@" button) opens a list of the conversation's agents above it, filtered as typed (not while an input method is
+  composing); picking one writes `@Name `, ↑↓ / Return / Tab / Esc work from a keyboard, recognized names are
+  colored, and a line above the box says who the message goes to. The `/` list holds every member's skills, each
+  with its owner's avatar; picking one also addresses its owner while it still leads the message. Each addressed
+  agent answers in a lane of its own, keyed by turn and agent: its own output
   order, wait notice and `done`. The turn ends when every lane has ended; a target that refuses (`not_participant`
   says it left the conversation, with a note above the box) ends only its own lane. Question, Fill and approval
   answers go to the agent whose card it is. A turn an agent starts itself streams in its own lane and never ends
