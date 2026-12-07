@@ -1,4 +1,5 @@
 import '../webchat/attachments.dart';
+import 'computers.dart';
 
 Map<String, dynamic> asMap(dynamic v) =>
     v is Map ? v.cast<String, dynamic>() : <String, dynamic>{};
@@ -60,7 +61,11 @@ class Agent {
     this.coordinatorDisabled = false,
     this.placementKind,
     this.setId,
+    this.computers,
   });
+
+  /// The Computers it may use; null when it has none.
+  final AgentComputers? computers;
 
   /// The coordinator is turned off (no Auto): opening the agent starts a
   /// plain chat instead of the member's coordinator conversation.
@@ -130,6 +135,7 @@ class Agent {
       placementReady: m['placementReady'] != false,
       workspace: AgentRepo.fromJson(m['workspace']),
       assistant: asMap(m['assistantMode'])['enabled'] == true,
+      computers: AgentComputers.fromJson(m['computerUse']),
     );
   }
 }
