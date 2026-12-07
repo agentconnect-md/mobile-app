@@ -71,9 +71,12 @@ typedef ArtifactChange = ({String artifactId, Artifact? artifact});
 enum ArtifactLookupState { loading, ready, unavailable, notEnabled, failed }
 
 class ArtifactLookup {
-  const ArtifactLookup(this.state, [this.artifact]);
+  const ArtifactLookup(this.state, [this.artifact, this.network = false]);
   final ArtifactLookupState state;
   final Artifact? artifact;
+
+  /// A failed read that never reached the server (offline): a saved copy may stand in.
+  final bool network;
 }
 
 /// The artifacts read for one session's cards, so the cards (and the viewer) of a session share one `getArtifact`
@@ -105,8 +108,8 @@ class ArtifactCache extends ChangeNotifier {
           : e.status == 404
           ? const ArtifactLookup(ArtifactLookupState.unavailable)
           : ArtifactLookup(ArtifactLookupState.failed, _entries[artifactId]?.artifact);
-    } catch (_) {
-      next = ArtifactLookup(ArtifactLookupState.failed, _entries[artifactId]?.artifact);
+    } catch (e) {
+      next = ArtifactLookup(ArtifactLookupState.failed, _entries[artifactId]?.artifact, e is NetworkException);
     } finally {
       _inFlight.remove(artifactId);
     }

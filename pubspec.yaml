@@ -62,6 +62,8 @@ dependencies:
   webview_flutter_android: ^4.14.1
   webview_flutter_wkwebview: ^3.27.2
   two_dimensional_scrollables: ^0.5.7
+  # The app's cache directory, where recently opened artifact revisions are saved.
+  path_provider: ^2.1.5
 
 dev_dependencies:
   flutter_test:

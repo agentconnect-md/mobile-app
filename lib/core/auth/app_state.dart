@@ -8,6 +8,7 @@ import '../api/api_client.dart';
 import '../api/models.dart';
 import '../../ui/platform.dart';
 import '../approvals_controller.dart';
+import '../artifacts/revision_cache.dart';
 import '../artifacts/web_host.dart';
 import '../artifacts/web_host_native.dart';
 import '../desktop/attention.dart';
@@ -1008,6 +1009,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
     accounts = accounts.where((x) => x.id != a.id).toList();
     await store.save(accounts);
+    // Saved artifact revisions go with their account, and every one with the last account.
+    await ArtifactRevisionCache.forget(
+      owner: ArtifactRevisionCache.ownerOf(apiBase: a.apiBase, orgId: a.orgId, userId: a.userId),
+      last: accounts.isEmpty,
+    );
     unawaited(_pushStateToNative());
     await pollLedgers.remove(a.id);
     unawaited(updateFallback());

@@ -3,10 +3,11 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
-import 'package:crypto/crypto.dart';
 
 import '../api/artifacts.dart';
 import 'files.dart';
+
+export 'files.dart' show ArtifactFileMismatch;
 
 /// A revision holds at most this many files (artifacts.md §10.2, the protocol's `ARTIFACT_MAX_FILES`).
 const artifactMaxFiles = 200;
@@ -40,14 +41,6 @@ class ArtifactZipTooLarge implements Exception {
   final int bytes;
   @override
   String toString() => 'ArtifactZipTooLarge($files files, $bytes bytes)';
-}
-
-/// A fetched file whose bytes are not the ones the manifest names (its sha256 or length differs).
-class ArtifactFileMismatch implements Exception {
-  const ArtifactFileMismatch(this.path);
-  final String path;
-  @override
-  String toString() => 'ArtifactFileMismatch($path)';
 }
 
 enum ArtifactZipPhase { downloading, zipping }
@@ -140,7 +133,7 @@ Future<File> zipArtifactRevision(
             report(ArtifactZipPhase.downloading, done);
           });
           staged[i] = file;
-          await _verify(file, entry);
+          await verifyArtifactFile(file, entry);
           done++;
           report(ArtifactZipPhase.downloading, done);
         } catch (e, st) {
@@ -189,13 +182,6 @@ Future<void> _deleteDir(Directory dir) async {
   try {
     await dir.delete(recursive: true);
   } catch (_) {}
-}
-
-/// Streams [file] through sha256 and compares it, and its length, with the manifest.
-Future<void> _verify(File file, ArtifactFile entry) async {
-  if (await file.length() != entry.bytes) throw ArtifactFileMismatch(entry.path);
-  final digest = await sha256.bind(file.openRead()).first;
-  if (digest.toString() != entry.sha256.toLowerCase()) throw ArtifactFileMismatch(entry.path);
 }
 
 /// Zips [entries] (staged file, zip path, stored) into [zipPath] in a background isolate, so deflating a large file

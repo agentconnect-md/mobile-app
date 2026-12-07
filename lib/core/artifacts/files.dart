@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../api/api_client.dart';
 import '../api/artifacts.dart';
+import 'revision_cache.dart';
 
 /// A signed store GET answered with an error status (403 once the signature expires).
 class SignedFetchException implements Exception {
@@ -15,11 +17,29 @@ class SignedFetchException implements Exception {
   String toString() => 'SignedFetchException($status)';
 }
 
+/// A fetched file whose bytes are not the ones the manifest names (its sha256 or length differs).
+class ArtifactFileMismatch implements Exception {
+  const ArtifactFileMismatch(this.path);
+  final String path;
+  @override
+  String toString() => 'ArtifactFileMismatch($path)';
+}
+
+/// Streams [file] through sha256 and compares it, and its length, with the manifest.
+Future<void> verifyArtifactFile(File file, ArtifactFile entry) async {
+  if (await file.length() != entry.bytes) throw ArtifactFileMismatch(entry.path);
+  final digest = await sha256.bind(file.openRead()).first;
+  if (digest.toString() != entry.sha256.toLowerCase()) throw ArtifactFileMismatch(entry.path);
+}
+
 /// The most of a text entry the viewer reads (with a Range request), so a huge file never lands in memory.
 const maxArtifactTextBytes = 256 * 1024;
 
 /// What is read into the Dart heap at most; anything larger streams to a temporary file.
 const maxArtifactMemoryBytes = 8 * 1024 * 1024;
+
+/// An image or PDF this large or smaller is saved whole when a member opens it; a larger PDF reads by range.
+const maxArtifactSavedOnOpenBytes = 32 * 1024 * 1024;
 
 /// Reads signed store URLs. They carry their own signature: no app credentials are sent, and neither the URL nor
 /// the bytes are logged.
@@ -228,6 +248,8 @@ class ArtifactFiles {
     required this.revision,
     SignedFetch? fetch,
     RevisionSigner? signer,
+    this.saved,
+    this.offline = false,
   }) : signer = signer ?? RevisionSigner.member(client, orgId, artifactId, revision),
        fetch = fetch ?? SignedFetch();
 
@@ -238,6 +260,8 @@ class ArtifactFiles {
     required this.revision,
     SignedFetch? fetch,
   }) : orgId = null,
+       saved = null,
+       offline = false,
        fetch = fetch ?? SignedFetch();
 
   /// The organization whose artifact routes sign these files; null for a share link's.
@@ -248,8 +272,50 @@ class ArtifactFiles {
   final RevisionSigner signer;
   final List<Directory> _temps = [];
 
-  /// The revision's manifest, once read: reads from then on are batch-signed.
-  void manifest(Iterable<ArtifactFile> files) => signer.manifest(files.map((f) => f.path));
+  /// Where a member's revision is saved for offline reading, and under whom; null for a share link's.
+  ({ArtifactRevisionCache cache, String owner})? saved;
+
+  /// Reading the saved copy only: anything not saved fails as a [NetworkException] would.
+  bool offline;
+  final Map<String, ArtifactFile> _manifest = {};
+
+  /// The revision's manifest, once read: reads from then on are batch-signed, and saved where [saved] says.
+  void manifest(Iterable<ArtifactFile> files) {
+    for (final f in files) {
+      _manifest.putIfAbsent(f.path, () => f);
+    }
+    signer.manifest(files.map((f) => f.path));
+  }
+
+  /// The checked saved copy of [path], or null.
+  Future<File?> savedCopy(String path) async {
+    final s = saved;
+    final f = _manifest[path];
+    if (s == null || f == null) return null;
+    return s.cache.file(s.owner, artifactId, revision, f);
+  }
+
+  /// Whether reading [path] whole would save it: a member's file the cache takes, no larger than [max].
+  bool savesOnRead(String path, {int max = maxArtifactSavedOnOpenBytes}) {
+    final f = _manifest[path];
+    final s = saved;
+    return s != null && f != null && f.bytes <= max && s.cache.fits(f);
+  }
+
+  /// [path] whole on disk for a viewer: the saved copy, else fetched into the cache when [savesOnRead], else a
+  /// temporary [download]. Offline, only the saved copy.
+  Future<File> local(String path, {void Function(int received, int? total)? onProgress}) async {
+    final have = await savedCopy(path);
+    if (have != null) return have;
+    if (offline) throw NetworkException();
+    final s = saved;
+    if (s != null && savesOnRead(path)) {
+      final kept = await s.cache.put(s.owner, artifactId, revision, _manifest[path]!,
+          (dest) => withUrl(path, (url) => fetch.toFile(url, dest, onProgress: onProgress)));
+      if (kept != null) return kept;
+    }
+    return download(path, onProgress: onProgress);
+  }
 
   /// A signed URL for [path] (a manifest path); [fresh] signs again.
   Future<ArtifactFileUrl> sign(String path, {bool fresh = false}) => signer.sign(path, fresh: fresh);
@@ -265,9 +331,25 @@ class ArtifactFiles {
     }
   }
 
-  /// The first [max] bytes of [path].
-  Future<({Uint8List bytes, bool truncated})> head(String path, {int max = maxArtifactTextBytes}) =>
-      withUrl(path, (url) => fetch.head(url, max));
+  /// The first [max] bytes of [path]: from the saved copy, or a member's file up to [maxArtifactMemoryBytes] saved
+  /// whole first, else with a Range request.
+  Future<({Uint8List bytes, bool truncated})> head(String path, {int max = maxArtifactTextBytes}) async {
+    final have = await savedCopy(path);
+    if (have != null) return _headOf(have, max);
+    if (offline) throw NetworkException();
+    if (savesOnRead(path, max: maxArtifactMemoryBytes)) return _headOf(await local(path), max);
+    return withUrl(path, (url) => fetch.head(url, max));
+  }
+
+  static Future<({Uint8List bytes, bool truncated})> _headOf(File file, int max) async {
+    final raf = await file.open();
+    try {
+      final length = await raf.length();
+      return (bytes: await raf.read(max), truncated: length > max);
+    } finally {
+      await raf.close();
+    }
+  }
 
   /// [path] streamed into a temporary file of its own name, in a folder (under [into], else the system's temporary
   /// folder) that [dispose] (or the caller) deletes.

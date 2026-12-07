@@ -49,11 +49,15 @@ class ArtifactBody extends StatelessWidget {
     this.onSystemPreview,
     this.onOpenPage,
     this.hostPlan,
+    this.onRetry,
   });
   final ArtifactRevision revision;
   final ArtifactFiles files;
   final VoidCallback onDownload;
   final VoidCallback onOpenInBrowser;
+
+  /// A saved copy shown offline: reads the artifact again online.
+  final VoidCallback? onRetry;
 
   /// Where a web entry shows; default the open account's console ([webHostPlan]). A share link's console is the
   /// link's own.
@@ -93,7 +97,9 @@ class ArtifactBody extends StatelessWidget {
             onOpenInBrowser: onOpenInBrowser,
             onSystemPreview: onSystemPreview,
             onOpenPage: onOpenPage ?? onOpenInBrowser,
-            hostPlan: hostPlan,
+            // Pages and Office files stay online-only: the host page needs the console and the content domain.
+            hostPlan: files.offline ? Future.value((page: null, fallback: WebFallback.offline)) : hostPlan,
+            onRetry: onRetry,
           ),
         ),
       ArtifactRender.other => _Placeholder(
@@ -119,7 +125,10 @@ enum WebFallback {
 
   /// iOS: the server is not one of this build's App-Bound Domains (a self-hosted one), where WebKit runs no service
   /// workers.
-  notAppBound;
+  notAppBound,
+
+  /// A saved copy shown offline.
+  offline;
 
   /// Pages go to the browser inside the app and Office files to the system preview first, as a build without the
   /// web view does.
@@ -157,10 +166,12 @@ class _WebBody extends StatefulWidget {
     required this.onSystemPreview,
     required this.onOpenPage,
     this.hostPlan,
+    this.onRetry,
   });
   final ArtifactRevision revision;
   final ArtifactFiles files;
   final Future<WebHostPlan>? hostPlan;
+  final VoidCallback? onRetry;
   final String title;
   final ArtifactFile entry;
   final VoidCallback? onDownload;
@@ -206,12 +217,23 @@ class _WebBodyState extends State<_WebBody> {
           WebFallback.notAppBound => (l.artifactInBrowserTitle, l.artifactNotAppBoundBody),
           WebFallback.console => (l.artifactHostConsoleTitle, l.artifactHostConsoleBody),
           WebFallback.noConsole => (l.artifactHostConsoleTitle, l.artifactNoConsole),
+          WebFallback.offline => (l.artifactOfflineTitle, l.artifactOfflineWebBody),
         };
         // Where the web view can't be used, Office files go to the system preview first and pages to the browser inside
         // the app.
         final outside = plan.fallback!.outsideApp;
         final preview = outside ? widget.onSystemPreview : null;
         final download = widget.onDownload == null ? null : (l.artifactDownload, widget.onDownload!);
+        final retry = widget.onRetry;
+        if (plan.fallback == WebFallback.offline) {
+          return _Placeholder(
+            icon: artifactKindIcon(widget.revision.summary.kind),
+            title: title,
+            body: body,
+            entry: widget.entry,
+            primary: retry != null ? (l.tryAgain, retry) : (l.artifactOpenInBrowser, widget.onOpenInBrowser),
+          );
+        }
         return _Placeholder(
           icon: artifactKindIcon(widget.revision.summary.kind),
           title: title,
@@ -593,7 +615,7 @@ class _RevisionImageState extends State<_RevisionImage> {
         final s = utf8.decode(r.bytes, allowMalformed: true);
         if (mounted) setState(() => _svg = s);
       } else {
-        final f = await widget.files.download(widget.file.path);
+        final f = await widget.files.local(widget.file.path);
         if (mounted) setState(() => _file = f);
       }
     } catch (_) {
@@ -630,7 +652,7 @@ ImageProvider downsampled(ImageProvider image, BuildContext context, double widt
   return ResizeImage(image, width: px, height: px, policy: ResizeImagePolicy.fit, allowUpscaling: false);
 }
 
-/// An image entry: streamed to a temporary file, decoded downsampled, zoomable.
+/// An image entry: its saved copy, or streamed to disk, decoded downsampled, zoomable.
 class _ImageBody extends StatefulWidget {
   const _ImageBody({required this.files, required this.entry});
   final ArtifactFiles files;
@@ -652,7 +674,7 @@ class _ImageBodyState extends State<_ImageBody> {
   Future<void> _load() async {
     setState(() => _error = null);
     try {
-      final f = await widget.files.download(widget.entry.path);
+      final f = await widget.files.local(widget.entry.path);
       if (mounted) setState(() => _file = f);
     } catch (e) {
       if (mounted) setState(() => _error = e);
@@ -692,8 +714,9 @@ class _ImageBodyState extends State<_ImageBody> {
   }
 }
 
-/// A PDF read by range from the signed URL (pdfrx). A load that fails, as a 403 after the 30-minute signature
-/// expires does, signs again and retries once.
+/// A PDF from its saved copy, saved whole first when a member opens one of up to [maxArtifactSavedOnOpenBytes], else read
+/// by range from the signed URL (pdfrx). A range load that fails, as a 403 after the 30-minute signature expires does,
+/// signs again and retries once.
 class _PdfBody extends StatefulWidget {
   const _PdfBody({required this.files, required this.entry});
   final ArtifactFiles files;
@@ -704,6 +727,7 @@ class _PdfBody extends StatefulWidget {
 
 class _PdfBodyState extends State<_PdfBody> {
   Uri? _url;
+  File? _file;
   int _attempt = 0;
   bool _failed = false;
   Object? _error;
@@ -720,7 +744,15 @@ class _PdfBodyState extends State<_PdfBody> {
       _failed = false;
     });
     try {
-      final f = await widget.files.sign(widget.entry.path, fresh: fresh);
+      final path = widget.entry.path;
+      final files = widget.files;
+      final saved = await files.savedCopy(path) ??
+          (files.offline || files.savesOnRead(path) ? await files.local(path) : null);
+      if (saved != null) {
+        if (mounted) setState(() => _file = saved);
+        return;
+      }
+      final f = await files.sign(path, fresh: fresh);
       if (mounted) setState(() => _url = f.url);
     } catch (e) {
       if (mounted) setState(() => _error = e);
@@ -751,24 +783,22 @@ class _PdfBodyState extends State<_PdfBody> {
         },
       );
     }
+    final file = _file;
     final url = _url;
-    if (url == null) return const Center(child: Spinner());
-    return PdfViewer.uri(
-      url,
-      key: ValueKey(url),
-      preferRangeAccess: true,
-      params: PdfViewerParams(
-        backgroundColor: p.sunken,
-        margin: 12,
-        pageDropShadow: BoxShadow(color: p.shadow, blurRadius: 6, offset: const Offset(0, 2)),
-        errorBannerBuilder: (_, _, _, _) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _loadFailed();
-          });
-          return const Center(child: Spinner());
-        },
-      ),
+    if (file == null && url == null) return const Center(child: Spinner());
+    final params = PdfViewerParams(
+      backgroundColor: p.sunken,
+      margin: 12,
+      pageDropShadow: BoxShadow(color: p.shadow, blurRadius: 6, offset: const Offset(0, 2)),
+      errorBannerBuilder: (_, _, _, _) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _loadFailed();
+        });
+        return const Center(child: Spinner());
+      },
     );
+    if (file != null) return PdfViewer.file(file.path, key: ValueKey(file.path), params: params);
+    return PdfViewer.uri(url!, key: ValueKey(url), preferRangeAccess: true, params: params);
   }
 }
 
