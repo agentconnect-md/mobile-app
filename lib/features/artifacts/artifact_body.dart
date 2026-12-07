@@ -14,6 +14,7 @@ import '../../core/api/api_client.dart';
 import '../../core/api/artifacts.dart';
 import '../../core/artifacts/cache.dart';
 import '../../core/artifacts/cellular.dart';
+import '../../core/artifacts/delimited.dart';
 import '../../core/artifacts/files.dart';
 import '../../core/artifacts/web_host.dart';
 import '../../core/artifacts/web_host_native.dart';
@@ -29,13 +30,14 @@ import '../files/file_kind.dart';
 import '../files/file_view_screen.dart' show MiniToggle, documentMarkdownStyle;
 import 'artifact_card.dart';
 import 'artifact_open.dart';
+import 'artifact_table.dart';
 import 'artifact_web_view.dart';
 
 /// The body of one revision, by how its entry renders (artifacts.md §9, mobile-artifacts.md §4.5, §4.6): Markdown,
-/// an image, SVG, text and code, PDF natively; HTML pages, Office documents and spreadsheets in the console's host
+/// an image, SVG, text and code, CSV and TSV as a table, PDF natively; HTML pages, Office documents and spreadsheets in the console's host
 /// page (§4.2) where this app and the console have it, else in the browser; anything else shows its name and size
 /// with Download. Nothing over [maxArtifactMemoryBytes] is read into memory: images stream to a temporary file,
-/// PDFs load by range from the signed URL, text reads its first part only.
+/// PDFs load by range from the signed URL, text and tables read their first part only.
 class ArtifactBody extends StatelessWidget {
   const ArtifactBody({
     super.key,
@@ -75,7 +77,8 @@ class ArtifactBody extends StatelessWidget {
     if (entry == null) return StateView(icon: AppIcons.errorOutline, title: l.artifactPreviewFailed);
     return switch (render) {
       ArtifactRender.markdown => _TextBody(files: files, revision: revision, entry: entry, markdown: true),
-      ArtifactRender.text || ArtifactRender.csv => _TextBody(files: files, revision: revision, entry: entry),
+      ArtifactRender.text => _TextBody(files: files, revision: revision, entry: entry),
+      ArtifactRender.csv => _TableBody(files: files, revision: revision, entry: entry),
       ArtifactRender.svg => _TextBody(files: files, revision: revision, entry: entry, svg: true),
       ArtifactRender.image => _CellularGate(entry: entry, child: () => _ImageBody(files: files, entry: entry)),
       ArtifactRender.pdf => _CellularGate(entry: entry, child: () => _PdfBody(files: files, entry: entry)),
@@ -283,12 +286,20 @@ class _TextBody extends StatefulWidget {
     required this.entry,
     this.markdown = false,
     this.svg = false,
+    this.loaded,
+    this.viewSwitch,
   });
   final ArtifactFiles files;
   final ArtifactRevision revision;
   final ArtifactFile entry;
   final bool markdown;
   final bool svg;
+
+  /// The entry's first bytes, already read; nothing is fetched again.
+  final ({Uint8List bytes, bool truncated})? loaded;
+
+  /// A switch to another view of the same entry, at the end of the header.
+  final Widget? viewSwitch;
   @override
   State<_TextBody> createState() => _TextBodyState();
 }
@@ -311,7 +322,7 @@ class _TextBodyState extends State<_TextBody> {
   Future<void> _load() async {
     setState(() => _error = null);
     try {
-      final r = await widget.files.head(widget.entry.path, max: maxArtifactTextBytes);
+      final r = widget.loaded ?? await widget.files.head(widget.entry.path, max: maxArtifactTextBytes);
       final text = utf8.decode(r.bytes, allowMalformed: true);
       final lines = await highlightLines(text, FileKind.of(widget.entry.path).language);
       if (!mounted) return;
@@ -384,6 +395,7 @@ class _TextBodyState extends State<_TextBody> {
             icon: Icon(AppIcons.copyRounded, size: 18, color: p.secondary),
           ),
         ],
+        if (widget.viewSwitch != null) ...[const SizedBox(width: 4), widget.viewSwitch!],
       ]),
     );
     final Widget content;
@@ -459,6 +471,97 @@ class _TextBodyState extends State<_TextBody> {
     final render = artifactRender(file.mediaType, file.path);
     if (render != ArtifactRender.image && render != ArtifactRender.svg) return fallback;
     return _RevisionImage(files: widget.files, file: file, fallback: fallback, svg: render == ArtifactRender.svg);
+  }
+}
+
+/// A CSV or TSV entry as a table (Table / Source), from its first [maxArtifactMemoryBytes] read with one Range request;
+/// the source shows the first [maxArtifactTextBytes] of the same bytes.
+class _TableBody extends StatefulWidget {
+  const _TableBody({required this.files, required this.revision, required this.entry});
+  final ArtifactFiles files;
+  final ArtifactRevision revision;
+  final ArtifactFile entry;
+  @override
+  State<_TableBody> createState() => _TableBodyState();
+}
+
+class _TableBodyState extends State<_TableBody> {
+  ({Uint8List bytes, bool truncated})? _head;
+  DelimitedTable? _table;
+  Object? _error;
+  bool _source = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _error = null);
+    try {
+      final r = await widget.files.head(widget.entry.path, max: maxArtifactMemoryBytes);
+      final tsv = officeFormat(widget.entry.mediaType, widget.entry.path) == OfficeFormat.tsv;
+      final table = await readDelimitedAsync(r.bytes, tsv: tsv, cut: r.truncated);
+      if (!mounted) return;
+      setState(() {
+        _head = r;
+        _table = table;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    if (_error != null) {
+      return StateView(icon: AppIcons.cloudOff, title: l.artifactLoadFailed, actionLabel: l.tryAgain, onAction: _load);
+    }
+    final head = _head;
+    final table = _table;
+    if (head == null || table == null) return const Center(child: Spinner());
+    final toggle = MiniToggle(
+      items: [(false, l.artifactViewTable), (true, l.artifactViewSource)],
+      value: _source,
+      onChanged: (v) => setState(() => _source = v),
+    );
+    if (_source) {
+      final shown = math.min(head.bytes.length, maxArtifactTextBytes);
+      return _TextBody(
+        files: widget.files,
+        revision: widget.revision,
+        entry: widget.entry,
+        loaded: (
+          bytes: Uint8List.sublistView(head.bytes, 0, shown),
+          truncated: head.truncated || head.bytes.length > shown,
+        ),
+        viewSwitch: toggle,
+      );
+    }
+    final kind = FileKind.of(widget.entry.path);
+    final header = Container(
+      constraints: const BoxConstraints(minHeight: 44),
+      padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+      decoration: BoxDecoration(color: p.surface, border: Border(bottom: BorderSide(color: p.hairline))),
+      child: Row(children: [
+        Icon(kind.icon, size: 16, color: p.tertiary),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            [artifactFileName(widget.entry.path), formatBytes(widget.entry.bytes)].join(' · '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: mono(context, size: 12),
+          ),
+        ),
+        const SizedBox(width: 8),
+        toggle,
+      ]),
+    );
+    return Column(children: [header, Expanded(child: ArtifactTable(table: table))]);
   }
 }
 

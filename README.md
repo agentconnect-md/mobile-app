@@ -167,8 +167,10 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   ("A newer revision (rN) is available." with View latest; "Updated to rN." when it follows a new revision; an aged-out
   revision opens the latest). Bodies render natively: Markdown (Preview / Code; images the document names by a
   revision path are signed and shown, external images are not loaded), images (decoded downsampled), SVG
-  (`flutter_svg`, source as the fallback), code, text, JSON and CSV (highlighted; the first 256 KiB by a Range
-  request), PDF (`pdfrx` by range from the signed URL, signed again on failure: signatures last 30 minutes). HTML
+  (`flutter_svg`, source as the fallback), code, text and JSON (highlighted; the first 256 KiB by a Range request),
+  CSV and TSV as a read-only table (Table / Source; split by the console's rules, the separator sniffed from the first
+  line; sticky column letters and row numbers, built lazily both ways by `two_dimensional_scrollables`; the first
+  8 MiB by a Range request, at most 5,000 rows and 200 columns, with the console's line when the file holds more), PDF (`pdfrx` by range from the signed URL, signed again on failure: signatures last 30 minutes). HTML
   pages (single and multi-file), Office documents and spreadsheets show in the **artifact web view** (see below).
   Other files show their name and size. Download streams the file to a temporary file, hands it to the system
   share sheet and deletes it; a multi-file revision is downloaded in the browser. Nothing over 8 MiB is read into
