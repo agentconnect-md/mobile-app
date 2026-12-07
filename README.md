@@ -198,8 +198,20 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   state, age and summary; a task's thread opens its own page from its header), Files (workspace folder,
   branch and change count; rows with a kind icon, size · age and the git M / A tag; folders open with a breadcrumb
   back), Git (branch, base, changes with +/−, tap to view, commit message → stage + commit; needs edit access).
-  The design's Computer tab is not built yet. A fourth segment, **Artifacts**, lists what the session published
+  A fourth segment, **Artifacts**, lists what the session published
   (`GET /sessions/{id}/artifacts`, newest update first, "Show more" pages on) when the deployment offers artifacts.
+  A **Computer** segment (the Mac panel's Computer tab) appears when the agent has Computers; see below.
+- **Computer** (agentconnect design `docs/designs/mobile-computer-viewer.md`, phase 1, watch only). The focused agent's
+  Computers (granted ones, plus its pool computers for this session), a picker when there are several, and a
+  segmented choice of the main desktop or an agent's own desktop (the focused agent's by default). A status word
+  and an operator line: "<Agent> is using it", "<member> has taken over", "Paused on the computer itself",
+  "Stopped by <member>", "Idle", or, when this member took over elsewhere, "You have taken over on another device.
+  The agent stays paused while you watch here." **Watch** mints a `view` token and pulls screenshots: every 2 s on
+  Wi-Fi, every 5 s on a mobile network ("Data saver"), 1 s with **Faster** (confirmed on a mobile network). The status
+  line shows the rate, bytes and time per frame, or why it cannot watch. Tapping the picture opens it full screen
+  (pinch to zoom, double-tap to reset, the bar hides after 3 s). Frames stop while the tab is not on screen; watching
+  stops when the app goes to the background (inactive covers the picture first, and stops after 5 s) and after 10
+  minutes without a touch, offering "Paused · Tap to resume". Frames are decoded off the image cache and never stored.
 - **Artifacts** (agentconnect design `docs/designs/mobile-artifacts.md`, phase 1 "view"; shown only where
   `GET /runtime-config` says `artifacts.enabled`). An agent message ending in `[artifact: <id> r<n> "<title>"]` (parsed
   exactly as the console's `parseArtifactMarker`; the title is a JSON string) shows the text before it and a card: type

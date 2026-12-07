@@ -19,9 +19,10 @@ import '../pull_request/pull_request_pane.dart';
 import '../pull_request/pull_request_probe.dart';
 import '../pull_request/merge_bar.dart';
 import '../sessions/workspace_sheet.dart';
+import '../computer/computer_pane.dart';
 
 /// The tabs of the side panel, in the web console's order.
-enum PanelTab { sessions, files, git, pr, tasks, artifacts }
+enum PanelTab { sessions, files, git, pr, tasks, artifacts, computer }
 
 /// What the conversation on screen gives the side panel: its workspace and
 /// the tasks it started. Null for a new chat (the panel then has Sessions only).
@@ -102,7 +103,8 @@ class SessionPanel extends ChangeNotifier {
     return [
       for (final t in PanelTab.values)
         if ((t != PanelTab.artifacts || (_artifacts && w.ref.sessionId != null)) &&
-            (t != PanelTab.pr || (w.pullRequest?.shown ?? false)))
+            (t != PanelTab.pr || (w.pullRequest?.shown ?? false)) &&
+            (t != PanelTab.computer || ComputerPane.offered(w.ref)))
           t,
     ];
   }
@@ -381,6 +383,10 @@ class SessionSidePanel extends StatelessWidget {
           ),
         ),
         PanelTab.pr => const SizedBox.shrink(),
+        // Frames stop while another tab or a hidden panel covers it.
+        PanelTab.computer => Scaffold(
+          body: ComputerPane(ws: w.ref, active: panel.tab == PanelTab.computer && panel.shown),
+        ),
         PanelTab.artifacts => _TabNavigator(
           navKey: panel.artifactsKey,
           page: Builder(
@@ -437,6 +443,7 @@ class SessionSidePanel extends StatelessWidget {
                           PanelTab.pr => AppIcons.mergeType,
                           PanelTab.tasks => AppIcons.checklist,
                           PanelTab.artifacts => AppIcons.layersOutlined,
+                          PanelTab.computer => AppIcons.monitor,
                         },
                         label: switch (t) {
                           PanelTab.sessions => l.tabSessions,
@@ -445,6 +452,7 @@ class SessionSidePanel extends StatelessWidget {
                           PanelTab.pr => l.tabPullRequest,
                           PanelTab.tasks => l.tabTasks,
                           PanelTab.artifacts => l.tabArtifacts,
+                          PanelTab.computer => l.tabComputer,
                         },
                         badge: switch (t) {
                           PanelTab.tasks => running,
