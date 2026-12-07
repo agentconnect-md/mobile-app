@@ -2,7 +2,6 @@ import 'package:agentconnect/core/api/api_client.dart';
 import 'package:agentconnect/core/api/pull_request.dart';
 import 'package:agentconnect/core/auth/oauth_session.dart';
 import 'package:agentconnect/features/desktop/session_panel.dart';
-import 'package:agentconnect/features/files/workspace_files.dart';
 import 'package:agentconnect/features/sessions/workspace_sheet.dart';
 import 'package:agentconnect/core/artifacts/cache.dart';
 
