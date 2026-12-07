@@ -27,6 +27,8 @@ import 'task_widgets.dart';
 import 'thread_screen.dart';
 import 'thread_widgets.dart';
 import 'workspace_sheet.dart';
+import '../pull_request/merge_bar.dart';
+import '../pull_request/instructions.dart';
 import '../pull_request/pull_request_probe.dart';
 import 'session_details.dart';
 import 'session_header_bar.dart';
@@ -136,6 +138,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _pr?.removeListener(_prChanged);
     _pr?.dispose();
     _pr = null;
+    _prBranchStale = true;
     final s = _session;
     final app = AppScope.read(context);
     final agent = app.orgData?.agent(s.agentId);
@@ -149,9 +152,62 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       ..start();
   }
 
+  /// The pull request's writes for the session shown now.
+  PullRequestActions? get _prActions {
+    if (_pr == null) return null;
+    final app = AppScope.read(context);
+    final org = app.current!.orgId;
+    final id = _session.sessionId;
+    return PullRequestActions(
+      merge: (head) => app.client.mergePullRequest(org, id, expectedHeadOid: head),
+      setAutoMerge: (on) => app.client.setPullRequestAutoMerge(org, id, on),
+      canWrite: app.canWrite,
+      turns: _prTurns ? _chatHandle : null,
+    );
+  }
+
+  /// The chat on screen, for the pull request's one-tap turns (Auto-fix, Create pull request).
+  final _chatHandle = ChatHandle();
+
+  /// Whether this session's pull-request turns are offered: the caller may send here, to one agent (§4.3).
+  bool get _prTurns =>
+      (_info?.canContinue ?? false) && widget.conversation.sessions.length <= 1 && !_session.coordinator;
+
+  /// The session's own branch is read again before the next "none" (after a turn, it may have an upstream).
+  bool _prBranchStale = true;
+  bool _prBranchLoading = false;
+
+  /// No pull request yet: offer Create pull request where the console does — the session's own worktree of a
+  /// GitHub checkout that Git can read, in a session the caller may send in (§3.1).
+  Future<void> _loadPrBranch() async {
+    final probe = _pr;
+    final s = _session;
+    final app = AppScope.read(context);
+    final agent = app.orgData?.agent(s.agentId);
+    if (probe == null || _prBranchLoading || !_prBranchStale) return;
+    if (agent?.workspace?.provider != 'github' || !s.ownWorktree || !_prTurns) return;
+    _prBranchLoading = true;
+    _prBranchStale = false;
+    final org = app.current!.orgId;
+    try {
+      final g = await app.client.gitStatus(org, s.agentId, sessionId: s.sessionId);
+      String? base;
+      try {
+        base = await app.client.gitBase(org, s.agentId, s.sessionId);
+      } catch (_) {}
+      if (!mounted || probe != _pr) return;
+      probe.branch = g.isRepo ? PrBranch(branch: g.branch, tracking: g.tracking, base: baseBranchOf(base)) : null;
+    } catch (_) {
+      // No readable checkout: no Create action, as the console.
+    } finally {
+      _prBranchLoading = false;
+    }
+  }
+
   bool? _prWasShown;
   void _prChanged() {
     if (!mounted) return;
+    if (_pr?.answer == PrAnswer.none) _loadPrBranch();
     final shown = _pr?.shown ?? false;
     // The Mac's panel lists its tabs from the published workspace; its count follows the read.
     _publish();
@@ -300,6 +356,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             setState(() {});
           }
         }
+        // The caller's right to send decides whether a session without a pull request offers to open one.
+        if (_pr?.answer == PrAnswer.none) _loadPrBranch();
       }
     } catch (_) {}
   }
@@ -331,6 +389,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         threads: _threadList,
         onOpenThread: (root) => _openThread(root, AppScope.read(context).orgData?.agent(s.agentId)),
         pullRequest: _pr,
+        pullRequestActions: _prActions,
         // As the console opens them: a coordinator on its tasks, a task's page on its files.
         opensOn: s.coordinator
             ? PanelTab.tasks
@@ -396,6 +455,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     WidgetsBinding.instance.removeObserver(this);
     _pr?.removeListener(_prChanged);
     _pr?.dispose();
+    _chatHandle.dispose();
     _reads?.hide(this);
     _sub?.cancel();
     _debounce?.cancel();
@@ -609,6 +669,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         listenable: approvals ?? ValueNotifier(0),
         builder: (context, _) => ChatView(
           key: ValueKey(s.sessionId),
+          handle: _chatHandle,
           agent: agent,
           agentId: s.agentId,
           agentName: s.agentName,
@@ -629,6 +690,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           onTurnDone: () {
             _load(silent: true);
             _loadTasks();
+            _prBranchStale = true;
             _pr?.turnEnded();
           },
           runDefaults: RunDefaults(
@@ -762,6 +824,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                 threads: _threadList,
                 onOpenThread: (root) => _openThread(root, agent),
                 pullRequest: _pr,
+                pullRequestActions: _prActions,
               ),
               icon: Badge(
                 isLabelVisible: _tasks.any((t) => t.running),

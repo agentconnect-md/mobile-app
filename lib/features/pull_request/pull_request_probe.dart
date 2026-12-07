@@ -4,6 +4,18 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/api/pull_request.dart';
 
+/// The session's own branch, read from its worktree, for the Create pull request action (§3.1, §4.3).
+class PrBranch {
+  const PrBranch({this.branch, this.tracking, this.base});
+  final String? branch;
+
+  /// The upstream, when the branch has one.
+  final String? tracking;
+
+  /// The workspace's configured base branch; null lets the agent derive it.
+  final String? base;
+}
+
 /// What a session's pull-request read has said so far.
 enum PrAnswer { pending, linked, none, failed }
 
@@ -32,8 +44,18 @@ class PullRequestProbe extends ChangeNotifier {
   bool get loading => _loading;
   bool _loading = false;
 
-  /// Whether the PR tab is offered: a linked pull request, or one that could not be read.
-  bool get shown => _answer == PrAnswer.linked || _answer == PrAnswer.failed;
+  /// Whether the PR tab is offered: a linked pull request, one that could not be read, or none with a branch
+  /// the session can open one for.
+  bool get shown =>
+      _answer == PrAnswer.linked || _answer == PrAnswer.failed || (_answer == PrAnswer.none && _branch != null);
+
+  /// The session's branch when it may open a pull request (set by the screen); null hides the "none" state.
+  PrBranch? get branch => _branch;
+  PrBranch? _branch;
+  set branch(PrBranch? b) {
+    _branch = b;
+    _notify();
+  }
 
   bool _visible = false, _foreground = true, _started = false, _disposed = false;
   int _step = 0, _seq = 0;

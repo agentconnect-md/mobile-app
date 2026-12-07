@@ -74,6 +74,7 @@ class ChatView extends StatefulWidget {
     this.onRoster,
     this.byAuthor = false,
     this.attachOnOpen = false,
+    this.handle,
     this.draftController,
     this.usage,
     this.onArtifactCards,
@@ -109,6 +110,9 @@ class ChatView extends StatefulWidget {
   /// A reply may be being written right now: connect on open and pick it up (`attach`), instead of waiting
   /// for a first send.
   final bool attachOnOpen;
+
+  /// Lets the screen around the chat post a standalone turn (a pull request's Auto-fix) and know when it can.
+  final ChatHandle? handle;
   final bool readOnly;
   final bool continuationThread;
 
@@ -308,9 +312,25 @@ class _ChatViewState extends State<ChatView> {
     return KeyEventResult.ignored;
   }
 
+  /// A standalone turn may go now: the chat may send and nothing runs or waits in it.
+  bool get _standaloneReady {
+    if (widget.readOnly) return false;
+    final c = _chat;
+    if (widget.connectOnOpen && c?.conn != ChatConn.ready) return false;
+    return c == null || c.standaloneIdle;
+  }
+
+  bool _sendStandalone(String text) {
+    if (!_standaloneReady) return false;
+    return _ensure().sendStandalone(text);
+  }
+
+  void _attachHandle(ChatHandle? h) => h?._attach(() => _standaloneReady, _sendStandalone);
+
   @override
   void initState() {
     super.initState();
+    _attachHandle(widget.handle);
     _text.addListener(_onDraftChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || widget.readOnly) return;
@@ -331,6 +351,7 @@ class _ChatViewState extends State<ChatView> {
 
   @override
   void dispose() {
+    widget.handle?._detach(_sendStandalone);
     _reads?.hide(this);
     _quiet?.cancel();
     _chat?.removeListener(_onChat);
@@ -345,6 +366,10 @@ class _ChatViewState extends State<ChatView> {
   @override
   void didUpdateWidget(ChatView old) {
     super.didUpdateWidget(old);
+    if (old.handle != widget.handle) {
+      old.handle?._detach(_sendStandalone);
+      _attachHandle(widget.handle);
+    }
     // The session refreshes its transcript when a turn ends; once that holds
     // the live turn, the stored rows take the live copy's place.
     _settle();
@@ -444,6 +469,7 @@ class _ChatViewState extends State<ChatView> {
       _reads?.showConversation(this, conversation);
     }
     if (_wasBusy && !c.busy) widget.onTurnDone?.call();
+    widget.handle?._changed();
     _wasBusy = c.busy;
     if (c.items.isEmpty) _liveMark = null;
     if (_liveMark == null && hasTurnContent(c.items)) _liveMark = lastSeq(widget.header) ?? -1;
@@ -1414,5 +1440,50 @@ class _RosterSummary extends StatelessWidget {
         maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 12, color: p.secondary));
     if (onTap == null) return Padding(padding: const EdgeInsets.only(left: 4), child: text);
     return TextButton.icon(onPressed: onTap, icon: Icon(AppIcons.groupOutlined, size: 16), label: text);
+  }
+}
+
+/// The chat on screen, seen from the screen around it: whether a standalone turn can go now, and posting one.
+class ChatHandle extends ChangeNotifier {
+  ChatHandle();
+
+  /// A handle bound to a readiness check and a poster instead of a chat on screen (tests, previews).
+  ChatHandle.bound(this._ready, this._send);
+
+  bool Function()? _ready;
+  bool Function(String text)? _send;
+
+  /// Tells listeners that [ready] may have changed.
+  void changed() => _changed();
+
+  /// A standalone turn can be posted now (nothing runs, waits or is being steered).
+  bool get ready => _ready?.call() ?? false;
+
+  /// Posts [text] as a turn of its own; false when the chat was not ready and nothing was sent.
+  bool post(String text) => _send?.call(text) ?? false;
+
+  void _attach(bool Function() ready, bool Function(String) send) {
+    _ready = ready;
+    _send = send;
+    _changed();
+  }
+
+  void _detach(bool Function(String) send) {
+    if (_send != send) return;
+    _ready = null;
+    _send = null;
+    _changed();
+  }
+
+  bool _soon = false;
+  void _changed() {
+    // The chat changes while it builds; listeners hear about it after the frame.
+    if (_soon) return;
+    _soon = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _soon = false;
+      if (hasListeners) notifyListeners();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 }

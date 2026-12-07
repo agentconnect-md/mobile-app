@@ -1210,6 +1210,26 @@ class ChatController extends ChangeNotifier {
     if (retry) connect();
   }
 
+  /// Nothing runs, waits or is being steered, in a one-agent chat that may send: a standalone turn can go now.
+  bool get standaloneIdle =>
+      conn != ChatConn.readOnly &&
+      conn != ChatConn.failed &&
+      !busy &&
+      _queue.isEmpty &&
+      _steers.isEmpty &&
+      participants <= 1;
+
+  /// A turn of its own, only while idle: never queued behind a running turn nor steered into it, so its end is
+  /// its own (mobile-pr-panel.md §4.3). False when the chat was not idle and nothing was sent.
+  bool sendStandalone(String text) {
+    final t = text.trim();
+    if (t.isEmpty || !standaloneIdle) return false;
+    note = null;
+    _start(t, const [], const []);
+    notifyListeners();
+    return true;
+  }
+
   /// Text only (a steer carries no attachment), nothing already waiting, one
   /// agent, and never across threads.
   bool get _canSteer =>

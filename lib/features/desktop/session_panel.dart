@@ -17,6 +17,7 @@ import '../artifacts/artifact_viewer.dart';
 import '../files/workspace_tree.dart';
 import '../pull_request/pull_request_pane.dart';
 import '../pull_request/pull_request_probe.dart';
+import '../pull_request/merge_bar.dart';
 import '../sessions/workspace_sheet.dart';
 
 /// The tabs of the side panel, in the web console's order.
@@ -32,10 +33,12 @@ class PanelWorkspace {
     this.onOpenThread,
     this.opensOn,
     this.pullRequest,
+    this.pullRequestActions,
   });
 
   /// The session's pull request: the PR tab shows while the probe offers it.
   final PullRequestProbe? pullRequest;
+  final PullRequestActions? pullRequestActions;
 
   /// The tab this conversation opens on, when not Sessions.
   final PanelTab? opensOn;
@@ -372,6 +375,7 @@ class SessionSidePanel extends StatelessWidget {
         PanelTab.pr when w.pullRequest != null => Scaffold(
           body: PullRequestPane(
             probe: w.pullRequest!,
+            actions: w.pullRequestActions,
             dense: false,
             active: panel.tab == PanelTab.pr && panel.shown,
           ),
