@@ -48,6 +48,7 @@ class PullRequestProbe extends ChangeNotifier {
 
   /// Reads now; [refresh] skips the server's short cache (pull to refresh, a turn's end).
   Future<void> read({bool refresh = false}) async {
+    if (_disposed) return;
     final seq = ++_seq;
     _loading = true;
     _notify();
@@ -71,7 +72,7 @@ class PullRequestProbe extends ChangeNotifier {
 
   /// The PR view came on screen (or went off it).
   void setVisible(bool visible) {
-    if (visible == _visible) return;
+    if (_disposed || visible == _visible) return;
     _visible = visible;
     if (visible && _started) read();
     _schedule();

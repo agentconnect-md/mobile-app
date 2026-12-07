@@ -26,22 +26,26 @@ class PullRequestPane extends StatefulWidget {
 class _PullRequestPaneState extends State<PullRequestPane> {
   bool _allChecks = false, _reviewsOpen = false, _bodyOpen = false;
 
+  // The probe tells its listeners (the session screen too) at once, so it hears about visibility after the frame.
+  void _tell(PullRequestProbe probe, bool visible) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) => probe.setVisible(visible));
+
   @override
   void initState() {
     super.initState();
-    widget.probe.setVisible(widget.active);
+    _tell(widget.probe, widget.active);
   }
 
   @override
   void didUpdateWidget(PullRequestPane old) {
     super.didUpdateWidget(old);
-    if (old.probe != widget.probe) old.probe.setVisible(false);
-    widget.probe.setVisible(widget.active);
+    if (old.probe != widget.probe) _tell(old.probe, false);
+    if (old.probe != widget.probe || old.active != widget.active) _tell(widget.probe, widget.active);
   }
 
   @override
   void dispose() {
-    widget.probe.setVisible(false);
+    _tell(widget.probe, false);
     super.dispose();
   }
 
