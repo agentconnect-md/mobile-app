@@ -395,4 +395,21 @@ void main() {
     expect(reads.length, greaterThan(1)); // the read on showing the segment
     expect(screenBuilds, greaterThan(1));
   });
+
+  test("a probe the list hint kept from reading on open reads at a turn's end", () {
+    fakeAsync((async) {
+      final s = _Script([prJson()]);
+      final probe = PullRequestProbe(s.load);
+      async.elapse(const Duration(minutes: 1));
+      expect(s.reads, isEmpty);
+      probe.setVisible(true);
+      async.flushMicrotasks();
+      expect(s.reads, isEmpty);
+      probe.turnEnded();
+      async.flushMicrotasks();
+      expect(s.reads, [true]);
+      expect(probe.shown, isTrue);
+      probe.dispose();
+    });
+  });
 }
