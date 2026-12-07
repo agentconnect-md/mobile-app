@@ -92,6 +92,9 @@ class ArtifactRevisionCache {
   final DateTime Function() _now;
 
   Map<String, _Entry>? _entries;
+
+  /// Counts clears, so a save that began before one isn't kept.
+  int _generation = 0;
   Future<void> _lock = Future.value();
   final Set<String> _verified = {};
   final Map<String, Future<File?>> _saving = {};
@@ -247,6 +250,8 @@ class ArtifactRevisionCache {
     if (!fits(f)) return Future.value();
     final id = '${_Entry(owner, artifactId, revision, 0).key}/${f.path}';
     return _saving.putIfAbsent(id, () async {
+      // A clear while the file is fetched means it isn't kept.
+      final generation = _generation;
       try {
         final part = await _serial(() async {
           final entries = await _load();
@@ -267,6 +272,13 @@ class ArtifactRevisionCache {
         }
         return await _serial(() async {
           final entries = await _load();
+          final key = _Entry(owner, artifactId, revision, 0).key;
+          // Checked again here: other files of the revision may have been saved meanwhile.
+          final now = entries[key]?.bytes ?? 0;
+          if (generation != _generation || now + f.bytes > capBytes) {
+            await _delete(part);
+            return null;
+          }
           final e = _entry(entries, owner, artifactId, revision);
           await _dir(e).create(recursive: true);
           final file = await part.rename(_fileOf(e, f.path).path);
@@ -287,6 +299,7 @@ class ArtifactRevisionCache {
 
   /// Deletes [owner]'s saved revisions, or every one without [owner].
   Future<void> clear({String? owner}) => _serial(() async {
+    _generation++;
     final entries = await _load();
     for (final e in [...entries.values]) {
       if (owner != null && e.owner != owner) continue;

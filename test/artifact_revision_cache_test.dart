@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -111,6 +112,43 @@ void main() {
     expect(await c.file(me, id, 2, f), isNull);
     expect(await c.file(me, id, 1, f), isNotNull);
     expect(await c.file(me, id, 3, f), isNotNull);
+    expect(await c.size(), 80);
+  });
+
+  test('a save in flight during a clear is not kept', () async {
+    final c = cache();
+    final body = utf8.encode('hello');
+    final f = fileOf('a.txt', body);
+    final gate = Completer<void>();
+    final saving = c.put(me, id, 1, f, (dest) async {
+      await gate.future;
+      await dest.writeAsBytes(body);
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await c.clear(owner: me);
+    gate.complete();
+    expect(await saving, isNull);
+    expect(await c.file(me, id, 1, f), isNull);
+    expect(await c.size(), 0);
+    expect(Directory('${dir.path}/parts').listSync(), isEmpty);
+  });
+
+  test('files of one revision saved at once never pass the cap together', () async {
+    final c = cache(cap: 100);
+    final gates = [Completer<void>(), Completer<void>(), Completer<void>()];
+    final saves = [
+      for (var i = 0; i < 3; i++)
+        c.put(me, id, 1, fileOf('f$i', List.filled(40, i)), (dest) async {
+          await gates[i].future;
+          await dest.writeAsBytes(List.filled(40, i));
+        }),
+    ];
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    for (final g in gates) {
+      g.complete();
+    }
+    final kept = await Future.wait(saves);
+    expect(kept.whereType<File>(), hasLength(2));
     expect(await c.size(), 80);
   });
 
