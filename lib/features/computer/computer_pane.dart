@@ -766,7 +766,10 @@ class _FrameImageState extends State<FrameImage> {
 
   @override
   Widget build(BuildContext context) =>
-      _image == null ? const SizedBox.expand() : RawImage(image: _image, fit: widget.fit, filterQuality: FilterQuality.medium);
+      // Fills the space it is given and fits the frame inside, centred; a bare RawImage would size itself to the frame.
+      SizedBox.expand(
+        child: _image == null ? null : RawImage(image: _image, fit: widget.fit, filterQuality: FilterQuality.medium),
+      );
 }
 
 /// Opens the full-screen viewer over the whole window (on the Mac too, not only the side panel's column).

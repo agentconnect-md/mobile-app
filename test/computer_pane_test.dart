@@ -90,6 +90,9 @@ class _Desktop {
   final urls = <Uri>[];
   Map<String, dynamic>? paused;
 
+  /// The desktop's screenshot; bytes that never decode unless a test sets a real PNG.
+  Uint8List frame = Uint8List.fromList(List.filled(2048, 1));
+
   /// The desktop's Chrome; null for a desktop that predates the Browser view.
   Map<String, dynamic>? browser;
   Future<ViewerResponse> call(Uri url, String token) async {
@@ -105,7 +108,7 @@ class _Desktop {
     }
     if (url.path.endsWith('/browser/frame')) return ViewerResponse(200, Uint8List.fromList(List.filled(1024, 2)));
     if (url.path.endsWith('/browser')) return browser == null ? _json({'error': 'not found'}, 404) : _json(browser!);
-    if (url.path.endsWith('/frame')) return ViewerResponse(200, Uint8List.fromList(List.filled(2048, 1)));
+    if (url.path.endsWith('/frame')) return ViewerResponse(200, frame);
     return _json({'error': 'not found'}, 404);
   }
 }
@@ -282,7 +285,10 @@ void main() {
   testWidgets('full screen hides the picture when the app leaves the front, and its touches keep watching going',
       (tester) async {
     CellularAsk.onCellular = () async => false;
-    final desk = _Desktop();
+    // A real 1×1 PNG, so the full-screen frame decodes.
+    final desk = _Desktop()
+      ..frame = base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
     final app = _App(_Api());
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
@@ -303,6 +309,12 @@ void main() {
     await tester.tap(find.text('Full screen'));
     await tester.pumpAndSettle(const Duration(milliseconds: 50));
     expect(find.byType(ComputerFullScreen), findsOneWidget);
+    // A decoded frame fills the screen's width, fitted and centred, not at its own pixel size.
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.pump();
+    final image = find.descendant(of: find.byType(ComputerFullScreen), matching: find.byType(RawImage));
+    expect(image, findsOneWidget);
+    expect(tester.getSize(image).width, 390);
     expect(find.descendant(of: find.byType(ComputerFullScreen), matching: find.byType(FrameImage)), findsOneWidget);
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
