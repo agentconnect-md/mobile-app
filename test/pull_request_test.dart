@@ -3,6 +3,10 @@ import 'package:agentconnect/core/api/pull_request.dart';
 import 'package:agentconnect/core/auth/oauth_session.dart';
 import 'package:agentconnect/features/desktop/session_panel.dart';
 import 'package:agentconnect/features/files/workspace_files.dart';
+import 'package:agentconnect/features/sessions/workspace_sheet.dart';
+import 'package:agentconnect/core/artifacts/cache.dart';
+
+import 'artifact_fakes.dart';
 import 'package:agentconnect/features/pull_request/pull_request_pane.dart';
 import 'package:agentconnect/features/pull_request/pull_request_probe.dart';
 import 'package:agentconnect/l10n/app_localizations.dart';
@@ -348,5 +352,48 @@ void main() {
     expect(panel.tabs, [PanelTab.sessions, PanelTab.files, PanelTab.git, PanelTab.pr, PanelTab.tasks]);
     probe.dispose();
     panel.dispose();
+  });
+
+  testWidgets('the workspace sheet offers PR once linked, and opening it reads without a build-time notify', (tester) async {
+    ArtifactsAvailability.debugSet('https://example.test/v1', false);
+    final reads = <bool>[];
+    final probe = PullRequestProbe(({bool refresh = false}) async {
+      reads.add(refresh);
+      return SessionPullRequest.fromJson(prJson());
+    })
+      ..start();
+    addTearDown(probe.dispose);
+    // The screen's own listener, as the session screen has one: a setState on an ancestor.
+    var screenBuilds = 0;
+    await tester.pumpWidget(wrapArtifactApp(
+      FakeArtifactApp(FakeArtifactApi()),
+      StatefulBuilder(builder: (context, setState) {
+        screenBuilds++;
+        probe.addListener(() => setState(() {}));
+        return Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () => openWorkspace(
+                context,
+                const WorkspaceRef(agentId: 'a', agentName: 'A', sessionId: 's-1'),
+                tasks: const [],
+                pullRequest: probe,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        );
+      }),
+    ));
+    await tester.pump();
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('PR'), findsOneWidget);
+    await tester.tap(find.text('PR'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('#1234'), findsOneWidget);
+    expect(reads.length, greaterThan(1)); // the read on showing the segment
+    expect(screenBuilds, greaterThan(1));
   });
 }
