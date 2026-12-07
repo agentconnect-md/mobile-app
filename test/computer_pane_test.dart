@@ -134,7 +134,7 @@ Future<void> _pump(WidgetTester tester, _App app, _Desktop desk) async {
       theme: buildTheme(Brightness.light),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: Scaffold(body: ComputerPane(ws: _ws(), transport: desk.call, openFullScreen: (_, _, _) {})),
+      home: Scaffold(body: ComputerPane(ws: _ws(), transport: desk.call, openFullScreen: (_, _, _, _) {})),
     ),
   ));
   await tester.pump();
@@ -272,6 +272,52 @@ void main() {
     final n = desk.urls.length;
     await tester.pump(const Duration(seconds: 10));
     expect(desk.urls.length, n);
+    await _close(tester);
+  });
+
+  testWidgets('full screen hides the picture when the app leaves the front, and its touches keep watching going',
+      (tester) async {
+    CellularAsk.onCellular = () async => false;
+    final desk = _Desktop();
+    final app = _App(_Api());
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(AppScope(
+      state: app,
+      child: MaterialApp(
+        theme: buildTheme(Brightness.light),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(body: ComputerPane(ws: _ws(), transport: desk.call)),
+      ),
+    ));
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.text('Watch'));
+    await _settle(tester);
+    await tester.tap(find.text('Full screen'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    expect(find.byType(ComputerFullScreen), findsOneWidget);
+    expect(find.descendant(of: find.byType(ComputerFullScreen), matching: find.byType(FrameImage)), findsOneWidget);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(find.descendant(of: find.byType(ComputerFullScreen), matching: find.byType(FrameImage)), findsNothing);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(find.descendant(of: find.byType(ComputerFullScreen), matching: find.byType(FrameImage)), findsOneWidget);
+
+    // Nine minutes, a touch in full screen, nine more: still watching.
+    await tester.pump(const Duration(minutes: 9));
+    await tester.tap(find.byType(InteractiveViewer));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(minutes: 9));
+    expect(find.byType(ComputerFullScreen), findsOneWidget);
+    final n = desk.urls.length;
+    await tester.pump(const Duration(seconds: 4));
+    expect(desk.urls.length, greaterThan(n));
     await _close(tester);
   });
 }

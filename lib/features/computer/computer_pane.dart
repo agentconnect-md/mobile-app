@@ -39,8 +39,10 @@ class ComputerPane extends StatefulWidget {
   @visibleForTesting
   final ViewerTransport? transport;
 
-  /// Shows the full-screen viewer; the default pushes [ComputerFullScreen] on the window's navigator.
-  final void Function(BuildContext context, ComputerViewerSession session, String title)? openFullScreen;
+  /// Shows the full-screen viewer; the default pushes [ComputerFullScreen] on the window's navigator. [onActivity] is
+  /// called for each touch there, so the idle pause counts it.
+  final void Function(BuildContext context, ComputerViewerSession session, String title, VoidCallback onActivity)?
+      openFullScreen;
 
   /// Whether [ws]'s agent has Computers, which is when the tab is offered.
   static bool offered(WorkspaceRef ws) => ws.agent?.computers?.any ?? false;
@@ -402,7 +404,7 @@ class _ComputerPaneState extends State<ComputerPane> with WidgetsBindingObserver
               onFullScreen: () {
                 _touch();
                 final open = widget.openFullScreen ?? showComputerFullScreen;
-                open(context, session, c.name);
+                open(context, session, c.name, _touch);
               },
             ),
         ],
@@ -609,40 +611,66 @@ class _FrameImageState extends State<FrameImage> {
 }
 
 /// Opens the full-screen viewer over the whole window (on the Mac too, not only the side panel's column).
-void showComputerFullScreen(BuildContext context, ComputerViewerSession session, String title) {
+void showComputerFullScreen(BuildContext context, ComputerViewerSession session, String title, VoidCallback onActivity) {
   final app = AppScope.read(context);
   Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
     fullscreenDialog: true,
-    builder: (_) => AppScope(state: app, child: ComputerFullScreen(session: session, title: title)),
+    builder: (_) => AppScope(
+      state: app,
+      child: ComputerFullScreen(session: session, title: title, onActivity: onActivity),
+    ),
   ));
 }
 
 /// The picture on its own (§6.1): pinch to zoom and pan, double-tap to reset, a status bar that hides after a few
 /// seconds and returns on a tap. It shares the tab's session; closing it keeps watching in the tab.
 class ComputerFullScreen extends StatefulWidget {
-  const ComputerFullScreen({super.key, required this.session, required this.title});
+  const ComputerFullScreen({super.key, required this.session, required this.title, this.onActivity});
   final ComputerViewerSession session;
   final String title;
+
+  /// A touch here: the tab's idle pause starts over.
+  final VoidCallback? onActivity;
   @override
   State<ComputerFullScreen> createState() => _ComputerFullScreenState();
 }
 
-class _ComputerFullScreenState extends State<ComputerFullScreen> {
+class _ComputerFullScreenState extends State<ComputerFullScreen> with WidgetsBindingObserver {
   final _zoom = TransformationController();
   bool _chrome = true;
+
+  /// The app is not in front: the picture is hidden at once, so an app-switcher snapshot holds none of it (§5).
+  bool _covered = false;
   Timer? _hide;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _scheduleHide();
     widget.session.state.addListener(_ended);
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final covered = state != AppLifecycleState.resumed;
+    if (covered != _covered && mounted) setState(() => _covered = covered);
+  }
+
+  NavigatorState? _nav;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _nav = Navigator.maybeOf(context);
+  }
+
+  /// Watching stopped in the tab (background, idle, Stop): leave full screen after this frame, as the tree may be tearing down.
   void _ended() {
-    if (widget.session.stopped && widget.session.state.value.phase != ViewerPhase.ended && mounted) {
-      Navigator.of(context).maybePop();
-    }
+    if (!widget.session.stopped || widget.session.state.value.phase == ViewerPhase.ended) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _nav?.maybePop();
+    });
   }
 
   void _scheduleHide() {
@@ -654,6 +682,7 @@ class _ComputerFullScreenState extends State<ComputerFullScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _hide?.cancel();
     _zoom.dispose();
     widget.session.state.removeListener(_ended);
@@ -665,7 +694,11 @@ class _ComputerFullScreenState extends State<ComputerFullScreen> {
     final l = AppLocalizations.of(context);
     return Scaffold(
       backgroundColor: Colors.black,
-      body: GestureDetector(
+      // Any touch here counts as activity for the tab's idle pause.
+      body: Listener(
+        onPointerDown: (_) => widget.onActivity?.call(),
+        onPointerSignal: (_) => widget.onActivity?.call(),
+        child: GestureDetector(
         onTap: () {
           setState(() => _chrome = !_chrome);
           if (_chrome) _scheduleHide();
@@ -680,7 +713,11 @@ class _ComputerFullScreenState extends State<ComputerFullScreen> {
               child: Center(
                 child: ValueListenableBuilder<ViewerState>(
                   valueListenable: widget.session.state,
-                  builder: (_, st, _) => st.frame == null ? const Spinner() : FrameImage(bytes: st.frame!),
+                  builder: (_, st, _) => _covered
+                      ? const SizedBox.shrink()
+                      : st.frame == null
+                          ? const Spinner()
+                          : FrameImage(bytes: st.frame!),
                 ),
               ),
             ),
@@ -722,6 +759,7 @@ class _ComputerFullScreenState extends State<ComputerFullScreen> {
             ),
           ),
         ]),
+        ),
       ),
     );
   }
