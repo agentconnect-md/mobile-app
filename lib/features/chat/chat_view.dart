@@ -66,6 +66,9 @@ class ChatView extends StatefulWidget {
     this.continuationThread = false,
     this.readOnly = false,
     this.connectOnOpen = false,
+    this.roster = const [],
+    this.onRoster,
+    this.byAuthor = false,
     this.draftController,
     this.usage,
     this.onArtifactCards,
@@ -88,6 +91,15 @@ class ChatView extends StatefulWidget {
 
   /// Resolve the grant and relay capability before enabling sends.
   final bool connectOnOpen;
+
+  /// The conversation's agents as known before the chat connects (its `ready` roster wins once it does).
+  final List<String> roster;
+
+  /// Opens the conversation's participants; the roster summary that stands in for run settings calls it.
+  final VoidCallback? onRoster;
+
+  /// Several agents wrote here (a chat thread several agents answered in, too): each message shows its author.
+  final bool byAuthor;
   final bool readOnly;
   final bool continuationThread;
 
@@ -385,6 +397,12 @@ class _ChatViewState extends State<ChatView> {
     }
   }
 
+  /// Several agents answer here: each message shows its author and run settings aren't offered.
+  bool get _multi {
+    final c = _chat;
+    return c != null && c.roster.isNotEmpty ? c.multi : widget.roster.length > 1;
+  }
+
   /// The console commands the toolbar would allow right now.
   List<ControlCommand> _controls() {
     final l = AppLocalizations.of(context);
@@ -393,8 +411,7 @@ class _ChatViewState extends State<ChatView> {
     final out = <ControlCommand>[];
     if (c?.busy == true) out.add(const ControlCommand(ControlName.stop));
     final d = widget.runDefaults;
-    final runtime = d != null && widget.footnote == null && c?.conn != ChatConn.readOnly && app.canWrite &&
-        (c?.participants ?? 0) <= 1;
+    final runtime = d != null && widget.footnote == null && c?.conn != ChatConn.readOnly && app.canWrite && !_multi;
     if (!runtime) return out;
     final run = c?.run;
     final model = run?.model ?? d.model;
@@ -644,7 +661,9 @@ class _ChatViewState extends State<ChatView> {
     final p = context.pal;
     final app = AppScope.of(context);
     final c = _chat;
-    final live = c == null ? const <Entry>[] : entriesFromLive(c.items, app.current?.userName);
+    final multi = _multi;
+    final byAuthor = multi || widget.byAuthor;
+    final live = c == null ? const <Entry>[] : entriesFromLive(c.items, app.current?.userName, byAgent: byAuthor);
     final entries = groupTools([..._storedShown, ...live]);
     _reportCards(entries);
     final status = c == null
@@ -667,7 +686,8 @@ class _ChatViewState extends State<ChatView> {
     final focusing = widget.focusSeq != null && _focused != null;
     final rows = readOnly ? const <CommandRow>[] : commandRows(_text.text, _controls(), _skills ?? const []);
     final suggestion = readOnly || _text.text.isNotEmpty ? null : c?.suggestion;
-    Widget row(Entry e) => EntryView(
+    Agent? agentOf(String id) => app.orgData?.agent(id);
+    Widget row(Entry e, {bool showAuthor = true}) => EntryView(
           key: widget.focusSeq != null && entrySeq(e) == widget.focusSeq
               ? _focusKey
               : e is NewDividerEntry
@@ -679,7 +699,19 @@ class _ChatViewState extends State<ChatView> {
           linkThread: widget.linkThread ?? widget.thread,
           chat: c,
           highlight: _highlight && entrySeq(e) == widget.focusSeq,
+          agentOf: byAuthor ? agentOf : null,
+          showAuthor: showAuthor,
         );
+    // In a multi-agent room a message right after another of the same agent doesn't repeat its author.
+    List<Widget> rowsOf(List<Entry> list) => [
+          for (final (k, e) in list.indexed)
+            row(e,
+                showAuthor: !byAuthor ||
+                    e is! AgentEntry ||
+                    k == 0 ||
+                    list[k - 1] is! AgentEntry ||
+                    (list[k - 1] as AgentEntry).agentId != e.agentId),
+        ];
     return Column(children: [
       Expanded(
         child: TranscriptScroll(
@@ -692,11 +724,11 @@ class _ChatViewState extends State<ChatView> {
           buildAll: focusing && !_highlight && _focusKey.currentContext == null,
           earlier: [
             ?widget.earlier,
-            for (final e in groupTools(widget.older)) row(e),
+            ...rowsOf(groupTools(widget.older)),
           ],
           rows: [
             if (widget.headerSliver != null && live.isEmpty) widget.headerSliver!,
-            for (final e in entries) row(e),
+            ...rowsOf(entries),
             ...widget.trailing,
             // MCP writes the agent asked for here, waiting for the conversation's owner.
             // Asked over REST, so it shows before the chat connects (which waits for a first send).
@@ -716,7 +748,9 @@ class _ChatViewState extends State<ChatView> {
                 turnRunning: c?.busy ?? false,
                 onDecided: _notify,
               ),
-            if (status != null)
+            if (multi && c != null)
+              for (final lane in c.lanes.where((l) => !l.done)) _LaneStatus(lane: lane, agent: agentOf(lane.agentId))
+            else if (status != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(36, 6, 0, 0),
                 child: Row(children: [
@@ -808,7 +842,13 @@ class _ChatViewState extends State<ChatView> {
                       else
                         const SizedBox(width: 6),
                       Expanded(
-                        child: widget.runDefaults != null && widget.footnote == null
+                        child: multi && widget.footnote == null
+                            ? Align(
+                                alignment: Alignment.centerLeft,
+                                child: _RosterSummary(
+                                    count: c != null && c.roster.isNotEmpty ? c.participants : widget.roster.length,
+                                    onTap: widget.onRoster))
+                            : widget.runDefaults != null && widget.footnote == null
                             ? Align(
                                 alignment: Alignment.centerLeft,
                                 child: RunChips(chat: c, defaults: widget.runDefaults!, onOpen: _openRun),
@@ -820,6 +860,8 @@ class _ChatViewState extends State<ChatView> {
                               ),
                       ),
                       // Only when the session says how big its context window is.
+                      // A session's context window: one agent's, so not shown for several.
+                      if (!multi)
                       if ((c?.run?.contextSize ?? widget.usage?.contextSize) case final size?)
                         ContextRing(used: c?.run?.contextUsed ?? widget.usage?.contextUsed, size: size),
                       SendOrStopButton(
@@ -1139,4 +1181,52 @@ class _TrayStrip extends StatelessWidget {
         PendingError.network => l.attachNetwork,
         _ => l.attachFailed,
       };
+}
+
+/// One agent's lane of the running turn: who, and what it is doing.
+class _LaneStatus extends StatelessWidget {
+  const _LaneStatus({required this.lane, required this.agent});
+  final ChatLane lane;
+  final Agent? agent;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    final what = lane.waitingApproval
+        ? l.statusWaitingApproval
+        : lane.statusLine == 'tool'
+            ? l.usingTool(lane.statusTool ?? '')
+            : lane.statusLine == 'thinking'
+                ? l.statusThinking
+                : l.laneWorking;
+    final name = agent?.label ?? shortAgentId(lane.agentId);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(36, 6, 0, 0),
+      child: Row(children: [
+        SizedBox(width: 12, height: 12, child: Spinner(strokeWidth: 1.5, color: p.tertiary)),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text('$name · $what',
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.secondary, fontSize: 13)),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Stands in for run settings in a multi-agent room, where each agent runs its own (design §5.8).
+class _RosterSummary extends StatelessWidget {
+  const _RosterSummary({required this.count, this.onTap});
+  final int count;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final text = Text(AppLocalizations.of(context).agentsCount(count),
+        maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 12, color: p.secondary));
+    if (onTap == null) return Padding(padding: const EdgeInsets.only(left: 4), child: text);
+    return TextButton.icon(onPressed: onTap, icon: Icon(AppIcons.groupOutlined, size: 16), label: text);
+  }
 }
