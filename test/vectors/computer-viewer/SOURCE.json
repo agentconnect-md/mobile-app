@@ -1,7 +1,7 @@
 {
   "repo": "agentconnect-md/agentconnect",
   "path": "packages/protocol/test-vectors/computer-viewer",
-  "commit": "da263b888",
+  "commit": "2a38bdaa2cc34ea65d52bb3dda1c2ee13d1cbc9c",
   "files": {
     "relay-base.json": "ada086b60505650fe7c65f38c9a1495ae572a75762db2ce1428024b086755849",
     "renewal.json": "16cb15e6a6bd73e1bedd867c09f5ad7953959f81d65b9c897a44f6393be728d6"
