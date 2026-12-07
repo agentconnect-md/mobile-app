@@ -238,6 +238,15 @@
   "steered": "Steered",
   "steering": "Steering…",
   "dismiss": "Dismiss",
+  "laneWorking": "Working…",
+  "agentsCount": "{count, plural, =1{1 agent} other{{count} agents}}",
+  "@agentsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "statusThinking": "Thinking…",
   "statusWaitingApproval": "Waiting for your approval",
   "statusConnecting": "Connecting…",

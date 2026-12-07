@@ -40,7 +40,12 @@ List<Entry> threadedEntries(
             postId: root, seq: i.seq, images: i.images, files: i.files, onReplyInThread: reply));
       case ItemKind.agent:
         out.add(AgentEntry(i.text,
-            postId: root, seq: i.seq, images: i.images, files: i.files, onReplyInThread: reply));
+            postId: root,
+            seq: i.seq,
+            images: i.images,
+            files: i.files,
+            onReplyInThread: reply,
+            agentId: i.sender));
       default:
         out.addAll(entriesFromTranscript([i]));
     }

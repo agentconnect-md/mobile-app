@@ -65,8 +65,11 @@ class UserEntry extends Entry {
 
 class AgentEntry extends Entry {
   const AgentEntry(this.text,
-      {this.postId, this.seq, this.images = const [], this.files = const [], this.onReplyInThread});
+      {this.postId, this.seq, this.images = const [], this.files = const [], this.onReplyInThread, this.agentId});
   final String text;
+
+  /// The agent that wrote it (the transcript row's sender, the live stream's agent); null when unknown.
+  final String? agentId;
   final String? postId;
   final int? seq;
   final List<ImageAttachment> images;
@@ -115,8 +118,11 @@ class ReasoningEntry extends Entry {
 }
 
 class ToolEntry extends Entry {
-  const ToolEntry({required this.title, this.status, this.body, this.truncated = false, this.toolCallId});
+  const ToolEntry({required this.title, this.status, this.body, this.truncated = false, this.toolCallId, this.agentId});
   final String title;
+
+  /// The agent that ran it, when known: a group of commands never mixes two agents'.
+  final String? agentId;
   final String? status;
   final String? body;
   final bool truncated;
@@ -207,14 +213,16 @@ List<Entry> entriesFromTranscript(List<TranscriptItem> items) => [
         switch (i.kind) {
           ItemKind.user =>
             UserEntry(i.text, i.senderName, postId: i.postId, seq: i.seq, images: i.images, files: i.files),
-          ItemKind.agent => AgentEntry(i.text, postId: i.postId, seq: i.seq, images: i.images, files: i.files),
+          ItemKind.agent =>
+            AgentEntry(i.text, postId: i.postId, seq: i.seq, images: i.images, files: i.files, agentId: i.sender),
           ItemKind.reasoning => ReasoningEntry(i.text),
           ItemKind.tool => ToolEntry(
               title: i.text,
               status: i.toolStatus,
               body: i.body,
               truncated: i.truncated,
-              toolCallId: i.toolCallId),
+              toolCallId: i.toolCallId,
+              agentId: i.sender),
           ItemKind.other => _savedCard(i),
         },
     ];
@@ -250,14 +258,16 @@ LiveItem? lastTurnMessage(List<LiveItem> live) {
   return null;
 }
 
-List<Entry> entriesFromLive(List<LiveItem> items, String? myName) => [
-      for (final i in items)
+/// The live chat's rows. [byAgent] (a multi-agent room): after each message of the person's, every agent's rows
+/// stay together, agents in the order they first wrote, so streams written side by side don't interleave.
+List<Entry> entriesFromLive(List<LiveItem> items, String? myName, {bool byAgent = false}) => [
+      for (final i in byAgent ? groupLiveByAgent(items) : items)
         switch (i.kind) {
           LiveKind.user => UserEntry(i.text, myName,
               images: i.images, files: i.files, steered: i.steer ? i.steered : null),
-          LiveKind.agent => AgentEntry(i.text, images: i.images, files: i.files),
+          LiveKind.agent => AgentEntry(i.text, images: i.images, files: i.files, agentId: i.agentId),
           LiveKind.thinking => ReasoningEntry(i.text),
-          LiveKind.tool => ToolEntry(title: i.text, status: i.status),
+          LiveKind.tool => ToolEntry(title: i.text, status: i.status, agentId: i.agentId),
           LiveKind.notice => NoticeEntry(i.text),
           LiveKind.permission => LivePermissionEntry(i),
           LiveKind.fill => FillEntry(i),
@@ -266,6 +276,34 @@ List<Entry> entriesFromLive(List<LiveItem> items, String? myName) => [
           LiveKind.unsupported => const UnsupportedEntry(),
         },
     ];
+
+/// [items] with each run between the person's messages ordered by agent, in the order agents first appear;
+/// rows of no agent keep their place at the front of the run.
+List<LiveItem> groupLiveByAgent(List<LiveItem> items) {
+  final out = <LiveItem>[];
+  var run = <LiveItem>[];
+  void flush() {
+    final order = <String?>[];
+    for (final i in run) {
+      if (!order.contains(i.agentId)) order.add(i.agentId);
+    }
+    for (final a in [if (order.contains(null)) null, ...order.whereType<String>()]) {
+      out.addAll(run.where((i) => i.agentId == a));
+    }
+    run = [];
+  }
+
+  for (final i in items) {
+    if (i.kind == LiveKind.user) {
+      flush();
+      out.add(i);
+    } else {
+      run.add(i);
+    }
+  }
+  flush();
+  return out;
+}
 
 List<Entry> groupTools(List<Entry> input) {
   final out = <Entry>[];
@@ -279,7 +317,7 @@ List<Entry> groupTools(List<Entry> input) {
     if (_cardKey(e) case final k? when !identical(lastCard[k], e)) continue;
     if (e is ToolEntry) {
       final last = out.isEmpty ? null : out.last;
-      if (last is _ToolGroupEntry) {
+      if (last is _ToolGroupEntry && last.tools.last.agentId == e.agentId) {
         last.tools.add(e);
       } else {
         out.add(_ToolGroupEntry([e]));
@@ -302,9 +340,18 @@ class EntryView extends StatelessWidget {
       this.sessionId,
       this.linkThread,
       this.chat,
-      this.highlight = false});
+      this.highlight = false,
+      this.agentOf,
+      this.showAuthor = true});
   final Entry entry;
   final Agent? agent;
+
+  /// A multi-agent room: the agent of a message by its id, so each message shows who wrote it. Null keeps
+  /// [agent] for every message.
+  final Agent? Function(String agentId)? agentOf;
+
+  /// Draw the author's avatar and name: false for a message that follows another of the same agent.
+  final bool showAuthor;
   final String? sessionId;
 
   /// The thread these messages are in: their share links name its root.
@@ -338,6 +385,13 @@ class EntryView extends StatelessWidget {
     );
   }
 
+  /// Who wrote a message: by its agent id in a multi-agent room, else the chat's agent.
+  Agent? _author(String? id) {
+    final of = agentOf;
+    if (of == null || id == null) return agent;
+    return of(id);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -347,7 +401,14 @@ class EntryView extends StatelessWidget {
       UserEntry() => _message(context, e.text, e.onReplyInThread,
           _UserBubble(text: e.text, name: e.name, images: e.images, files: e.files, steered: e.steered)),
       AgentEntry() => _message(context, e.text, e.onReplyInThread,
-          _AgentMessage(text: e.text, agent: agent, images: e.images, files: e.files, sessionId: sessionId)),
+          _AgentMessage(
+              text: e.text,
+              agent: _author(e.agentId),
+              fallbackName: e.agentId == null || agentOf == null ? null : shortAgentId(e.agentId!),
+              images: e.images,
+              files: e.files,
+              sessionId: sessionId,
+              showAuthor: showAuthor)),
       ThreadFooterEntry() => ThreadFooter(summary: e.summary, agent: agent, onOpen: e.onOpen),
       HandedEntry() => ThreadLink(icon: AppIcons.subdirectoryArrowRight, text: l.repliedToThread(e.title ?? l.untitled), onOpen: e.onOpen),
       InThreadEntry() => ThreadLink(icon: AppIcons.forumOutlined, text: l.inThread(e.excerpt ?? '…'), onOpen: e.onOpen),
@@ -448,11 +509,24 @@ class SteerTag extends StatelessWidget {
   }
 }
 
+/// An agent id cut short, for an agent the organization's list doesn't name.
+String shortAgentId(String id) => id.length > 8 ? id.substring(0, 8) : id;
+
 class _AgentMessage extends StatelessWidget {
   const _AgentMessage(
-      {required this.text, required this.agent, this.images = const [], this.files = const [], this.sessionId});
+      {required this.text,
+      required this.agent,
+      this.fallbackName,
+      this.images = const [],
+      this.files = const [],
+      this.sessionId,
+      this.showAuthor = true});
   final String text;
   final Agent? agent;
+
+  /// The name shown when [agent] is unknown.
+  final String? fallbackName;
+  final bool showAuthor;
   final List<ImageAttachment> images;
   final List<MarkedFile> files;
 
@@ -465,16 +539,21 @@ class _AgentMessage extends StatelessWidget {
     // A publication ends in an artifact marker: the text before it is the caption, the marker a card.
     final published = parseArtifactMarker(text);
     final caption = published == null ? text : published.caption.trimRight();
+    final name = a?.label ?? fallbackName ?? '';
     return Padding(
-      padding: const EdgeInsets.only(top: 6, bottom: 4),
+      padding: EdgeInsets.only(top: showAuthor ? 6 : 0, bottom: 4),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        AgentAvatar(iconUrl: a?.iconUrl, runtime: a?.runtime, name: a?.label ?? '', size: 26, showDot: false),
+        if (showAuthor)
+          AgentAvatar(iconUrl: a?.iconUrl, runtime: a?.runtime, name: name, size: 26, showDot: false)
+        else
+          const SizedBox(width: 26),
         const SizedBox(width: 10),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(a?.label ?? '',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.agentName)),
-            const SizedBox(height: 4),
+            if (showAuthor) ...[
+              Text(name, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.agentName)),
+              const SizedBox(height: 4),
+            ],
             if (caption.isNotEmpty)
               ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: bubbleWidth(context, 0.78)),

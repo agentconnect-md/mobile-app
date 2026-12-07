@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/api/approvals.dart';
+import '../../core/approvals_controller.dart';
 import '../../core/api/models.dart';
 import '../../core/artifacts/cache.dart';
 import '../../core/auth/app_state.dart';
@@ -306,6 +308,16 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     super.dispose();
   }
 
+  /// Approvals waiting in this conversation: every member session's, the oldest first (design §5.7).
+  List<Approval> _pendingHere(ApprovalsController? approvals) {
+    if (approvals == null) return const [];
+    final ids = {for (final x in widget.conversation.sessions) x.sessionId, _session.sessionId};
+    final out = [for (final id in ids) ...approvals.forSession(id)];
+    final never = DateTime.fromMillisecondsSinceEpoch(0);
+    out.sort((a, b) => (a.createdAt ?? never).compareTo(b.createdAt ?? never));
+    return out;
+  }
+
   Set<String> get _agentIds => widget.conversation.sessions.map((s) => s.agentId).toSet();
 
   Future<void> _load({bool silent = false}) async {
@@ -499,6 +511,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           // Only the session the link names: not another agent's in the switcher.
           fillRequestId: s.sessionId == widget.conversation.primary.sessionId ? widget.fillRequestId : null,
           conversationId: s.webchatConversationId,
+          // A webchat conversation's members are its roster until the chat connects and `ready` says.
+          roster: s.isWebchat ? _agentIds.toList() : const [],
+          byAuthor: _agentIds.length > 1,
           usage: s.usage,
           model: agent?.model ?? s.model,
           onTurnDone: () {
@@ -525,7 +540,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                       child: Text(_loadingOlder ? l.loadingShort : l.loadEarlier)))
               : null,
           trailing: [
-            for (final a in approvals?.forSession(s.sessionId) ?? const [])
+            for (final a in _pendingHere(approvals))
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: ApprovalCard(key: ValueKey(a.id), approval: a, controller: approvals!),
@@ -586,7 +601,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                 _loadInfo();
                 _publish();
               },
-              approvals: approvals?.forSession(s.sessionId) ?? const [],
+              approvals: _pendingHere(approvals),
               controller: approvals,
               onDetails: _details,
               onShare: canShare ? () => _share(title) : null,
