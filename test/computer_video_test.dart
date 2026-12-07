@@ -43,12 +43,24 @@ class _Rig {
   /// How long `rtc/answer` takes.
   Duration answerDelay = Duration.zero;
 
+  /// The desktop's Chrome; null for a desktop without the Browser view.
+  Map<String, dynamic>? browser;
+
+  /// Holds the next `browser/frame` answer until completed (one use).
+  Completer<void>? holdBrowserFrame;
+
   Future<ViewerResponse> get(Uri url, String token) async {
     gets.add(url.path.split('/view/api/').last);
+    if (url.path.endsWith('/browser/frame')) {
+      final hold = holdBrowserFrame;
+      holdBrowserFrame = null;
+      if (hold != null) await hold.future;
+      return ViewerResponse(200, Uint8List.fromList([9, 9, 9]));
+    }
     if (url.path.endsWith('/status')) {
       return _json(200, {'mode': 'view', 'inControl': false, 'status': 'busy', 'paused': null, 'lease': null, 'webrtc': webrtc});
     }
-    if (url.path.endsWith('/browser')) return _json(404, {'error': 'not found'});
+    if (url.path.endsWith('/browser')) return browser == null ? _json(404, {'error': 'not found'}) : _json(200, browser!);
     return ViewerResponse(200, Uint8List.fromList(List.filled(1000, 1)));
   }
 
@@ -87,9 +99,14 @@ class _Rig {
   }
 
   ComputerViewerSession session(
-          {bool video = true, Future<ViewerGrant> Function()? grant, ViewerGrant? fixed, DateTime Function()? now}) =>
+          {bool video = true,
+          Future<ViewerGrant> Function()? grant,
+          ViewerGrant? fixed,
+          DateTime Function()? now,
+          ViewerSurface surface = ViewerSurface.desktop}) =>
       ComputerViewerSession(
         now: now,
+        surface: surface,
         grant: grant ??
             () async =>
                 fixed ??
@@ -387,6 +404,52 @@ void main() {
         expect(rig.peers.first.closed, isTrue);
         expect(s.state.value.notes.first, contains('no connection within 6 s'));
         expect(s.state.value.media, MediaPath.turn);
+        s.dispose();
+      });
+    });
+
+    test('a pull still out when the Browser view goes live cannot overwrite a pushed frame', () {
+      fakeAsync((async) {
+        final rig = _Rig(connectOn: {});
+        // The Browser view with a front tab, polled while no peer is live.
+        rig.webrtc = {'unavailable': null, 'stun': false, 'turn': false};
+        rig.browser = {
+          'available': true,
+          'running': true,
+          'pages': [
+            {'id': 'p1', 'title': 'Docs', 'url': 'https://docs.example.test/'}
+          ],
+          'frontPageId': 'p1',
+          'dialog': null
+        };
+        final s = rig.session(video: false, surface: ViewerSurface.browser);
+        s.start();
+        async.elapse(const Duration(milliseconds: 50));
+        // A pull goes out and hangs; meanwhile video comes on and the peer connects and pushes a frame.
+        final hold = Completer<void>();
+        rig.holdBrowserFrame = hold;
+        async.elapse(const Duration(seconds: 2));
+        expect(rig.holdBrowserFrame, isNull, reason: 'the pull is out');
+        rig.connectOn = {'direct'};
+        s.video = true;
+        async.elapse(const Duration(milliseconds: 50));
+        expect(s.state.value.media, MediaPath.direct);
+        final channel = FakeChannel();
+        rig.peers.last.channels_.add(channel);
+        async.elapse(Duration.zero);
+        final b = ByteData(15)
+          ..setUint32(0, 0x41434246)
+          ..setUint32(4, 1)
+          ..setUint16(8, 0)
+          ..setUint16(10, 1);
+        final packet = b.buffer.asUint8List()..setRange(12, 15, [1, 2, 3]);
+        channel.push(ViewerChannelMessage.binary(packet));
+        async.elapse(Duration.zero);
+        expect(s.state.value.frame, [1, 2, 3]);
+        // The old pull lands late: the pushed frame stays.
+        hold.complete();
+        async.elapse(const Duration(milliseconds: 50));
+        expect(s.state.value.frame, [1, 2, 3]);
         s.dispose();
       });
     });

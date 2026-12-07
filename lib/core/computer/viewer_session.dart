@@ -901,6 +901,8 @@ class ComputerViewerSession {
     try {
       final res = await api(surface == ViewerSurface.browser ? 'browser/frame' : 'frame');
       if (_stopped || surface != _surface) return;
+      // A live peer took over while this pull was out: its frames are newer, so this one is dropped.
+      if (state.value.media != null && _mediaSurface == surface) return;
       if (res.status == 200 && res.body.isNotEmpty) {
         final at = _now();
         _samples.add((at, res.body.length));
