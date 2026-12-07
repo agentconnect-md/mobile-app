@@ -55,6 +55,17 @@ class _PageApi extends FakeArtifactApi {
     if (m != null && method == 'PATCH') {
       final row = rows.firstWhere((r) => r['id'] == m.group(1));
       final b = body! as Map;
+      rows = [
+        for (final r in rows)
+          if (r['id'] != row['id'])
+            r
+          else
+            {
+              ...r,
+              'title': b['title'] ?? r['title'],
+              if (b['audience'] != null) 'audience': {'visibility': b['audience']},
+            },
+      ];
       return {
         ...artifactJson(),
         'id': row['id'],
@@ -314,6 +325,67 @@ void main() {
       expect(api.calls.where((c) => c.path == '/orgs/org/artifacts'), hasLength(2));
       expect(find.text('Recent artifacts'), findsOneWidget);
       expect(find.text('Fresh report'), findsOneWidget);
+    });
+
+    testWidgets('a rename or delete on the Artifacts page shows on Home without a refresh', (tester) async {
+      tester.view.physicalSize = const Size(375, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final api = _PageApi();
+      await tester.pumpWidget(wrapArtifactApp(_App(api), HomeScreen(onTab: (_) {})));
+      Future<void> settle() async {
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      await settle();
+      expect(find.text('Launch notes'), findsOneWidget);
+      expect(find.text('Ops runbook'), findsNothing);
+      await tester.tap(find.descendant(
+          of: find.ancestor(of: find.text('Recent artifacts'), matching: find.byType(Row)).first,
+          matching: find.text('All')));
+      await settle();
+      final page = find.byType(ArtifactsPage);
+      await tester.tap(find.byTooltip('Actions for “Launch notes”'));
+      await settle();
+      await tester.tap(find.text('Rename'));
+      await settle();
+      await tester.enterText(find.byType(TextField), 'Launch notes v2');
+      await tester.tap(find.widgetWithText(TextButton, 'Rename'));
+      await settle();
+      await tester.tap(find.byTooltip('Actions for “Q4 sales dashboard”'));
+      await settle();
+      await tester.tap(find.text('Delete'));
+      await settle();
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await settle();
+      tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+      await settle();
+      expect(page, findsNothing);
+      expect(find.text('Launch notes v2'), findsOneWidget);
+      expect(find.text('Launch notes'), findsNothing);
+      expect(find.text('Q4 sales dashboard'), findsNothing);
+      expect(find.text('Ops runbook'), findsOneWidget, reason: 'the next artifact takes the deleted one\'s place');
+    });
+
+    testWidgets('a fork made elsewhere shows first on Home', (tester) async {
+      final api = _PageApi();
+      tester.view.physicalSize = const Size(375, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(wrapArtifactApp(_App(api), HomeScreen(onTab: (_) {})));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      final fork = rowJson('a-5', 'Fork of the dashboard');
+      api.rows = [fork, ...api.rows];
+      ArtifactCache.changed('a-5', Artifact.fromJson(fork));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.text('Fork of the dashboard'), findsOneWidget);
+      expect(find.text('Logo'), findsNothing);
     });
 
     testWidgets('a deployment without artifacts shows no section', (tester) async {

@@ -164,7 +164,7 @@ class ArtifactCache extends ChangeNotifier {
 
   static final _changes = StreamController<ArtifactChange>.broadcast(sync: true);
 
-  /// Changes made in the app (rename, audience, delete), for lists that hold their own rows.
+  /// Changes made in the app (rename, audience, delete, a new fork), for lists that hold their own rows.
   static Stream<ArtifactChange> get changes => _changes.stream;
 
   /// A change made here ([a] null: deleted): every kept cache that read the artifact follows it, and [changes] says so.

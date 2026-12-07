@@ -427,18 +427,38 @@ class RecentArtifacts extends StatefulWidget {
 
 class _RecentArtifactsState extends State<RecentArtifacts> {
   List<Artifact>? _rows;
+  int _generation = 0;
+  StreamSubscription<ArtifactChange>? _changes;
 
   @override
   void initState() {
     super.initState();
     widget.refresh?._loaders.add(_load);
+    // A rename, audience change, delete or fork made on the Artifacts page or in a viewer: the row follows at once,
+    // then the section is read again (a deleted row's place is taken by the next one, a fork shows first).
+    _changes = ArtifactCache.changes.listen(_changed);
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
   @override
   void dispose() {
+    _changes?.cancel();
     widget.refresh?._loaders.remove(_load);
     super.dispose();
+  }
+
+  void _changed(ArtifactChange c) {
+    if (!mounted) return;
+    final rows = _rows;
+    final i = rows?.indexWhere((r) => r.id == c.artifactId) ?? -1;
+    if (rows != null && i >= 0) {
+      final a = c.artifact;
+      setState(() => _rows = [
+            for (final (j, r) in rows.indexed)
+              if (j != i) r else if (a != null) a.keeping(r),
+          ]);
+    }
+    unawaited(_load());
   }
 
   Future<void> _load() async {
@@ -446,9 +466,10 @@ class _RecentArtifactsState extends State<RecentArtifacts> {
     final app = AppScope.read(context);
     final org = app.current?.orgId;
     if (org == null) return;
+    final gen = ++_generation;
     try {
       final page = await app.client.artifacts(org, limit: 3);
-      if (mounted) setState(() => _rows = page.artifacts.take(3).toList());
+      if (mounted && gen == _generation) setState(() => _rows = page.artifacts.take(3).toList());
     } catch (_) {
       // Home stays as it was; the Artifacts page says what went wrong.
     }
