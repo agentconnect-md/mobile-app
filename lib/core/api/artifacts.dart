@@ -326,7 +326,11 @@ class Artifact {
     this.listedKind,
     this.sharedAny = false,
     this.sharedPublic = false,
+    this.json,
   });
+
+  /// The body it was read from, which the saved copy of a revision keeps (mobile-artifacts.md phase 4).
+  final Map<String, dynamic>? json;
   final String id;
   final String title;
   final int latestRevision;
@@ -386,6 +390,7 @@ class Artifact {
       listedKind: listedKind ?? old.listedKind,
       sharedAny: row ? sharedAny : old.sharedAny,
       sharedPublic: row ? sharedPublic : old.sharedPublic,
+      json: json,
     );
   }
 
@@ -421,6 +426,7 @@ class Artifact {
           : null,
       sharedAny: asMap(m['shared'])['any'] == true,
       sharedPublic: asMap(m['shared'])['public'] == true,
+      json: m,
     );
   }
 }
@@ -488,7 +494,16 @@ class ArtifactFilters {
 
 /// `GET /artifacts/:id/revisions/:n`: one ready revision with its manifest.
 class ArtifactRevision {
-  const ArtifactRevision({required this.summary, required this.latestRevision, required this.files, this.manifest});
+  const ArtifactRevision({
+    required this.summary,
+    required this.latestRevision,
+    required this.files,
+    this.manifest,
+    this.json,
+  });
+
+  /// The body it was read from, which the saved copy keeps.
+  final Map<String, dynamic>? json;
   final ArtifactRevisionSummary summary;
   final int latestRevision;
   final List<ArtifactFile> files;
@@ -523,6 +538,7 @@ class ArtifactRevision {
       latestRevision: _int(m['latestRevision']),
       files: asList(manifest['files']).map(ArtifactFile.fromJson).whereType<ArtifactFile>().toList(),
       manifest: m['manifest'] is Map ? manifest : null,
+      json: m,
     );
   }
 }

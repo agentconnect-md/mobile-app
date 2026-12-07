@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/artifacts/cellular.dart';
+import '../../core/artifacts/revision_cache.dart';
 import '../../core/auth/account.dart';
 import '../../core/auth/app_state.dart';
 import '../../l10n/app_localizations.dart';
@@ -9,6 +10,7 @@ import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../../core/auth/native.dart';
 import '../developer/developer_menu.dart';
+import '../files/file_kind.dart' show formatBytes;
 import '../signin/signin_screen.dart';
 import 'org_switcher.dart';
 import '../../ui/icons.dart';
@@ -93,6 +95,7 @@ class SettingsScreen extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
             child: Text(l.settingsAskOnCellularFooter, style: TextStyle(color: p.secondary, fontSize: 13)),
           ),
+          const SavedArtifactsRow(),
           // Packages for testers only (xcconfig `AC_DEBUG_MENU`).
           if (app.debugMenu) ...[
             SectionLabel(l.developer),
@@ -346,4 +349,70 @@ class _CellularAskSwitchState extends State<_CellularAskSwitch> {
       ),
     ),
   );
+}
+
+/// How much the saved artifact revisions take, with Clear; nothing where the app has no cache.
+class SavedArtifactsRow extends StatefulWidget {
+  const SavedArtifactsRow({super.key});
+  @override
+  State<SavedArtifactsRow> createState() => _SavedArtifactsRowState();
+}
+
+class _SavedArtifactsRowState extends State<SavedArtifactsRow> {
+  ArtifactRevisionCache? _cache;
+  int? _bytes;
+  bool _clearing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final c = await ArtifactRevisionCache.instance();
+    final bytes = await c?.size();
+    if (mounted) {
+      setState(() {
+        _cache = c;
+        _bytes = bytes;
+      });
+    }
+  }
+
+  Future<void> _clear() async {
+    setState(() => _clearing = true);
+    try {
+      await _cache?.clear();
+    } catch (_) {}
+    _clearing = false;
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    final bytes = _bytes;
+    if (_cache == null || bytes == null) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SizedBox(height: 16),
+      AppCard(
+        padding: EdgeInsets.zero,
+        child: ListTile(
+          title: Text(l.settingsSavedArtifacts),
+          subtitle: Text(formatBytes(bytes), style: TextStyle(color: p.secondary)),
+          trailing: TextButton(
+            onPressed: bytes == 0 || _clearing ? null : _clear,
+            child: Text(l.settingsSavedArtifactsClear),
+          ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+        child: Text(l.settingsSavedArtifactsFooter(formatBytes(artifactCacheCapBytes)),
+            style: TextStyle(color: p.secondary, fontSize: 13)),
+      ),
+    ]);
+  }
 }

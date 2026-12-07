@@ -225,6 +225,16 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   (`connectivity_plus`); Settings → Artifacts → "Ask before large files on cellular" turns that off. Console artifact links (tapped in a message or Markdown, or opened as a link) open the viewer when that
   organization is signed in here, switching to it as a notification does; otherwise the browser. Code:
   `lib/core/api/artifacts.dart`, `lib/core/artifacts/`, `lib/features/artifacts/`.
+- **Saved revisions and offline** (`mobile-artifacts.md` phase 4; `lib/core/artifacts/revision_cache.dart`): a revision
+  a member opens keeps its `GET /artifacts/{id}` and revision reads, and the files read whole (text, Markdown, SVG
+  and CSV up to 8 MiB, images and PDFs up to 32 MiB, which then open from the saved file), in
+  `<cache directory>/artifacts`, keyed by account, artifact, revision and path, checked against the manifest's sha256
+  before use. Share-link views are never saved. Least recently used revisions go past 200 MB; Settings → Artifacts →
+  Saved artifacts shows the size with Clear. The folder is out of backups (iOS: file protection
+  `completeUnlessOpen`); signing out of an organization deletes its revisions, the last sign-out all of them. When a
+  read fails for want of a connection, the viewer shows the saved revision (the asked one, else the newest saved)
+  under "Offline — showing a saved copy." with Try again; Markdown, images, SVG, code, CSV and PDF open, while pages
+  and Office files say they need a connection.
 - **Sharing artifacts** (`mobile-artifacts.md` §5.1, phase 2; artifacts.md §6.3, §8.3): the viewer's More and a card's
   long press offer **Share** with write access (a view-only sign-in gets none, and More says why with the app's
   view-only notice). The share sheet gives the artifact's latest revision link while the newest revision shows, else

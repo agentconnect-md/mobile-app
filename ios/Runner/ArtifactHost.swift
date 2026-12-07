@@ -64,6 +64,12 @@ final class ArtifactHost: NSObject, FlutterPlugin, QLPreviewControllerDataSource
       WKWebsiteDataStore.default().removeData(
         ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast
       ) { result(nil) }
+    case "protectCache":
+      guard let path = args["path"] as? String else {
+        result(false)
+        return
+      }
+      result(Self.protectCache(URL(fileURLWithPath: path, isDirectory: true)))
     case "quickLook":
       guard let path = args["path"] as? String else {
         result(false)
@@ -72,6 +78,21 @@ final class ArtifactHost: NSObject, FlutterPlugin, QLPreviewControllerDataSource
       quickLook(URL(fileURLWithPath: path), result: result)
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+
+  /// The saved artifacts folder: out of backups, and encrypted while the device is locked except files open then.
+  private static func protectCache(_ dir: URL) -> Bool {
+    var url = dir
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    do {
+      try url.setResourceValues(values)
+      try FileManager.default.setAttributes(
+        [.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: dir.path)
+      return true
+    } catch {
+      return false
     }
   }
 

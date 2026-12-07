@@ -6,6 +6,7 @@ import '../../core/api/api_client.dart';
 import '../../core/api/artifacts.dart';
 import '../../core/artifacts/cache.dart';
 import '../../core/artifacts/files.dart';
+import '../../core/artifacts/revision_cache.dart';
 import '../../core/auth/app_state.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/adaptive.dart';
@@ -82,6 +83,14 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
   Future<ArtifactRevision>? _revision;
   ArtifactFiles? _files;
 
+  /// Where the open account's revisions are saved; null without a cache.
+  ({ArtifactRevisionCache cache, String owner})? _saved;
+  Future<void>? _savedReady;
+
+  /// The saved copy shown because the artifact couldn't be read online.
+  SavedArtifact? _offline;
+  bool _lookingOffline = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -90,6 +99,11 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     final org = app.current?.orgId;
     if (org == null) return;
     _cache = ArtifactCache.of(app.client, org, widget.sessionId)..addListener(_changed);
+    final account = app.current!;
+    final owner = ArtifactRevisionCache.ownerOf(apiBase: account.apiBase, orgId: account.orgId, userId: account.userId);
+    _savedReady = ArtifactRevisionCache.instance().then((c) {
+      if (c != null) _saved = (cache: c, owner: owner);
+    });
     _enabled = ArtifactsAvailability.known(app.client.apiBase);
     if (_enabled == true) {
       _cache!.refresh(widget.artifactId);
@@ -97,8 +111,10 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     } else if (_enabled == null) {
       ArtifactsAvailability.of(app.client).then((v) {
         if (!mounted) return;
-        setState(() => _enabled = v);
-        if (v) _cache!.refresh(widget.artifactId);
+        // A failed ask isn't remembered: the read below fails as well when offline, and a saved copy stands in.
+        final unknown = !v && ArtifactsAvailability.known(app.client.apiBase) == null;
+        setState(() => _enabled = v || unknown);
+        if (v || unknown) _cache!.refresh(widget.artifactId);
       });
     }
   }
@@ -115,8 +131,61 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
 
   void _changed() {
     if (!mounted) return;
+    final l = _lookup;
+    if (_offline == null && l.artifact == null && l.state == ArtifactLookupState.failed && l.network) {
+      unawaited(_openSaved());
+    }
     _sync();
     setState(() {});
+  }
+
+  /// Shows the saved copy of [revision] (else the asked or shown one, else the newest saved) when there is one.
+  Future<void> _openSaved([int? revision]) async {
+    if (_lookingOffline) return;
+    _lookingOffline = true;
+    try {
+      await _savedReady;
+      final s = _saved;
+      final found = s == null
+          ? null
+          : await s.cache.read(s.owner, widget.artifactId, revision: revision ?? _shown ?? widget.revision);
+      if (!mounted || found == null) return;
+      final app = AppScope.read(context);
+      final n = found.revision.summary.number;
+      setState(() {
+        _offline = found;
+        _shown = n;
+        _missing = null;
+        _updatedTo = null;
+        _noticeDismissed = false;
+        _files?.dispose();
+        _files = ArtifactFiles(
+          client: app.client,
+          orgId: app.current!.orgId,
+          artifactId: widget.artifactId,
+          revision: n,
+          saved: s,
+          offline: true,
+        )..manifest(found.revision.files);
+        _revision = Future.value(found.revision);
+      });
+    } finally {
+      _lookingOffline = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  /// Leaves the saved copy and reads the artifact again.
+  void _retryOnline() {
+    setState(() {
+      _offline = null;
+      _shown = null;
+      _files?.dispose();
+      _files = null;
+      _revision = null;
+    });
+    _cache?.refresh(widget.artifactId);
+    _sync();
   }
 
   /// Picks the revision to show once the artifact is read, and follows a newer one while showing the latest.
@@ -141,15 +210,43 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     final org = app.current!.orgId;
     _shown = n;
     _files?.dispose();
+    _offline = null;
     final files = _files = ArtifactFiles(client: app.client, orgId: org, artifactId: widget.artifactId, revision: n);
-    _revision = app.client.artifactRevision(org, widget.artifactId, n).then((r) {
+    _revision = _savedReady!.then((_) {
+      files.saved = _saved;
+      return app.client.artifactRevision(org, widget.artifactId, n);
+    }).then((r) {
       files.manifest(r.files);
+      _keep(r);
       return r;
+    }, onError: (Object e, StackTrace st) async {
+      // Offline: this revision's saved copy, when there is one.
+      final s = _saved;
+      final found = e is NetworkException && s != null ? await s.cache.read(s.owner, widget.artifactId, revision: n) : null;
+      if (found == null || found.revision.summary.number != n) Error.throwWithStackTrace(e, st);
+      files
+        ..offline = true
+        ..manifest(found.revision.files);
+      if (mounted && identical(_files, files)) setState(() => _offline = found);
+      return found.revision;
     });
+  }
+
+  /// Saves what the artifact and revision reads answered, for reading this revision offline.
+  void _keep(ArtifactRevision r) {
+    final s = _saved;
+    final a = _lookup.artifact?.json;
+    final rev = r.json;
+    if (s == null || a == null || rev == null) return;
+    unawaited(s.cache.putMeta(s.owner, a, rev).catchError((_) {}));
   }
 
   void _pick(int n, Artifact a) {
     if (n == _shown) return;
+    if (_offline != null) {
+      unawaited(_openSaved(n));
+      return;
+    }
     setState(() {
       _follow = n == (a.newest?.number ?? a.latestRevision);
       _missing = null;
@@ -160,7 +257,9 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
 
   Future<void> _revisionMenu(Artifact a) async {
     final l = AppLocalizations.of(context);
-    final revs = a.revisions ?? [?a.latest];
+    final saved = _offline?.saved;
+    // Offline, only the saved revisions open.
+    final revs = (a.revisions ?? [?a.latest]).where((r) => saved == null || saved.contains(r.number)).toList();
     final pick = await showActionMenu<int>(context, cancel: l.cancel, actions: [
       for (final r in revs)
         MenuAction(
@@ -247,7 +346,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     final l = AppLocalizations.of(context);
     final p = context.pal;
     final lookup = _lookup;
-    final a = lookup.artifact;
+    final a = lookup.artifact ?? _offline?.artifact;
     final rev = _shown == null ? null : a?.revision(_shown!);
     final title = a?.title ?? widget.title ?? '';
     final info = a == null
@@ -336,6 +435,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
 
   /// The notice bar: an aged-out asked revision, following a new one, or an older one with a newer available.
   Widget? _notice(BuildContext context, AppLocalizations l, Artifact a) {
+    if (_offline != null) return ArtifactNotice(text: l.artifactOfflineNote, action: l.tryAgain, onAction: _retryOnline);
     if (_noticeDismissed || _shown == null) return null;
     final newest = a.newest?.number ?? a.latestRevision;
     final String text;
@@ -361,13 +461,15 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
   }
 
   Widget _body(BuildContext context, AppLocalizations l, ArtifactLookup lookup) {
-    if (_enabled == false || lookup.state == ArtifactLookupState.notEnabled) {
+    final offline = _offline != null;
+    if (!offline && (_enabled == false || lookup.state == ArtifactLookupState.notEnabled)) {
       return StateView(icon: AppIcons.block, title: l.artifactNotEnabledTitle, body: l.artifactNotEnabledBody);
     }
-    if (lookup.state == ArtifactLookupState.unavailable) {
+    if (!offline && lookup.state == ArtifactLookupState.unavailable) {
       return StateView(icon: AppIcons.visibilityOffOutlined, title: l.artifactUnavailableTitle, body: l.artifactUnavailableBody);
     }
-    if (lookup.artifact == null && lookup.state == ArtifactLookupState.failed) {
+    if (!offline && _lookingOffline) return const Center(child: Spinner());
+    if (!offline && lookup.artifact == null && lookup.state == ArtifactLookupState.failed) {
       return StateView(
         icon: AppIcons.cloudOff,
         title: l.artifactLoadFailed,
@@ -408,7 +510,8 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
           onSystemPreview: isApple && officeFormat(rev.entryFile?.mediaType ?? '', rev.entry) != null
               ? () => openArtifactInSystemPreview(context, files, title: _lookup.artifact?.title)
               : null,
-          title: _lookup.artifact?.title ?? widget.title ?? '',
+          title: _lookup.artifact?.title ?? _offline?.artifact.title ?? widget.title ?? '',
+          onRetry: _offline != null ? _retryOnline : null,
         );
       },
     );

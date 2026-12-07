@@ -50,6 +50,16 @@ final class ArtifactHost: NSObject, FlutterPlugin, NSWindowDelegate {
       WKWebsiteDataStore.default().removeData(
         ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast
       ) { result(nil) }
+    case "protectCache":
+      // Out of Time Machine backups; the Mac has no per-file protection classes.
+      guard let path = args["path"] as? String else {
+        result(false)
+        return
+      }
+      var url = URL(fileURLWithPath: path, isDirectory: true)
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      result((try? url.setResourceValues(values)) != nil)
     case "quickLook":
       guard let path = args["path"] as? String else {
         result(false)
