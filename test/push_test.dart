@@ -12,6 +12,7 @@ import 'package:agentconnect/core/auth/token_store.dart';
 import 'package:agentconnect/core/desktop/attention.dart';
 import 'package:agentconnect/core/desktop/presence.dart';
 import 'package:agentconnect/core/org_data.dart';
+import 'package:agentconnect/core/push/fallback.dart';
 import 'package:agentconnect/core/push/push.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -140,6 +141,18 @@ void main() {
       expect(PushDevice.from({'provider': 'fcm', 'platform': 'android', 'appId': 'x', 'token': ' '}), isNull);
     });
 
+    test('the device\'s preferences go along as events; defaults when never chosen', () {
+      const e = PushEvents(replies: false, approvals: true, allApprovals: true);
+      expect(_device.body(events: e)['events'], {'replies': false, 'approvals': true, 'allApprovals': true});
+      expect(_device.body().containsKey('events'), isFalse);
+      // No `requests` yet (Phase 3): the server keeps its own.
+      expect(e.toJson().containsKey('requests'), isFalse);
+      expect(PushEvents.fromJson(null), const PushEvents());
+      expect(const PushEvents().toJson(), {'replies': true, 'approvals': true, 'allApprovals': false});
+      expect(PushEvents.fromJson({'replies': false, 'approvals': 'x'}), const PushEvents(replies: false));
+      expect(PushEvents.fromJson(e.toJson()), e);
+    });
+
     test('delivery: on (or the mode name direct) pushes; anything else does not', () {
       expect(deliveryOf({'delivery': 'on'}), PushDelivery.on);
       expect(deliveryOf({'delivery': 'direct'}), PushDelivery.on);
@@ -218,6 +231,13 @@ void main() {
         }
       })!;
       expect((t.kind, t.id, t.orgId), ('conversation', 's-9', 'org-2'));
+    });
+
+    test('a confirm opens its conversation as an approval does', () {
+      final t = OpenTarget.from({
+        'push': {'v': '1', 'kind': 'confirm', 'orgId': 'org-2', 'target': '{"kind":"conversation","id":"s-7"}'}
+      })!;
+      expect((t.kind, t.id, t.orgId), ('conversation', 's-7', 'org-2'));
     });
 
     test('an APNs push: the `ac` object as sent, target as an object and v a number', () {
@@ -312,6 +332,13 @@ void main() {
       expect(server.requests.last.path, '/v1/orgs/org-1/me/push-devices/$id1');
       expect(server.requests.last.body!['token'], 't2');
       again.dispose();
+    });
+
+    test('the events given are sent with every PUT', () async {
+      const e = PushEvents(approvals: false);
+      await push.register([a1, a2], _device, events: e);
+      final puts = server.requests.where((r) => r.method == 'PUT').toList();
+      expect(puts.map((r) => r.body!['events']), everyElement({'replies': true, 'approvals': false, 'allApprovals': false}));
     });
 
     test('delivery off, or a server without the routes: local notifications stay', () async {
@@ -446,6 +473,35 @@ void main() {
         p.dispose();
         org.dispose();
       }
+    });
+
+    test('a kind turned off in Settings is not posted locally either', () async {
+      for (final replies in [true, false]) {
+        calls.clear();
+        final org = _Lists([_chat('s1')]);
+        final p = Presence(alertsOn: () => true, events: () => PushEvents(replies: replies))..attach(org, null);
+        org.set([_chat('s1', unread: true)]);
+        await Future<void>.delayed(Duration.zero);
+        expect(calls.where((c) => c.method == 'notify'), replies ? hasLength(1) : isEmpty, reason: 'replies: $replies');
+        p.dispose();
+        org.dispose();
+      }
+      const noApprovals = PushEvents(approvals: false);
+      expect(wantsNotice(noApprovals, NoticeKind.approval), isFalse);
+      expect(wantsNotice(noApprovals, NoticeKind.waiting), isFalse);
+      expect(wantsNotice(noApprovals, NoticeKind.finished), isTrue);
+      expect(wantsNotice(const PushEvents(replies: false), NoticeKind.finished), isFalse);
+      // Never pushed, so never switched off.
+      expect(wantsNotice(const PushEvents(replies: false, approvals: false), NoticeKind.agentOffline), isTrue);
+    });
+
+    test('a background check posts only the kinds wanted', () async {
+      final posted = <NoticeKind>[];
+      Future<void> post(Notice n, String orgId, int badge) async => posted.add(n.kind);
+      final gated = wantedPollPost(const PushEvents(approvals: false), post);
+      await gated(const Notice(kind: NoticeKind.approval, agentName: 'bot', sessionId: 's'), 'o', 1);
+      await gated(const Notice(kind: NoticeKind.finished, agentName: 'bot', sessionId: 's'), 'o', 1);
+      expect(posted, [NoticeKind.finished]);
     });
 
     test('agent offline stays local; the rest is the push\'s', () {

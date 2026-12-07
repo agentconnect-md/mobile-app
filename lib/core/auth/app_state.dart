@@ -134,6 +134,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// Server push registrations of every account (see `core/push`).
   PushClient? push;
 
+  /// The notification kinds wanted on this device, for every account (Settings > Notifications).
+  PushEvents pushEvents = const PushEvents();
+
   /// This build can receive server push (Android with Firebase set up and
   /// Google Play services; iOS). False on the Mac.
   bool pushSupported = false;
@@ -253,6 +256,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       alertsOn: () => notificationsAllowed,
       menuBar: isMacOS,
       pushDirect: () => push?.direct(current?.id) ?? false,
+      events: () => pushEvents,
       localBadgeChanged: (_) => _scheduleAttention(),
       alreadyNotified: _polledAlready,
       seen: _polledSeen,
@@ -262,6 +266,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (isMacOS) Native.windowFront.addListener(_windowFront);
     try {
       await store.dropLegacyAlerts();
+      pushEvents = await store.pushEvents();
       notificationStatus = await Native.notificationStatus();
       recentScope = await store.recentScope() == RecentScope.all.name ? RecentScope.all : RecentScope.mine;
       themeMode = ThemeMode.values.asNameMap()[await store.themeMode()] ?? ThemeMode.system;
@@ -425,12 +430,27 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final live = _liveAccounts.map((a) => a.id).toSet();
     // Notifications may have been blocked while the token was fetched or
     // a PUT was answered: register then stops and takes back what it did.
-    await p.register((only ?? accounts).where((a) => live.contains(a.id)), device, wanted: () => notificationsAllowed);
+    await p.register((only ?? accounts).where((a) => live.contains(a.id)), device,
+        wanted: () => notificationsAllowed, events: pushEvents);
     await _pushStateToNative();
     presence?.alertsChanged();
     notifyListeners();
     _scheduleAttention();
     await updateFallback();
+  }
+
+  /// Settings changed the kinds wanted: kept for the device, and every account the servers push for is told.
+  Future<void> setPushEvents(PushEvents e) async {
+    if (e == pushEvents) return;
+    pushEvents = e;
+    notifyListeners();
+    try {
+      await store.setPushEvents(e);
+    } catch (_) {}
+    final p = push;
+    if (p == null || !pushSupported || !notificationsAllowed) return;
+    final on = [for (final a in accounts) if (p.direct(a.id)) a];
+    if (on.isNotEmpty) await _registerPush(on);
   }
 
   // --- Background checks (Android) where server push can't be used: a
@@ -488,7 +508,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await FallbackPoller(
       withClient: _withClient,
       ledgers: pollLedgers,
-      post: postPollNotice,
+      post: wantedPollPost(pushEvents),
       clear: Native.clearNotifications,
     ).poll(
       [for (final a in _liveAccounts) if (polledAccounts.contains(a.id)) a],

@@ -268,6 +268,21 @@
   "notificationsOffHint": "To get them, allow notifications for AgentConnect in the system settings.",
   "notificationsAllow": "Allow Notifications",
   "notificationsUnaskedHint": "Allow them to hear when an agent replies to you or needs your approval.",
+  "notifyReplies": "Replies",
+  "@notifyReplies": {
+    "description": "Settings > Notifications: switch for a notification when an agent replies in one of the member's own chats (every organization on this device)."
+  },
+  "notifyRepliesHint": "When an agent replies in a chat you started.",
+  "notifyApprovals": "Approvals and changes",
+  "@notifyApprovals": {
+    "description": "Settings > Notifications: switch for tool approvals and confirmations of changes an agent wants to make (every organization on this device)."
+  },
+  "notifyApprovalsHint": "When an agent needs your approval or wants to make a change.",
+  "notifyAllApprovals": "Every approval I can answer",
+  "@notifyAllApprovals": {
+    "description": "Settings > Notifications: switch to be notified of every approval the member may answer, not only those routed to them. Only available while Approvals and changes is on."
+  },
+  "notifyAllApprovalsHint": "By default only the person an approval is routed to is notified.",
   "openSettings": "Open Settings",
   "about": "About",
   "version": "Version",

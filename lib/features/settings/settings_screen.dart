@@ -61,6 +61,8 @@ class SettingsScreen extends StatelessWidget {
           ),
           SectionLabel(l.notifications),
           const NotificationStatus(),
+          const SizedBox(height: 8),
+          const NotificationKinds(),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
             child: Text(
@@ -232,6 +234,72 @@ class NotificationStatus extends StatelessWidget {
         title: Text(l.macAlertsUnsignedTitle),
         content: Text(l.macAlertsUnsignedBody),
         actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(l.close))],
+      ),
+    );
+  }
+}
+
+/// Settings > Notifications: the kinds wanted on this device (every account); "Every approval" only where server push is.
+class NotificationKinds extends StatelessWidget {
+  const NotificationKinds({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final app = AppScope.of(context);
+    final e = app.pushEvents;
+    return GroupCard(children: [
+      _KindSwitch(
+        title: l.notifyReplies,
+        hint: l.notifyRepliesHint,
+        value: e.replies,
+        onChanged: (v) => app.setPushEvents(e.copyWith(replies: v)),
+      ),
+      _KindSwitch(
+        title: l.notifyApprovals,
+        hint: l.notifyApprovalsHint,
+        value: e.approvals,
+        onChanged: (v) => app.setPushEvents(e.copyWith(approvals: v)),
+      ),
+      if (app.pushSupported)
+        _KindSwitch(
+          title: l.notifyAllApprovals,
+          hint: l.notifyAllApprovalsHint,
+          value: e.approvals && e.allApprovals,
+          onChanged: e.approvals ? (v) => app.setPushEvents(e.copyWith(allApprovals: v)) : null,
+        ),
+    ]);
+  }
+}
+
+/// A switch row with a one-line hint, tappable as a whole; greyed out without [onChanged]. Not a ListTile: it mis-sizes wrapped.
+class _KindSwitch extends StatelessWidget {
+  const _KindSwitch({required this.title, required this.hint, required this.value, required this.onChanged});
+  final String title, hint;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final enabled = onChanged != null;
+    return MergeSemantics(
+      child: InkWell(
+        onTap: enabled ? () => onChanged!(!value) : null,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+          child: Row(children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: TextStyle(fontSize: 16, color: enabled ? null : p.tertiary)),
+                const SizedBox(height: 2),
+                Text(hint, style: TextStyle(color: enabled ? p.secondary : p.tertiary, fontSize: 13)),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            Switch.adaptive(value: value, onChanged: onChanged),
+          ]),
+        ),
       ),
     );
   }
