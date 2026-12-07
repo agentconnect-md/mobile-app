@@ -44,6 +44,7 @@ class _Cp {
   String? claimError;
   String? claimDescription;
   int claimStatus = 400;
+  int? matchNumber;
 
   /// Clients the server knows; [register] adds to it.
   final clients = <String>{};
@@ -90,7 +91,7 @@ class _Cp {
             send(claimStatus, {'error': claimError, 'error_description': ?claimDescription});
           } else {
             challenge = form['code_challenge'];
-            send(200, {'interval': 2, 'expires_in': 60, 'console_origin': consoleOrigin});
+            send(200, {'interval': 2, 'expires_in': 60, 'console_origin': consoleOrigin, 'match_number': ?matchNumber});
           }
         case 'POST /oauth/token':
           final next = polls.isEmpty ? 'authorization_pending' : polls.removeAt(0);
@@ -151,8 +152,9 @@ void main() {
       expect(isQrLink('agentconnect://link#v=1'), isTrue);
     });
 
-    test('an unknown payload version asks for an update', () {
-      expect(parseQrLink(_qr(v: '2')).problem, QrLinkProblem.updateApp);
+    test('reads v1 and the number-matching v2; an unknown payload version asks for an update', () {
+      expect(parseQrLink(_qr(v: '2')).link!.code, _code);
+      expect(parseQrLink(_qr(v: '3')).problem, QrLinkProblem.updateApp);
       expect(parseQrLink('agentconnect://link#v=9').problem, QrLinkProblem.updateApp);
     });
 
@@ -271,7 +273,7 @@ void main() {
     test('pending, slow_down, then the tokens of the approved organization', () async {
       cp.polls.addAll(['authorization_pending', 'slow_down', _Cp.tokens()]);
       var claimed = 0;
-      final r = await flow().run(link(), onClaimed: () => claimed++);
+      final r = await flow().run(link(), onClaimed: (_) => claimed++);
 
       expect(r.grant.tokens.orgId, 'o1');
       expect(r.grant.tokens.orgName, 'Acme');
@@ -359,6 +361,20 @@ void main() {
       expect(await ids.read(cp.base), claims.last['installation_id']);
     });
 
+    test('hands the claim\'s matching number to the screen, and none from an older server', () async {
+      cp.polls.add(_Cp.tokens());
+      cp.matchNumber = 47;
+      int? shown;
+      await flow().run(link(), onClaimed: (n) => shown = n);
+      expect(shown, 47);
+
+      cp.polls.add(_Cp.tokens());
+      cp.matchNumber = null;
+      shown = 0;
+      await flow().run(link(), onClaimed: (n) => shown = n);
+      expect(shown, isNull);
+    });
+
     test('rate limited', () async {
       cp.claimError = 'slow_down';
       cp.claimStatus = 429;
@@ -367,7 +383,7 @@ void main() {
 
     test('stopped while waiting', () async {
       final cancel = QrCancel();
-      final f = flow().run(link(), onClaimed: cancel.cancel, cancel: cancel);
+      final f = flow().run(link(), onClaimed: (_) => cancel.cancel(), cancel: cancel);
       expect(await failure(f), QrSignInError.cancelled);
       expect(cp.to('/oauth/token'), isEmpty);
     });
@@ -519,7 +535,7 @@ void main() {
       expect(find.text('Scan again'), findsOneWidget);
       expect(find.text('Close'), findsOneWidget);
 
-      await tester.pumpWidget(host(app, QrSignInScreen(parsed: parseQrLink(_qr(v: '2')))));
+      await tester.pumpWidget(host(app, QrSignInScreen(parsed: parseQrLink(_qr(v: '3')))));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
@@ -579,6 +595,22 @@ void main() {
       app.dispose();
     });
 
+    testWidgets('while waiting it shows the number to pick on the computer', (tester) async {
+      final fake = _FakeCp(answer: 'authorization_pending', matchNumber: 47);
+      final app = (await tester.runAsync(() => state(fetch: fake.fetch)))!;
+      await tester.pumpWidget(host(app, QrSignInScreen(parsed: parseQrLink(_qr(v: '2')))));
+      await tester.tap(find.text('open'));
+      await until(tester, 'Confirm on your computer');
+      expect(find.text('Your computer asks whether Pixel 8 may sign in. Pick this number there:'), findsOneWidget);
+      expect(find.byKey(const Key('qr-match-number')), findsOneWidget);
+      expect(find.text('47'), findsOneWidget);
+      expect(find.bySemanticsLabel('Number to pick on your computer: 47'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 10));
+      app.dispose();
+    });
+
     testWidgets('no camera access: the system settings or the browser', (tester) async {
       final app = (await tester.runAsync(state))!;
       await tester.pumpWidget(host(app, const Scaffold(body: QrCameraProblem(denied: true))));
@@ -601,8 +633,9 @@ void main() {
 /// The build's own server (`api.example.test`, AS on the same host), answered
 /// without a network: QR sign-in declared, every poll gets [answer].
 class _FakeCp {
-  _FakeCp({this.answer = 'access_denied'});
+  _FakeCp({this.answer = 'access_denied', this.matchNumber});
   final String answer;
+  final int? matchNumber;
   int claims = 0;
   int polls = 0;
   static const _as = 'https://api.example.test';
@@ -624,7 +657,12 @@ class _FakeCp {
         return ok({'client_id': 'client-1'}, 201);
       case '/oauth/device-link':
         claims++;
-        return ok({'interval': 2, 'expires_in': 60, 'console_origin': 'https://console.example.test'});
+        return ok({
+          'interval': 2,
+          'expires_in': 60,
+          'console_origin': 'https://console.example.test',
+          'match_number': ?matchNumber,
+        });
       case '/oauth/token':
         polls++;
         return ok({'error': answer}, 400);

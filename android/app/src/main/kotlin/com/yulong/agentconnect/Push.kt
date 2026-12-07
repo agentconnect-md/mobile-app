@@ -27,7 +27,8 @@ import org.json.JSONArray
  *   conversation. With the app in front it reaches [received], which drops it
  *   when that conversation is open, and otherwise posts it the same way.
  * - A clear is a data-only message (`clear`): the notifications with those
- *   tags are removed.
+ *   tags are removed. A farewell (`signedOut`) is a clear for an organization
+ *   signed out on the server: its notifications go, and its pushes stop showing.
  *
  * Firebase is set up only when the build had a `google-services.json` (see
  * `android/app/build.gradle.kts`); without it, or without Google Play
@@ -50,6 +51,9 @@ object Push {
 
     /** Extra marking an intent as a tapped push the app posted itself. */
     const val EXTRA_PUSH = "acPush"
+
+    /** Notification extra naming the organization a posted push belongs to, for a farewell. */
+    private const val EXTRA_ORG = "acOrg"
 
     /** Calls into Dart while the app runs (set by [MainActivity]). */
     @Volatile
@@ -118,6 +122,24 @@ object Push {
         }
     }
 
+    fun isSignedOut(raw: String?): Boolean = raw == "1" || raw == "true"
+
+    /** Signed out on the server (agentconnect `mobile-devices-qr-login.md` §7.3): its pushes stop showing and the notices it posted go. */
+    private fun farewell(context: Context, org: String) {
+        val prefs = prefs(context)
+        val orgs = prefs.getStringSet(KEY_ORGS, emptySet()).orEmpty() - org
+        prefs.edit().putStringSet(KEY_ORGS, orgs).apply()
+        if (Build.VERSION.SDK_INT < 23) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        try {
+            for (sbn in manager.activeNotifications) {
+                if (sbn.notification.extras?.getString(EXTRA_ORG) == org) manager.cancel(sbn.tag, sbn.id)
+            }
+        } catch (e: Exception) {
+            // Reading the shade is best effort; the tags in `clear` still go.
+        }
+    }
+
     /** `clear` as a JSON array of tags, or tags separated by commas. */
     fun parseTags(raw: String): List<String> {
         val s = raw.trim()
@@ -136,6 +158,8 @@ object Push {
         val data = message.data
         val clear = data["clear"]
         if (clear != null) {
+            val org = data["orgId"]
+            if (org != null && isSignedOut(data["signedOut"])) farewell(context, org)
             cancel(context, parseTags(clear))
             notifyDart("pushReceived", null)
             return
@@ -159,7 +183,7 @@ object Push {
             for (k in DATA_KEYS) data[k]?.let { putExtra(k, it) }
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        post(context, tag, title, body, channel, open, n.notificationCount ?: 0)
+        post(context, tag, title, body, channel, open, n.notificationCount ?: 0, org)
     }
 
     /** A localization key and its arguments, rendered from this app's strings. */
@@ -174,7 +198,9 @@ object Push {
         }
     }
 
-    private fun post(context: Context, tag: String, title: String, body: String, channel: String, open: Intent, count: Int) {
+    private fun post(
+        context: Context, tag: String, title: String, body: String, channel: String, open: Intent, count: Int, org: String?
+    ) {
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) return
         ensureChannels(context)
@@ -190,6 +216,7 @@ object Push {
             .setNumber(count)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .apply { if (org != null) addExtras(android.os.Bundle().apply { putString(EXTRA_ORG, org) }) }
             .build()
         try {
             manager.notify(tag, NOTIFICATION_ID, notification)

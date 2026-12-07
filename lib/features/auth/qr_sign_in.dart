@@ -252,6 +252,9 @@ class _QrSignInScreenState extends State<QrSignInScreen> {
   QrCancel? _cancel;
   QrPending? _pending;
   String? _device;
+
+  /// The number to pick on the console (number matching); null from a server without it.
+  int? _match;
   bool _opening = false;
 
   QrLink? get _link => widget.parsed.link;
@@ -300,8 +303,13 @@ class _QrSignInScreenState extends State<QrSignInScreen> {
       if (mounted) setState(() => _device = d?.name);
     }));
     try {
-      final pending = await app.qrSignIn(link, cancel: cancel, onClaimed: () {
-        if (mounted) setState(() => _step = _Step.waiting);
+      final pending = await app.qrSignIn(link, cancel: cancel, onClaimed: (number) {
+        if (mounted) {
+          setState(() {
+            _match = number;
+            _step = _Step.waiting;
+          });
+        }
       });
       if (!mounted) {
         unawaited(app.discardQrAccount(pending));
@@ -387,7 +395,20 @@ class _QrSignInScreenState extends State<QrSignInScreen> {
           const SizedBox(height: 16),
           title(l.qrConfirmTitle),
           gap,
-          body(l.qrConfirmBody(_device ?? l.qrThisDevice)),
+          if (_match == null)
+            body(l.qrConfirmBody(_device ?? l.qrThisDevice))
+          else ...[
+            body(l.qrConfirmMatch(_device ?? l.qrThisDevice)),
+            const SizedBox(height: 16),
+            Semantics(
+              label: l.qrMatchNumberLabel('$_match'),
+              excludeSemantics: true,
+              child: Text('$_match',
+                  key: const Key('qr-match-number'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 56, fontWeight: FontWeight.w700, letterSpacing: 4)),
+            ),
+          ],
           wide,
           const Center(child: Spinner()),
           wide,

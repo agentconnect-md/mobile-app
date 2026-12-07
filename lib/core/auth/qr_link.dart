@@ -12,7 +12,7 @@ const qrLinkScheme = 'agentconnect';
 const qrLinkPath = '/mobile/link';
 
 /// Payload versions this app reads.
-const _versions = {'1'};
+const _versions = {'1', '2'};
 
 final _codeRe = RegExp(r'^[A-Za-z0-9_-]{22}$');
 
