@@ -136,8 +136,11 @@ class Agent {
 
 /// An agent's git workspace (`workspace.mode == 'git'`).
 class AgentRepo {
-  const AgentRepo({required this.gitRepo, this.branch, this.agentDir, this.worktrees = false});
+  const AgentRepo({required this.gitRepo, this.branch, this.agentDir, this.worktrees = false, this.provider});
   final String gitRepo;
+
+  /// The code host whose credential the checkout uses (`github`, `gitlab`); null for an anonymous clone.
+  final String? provider;
   final String? branch;
   final String? agentDir;
 
@@ -166,6 +169,7 @@ class AgentRepo {
       branch: asStr(m['gitBranch']),
       agentDir: asStr(m['agentDir']),
       worktrees: m['worktree'] == true,
+      provider: asStr(asMap(m['credential'])['provider']),
     );
   }
 }
@@ -1205,8 +1209,12 @@ class SessionInfo {
       this.parentTitle,
       this.task = false,
       this.participants,
-      this.ownsConversation = false});
+      this.ownsConversation = false,
+      this.canContinue = false});
   final SessionAccess access;
+
+  /// The caller may send in this session now (the server's continuation answer).
+  final bool canContinue;
 
   /// A multi-agent webchat conversation's roster in pick order, primary first; null otherwise (or from a
   /// server that predates it).
@@ -1246,6 +1254,7 @@ class SessionInfo {
             ]
           : null,
       ownsConversation: m['ownsConversation'] == true,
+      canContinue: m['canContinue'] == true,
     );
   }
 }

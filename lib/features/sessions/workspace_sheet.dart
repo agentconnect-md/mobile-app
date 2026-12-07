@@ -14,6 +14,7 @@ import '../artifacts/artifact_list.dart';
 import 'task_widgets.dart';
 import '../pull_request/pull_request_pane.dart';
 import '../pull_request/pull_request_probe.dart';
+import '../pull_request/merge_bar.dart';
 import '../files/file_view_screen.dart';
 import '../files/workspace_files.dart';
 import '../../ui/icons.dart';
@@ -27,6 +28,7 @@ Future<void> openWorkspace(BuildContext context, WorkspaceRef ref,
     List<ThreadSummary> threads = const [],
     void Function(String rootId)? onOpenThread,
     PullRequestProbe? pullRequest,
+    PullRequestActions? pullRequestActions,
     int tab = 0}) {
   final app = AppScope.read(context);
   return showAppSheet<void>(
@@ -52,6 +54,7 @@ Future<void> openWorkspace(BuildContext context, WorkspaceRef ref,
                 },
           initialTab: tab,
           pullRequest: pullRequest,
+          pullRequestActions: pullRequestActions,
         ),
       ),
     ),
@@ -65,7 +68,8 @@ class _WorkspaceSheet extends StatefulWidget {
       this.threads = const [],
       this.onOpenThread,
       required this.initialTab,
-      this.pullRequest});
+      this.pullRequest,
+      this.pullRequestActions});
   final WorkspaceRef ws;
   final List<AgentTask> tasks;
   final List<ThreadSummary> threads;
@@ -74,6 +78,7 @@ class _WorkspaceSheet extends StatefulWidget {
 
   /// The session's pull request: its segment shows while the probe offers it.
   final PullRequestProbe? pullRequest;
+  final PullRequestActions? pullRequestActions;
   @override
   State<_WorkspaceSheet> createState() => _WorkspaceSheetState();
 }
@@ -160,7 +165,7 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
           ws: widget.ws, tasks: widget.tasks, threads: widget.threads, onOpenThread: widget.onOpenThread),
       1 => WorkspaceFiles(ws: widget.ws),
       3 when _artifacts => SessionArtifacts(sessionId: widget.ws.sessionId!),
-      _pr when _prShown => PullRequestPane(probe: widget.pullRequest!),
+      _pr when _prShown => PullRequestPane(probe: widget.pullRequest!, actions: widget.pullRequestActions),
       _ => WorkspaceGit(ws: widget.ws, onStatus: (g) => setState(() => _git = g)),
     };
     return Column(children: [

@@ -653,6 +653,25 @@ class ApiClient {
     }
   }
 
+  /// The workspace's configured base branch for a session's checkout (`gitlog`'s `base`), or null.
+  Future<String?> gitBase(String org, String agentId, String sessionId) async {
+    final m = asMap(await request('GET', '/orgs/$org/agents/$agentId/workspace/gitlog',
+        query: {'sessionId': sessionId, 'limit': '1'}));
+    return asStr(m['base']);
+  }
+
+  /// Squash-merges the session's pull request, pinned to [expectedHeadOid] (the head the person was shown).
+  Future<bool> mergePullRequest(String org, String sessionId, {required String expectedHeadOid}) async {
+    final r = asMap(await request('POST', '/orgs/$org/sessions/$sessionId/pull-request/merge',
+        body: {'expectedHeadOid': expectedHeadOid}));
+    return r['merged'] == true;
+  }
+
+  /// Arms or disarms merge-when-ready on the session's pull request.
+  Future<AutoMergeState> setPullRequestAutoMerge(String org, String sessionId, bool enabled) async =>
+      AutoMergeState.fromJson(await request('POST', '/orgs/$org/sessions/$sessionId/pull-request/auto-merge',
+          body: {'enabled': enabled}));
+
   /// Interrupts a task's current turn (or ends a follow-up). False when nothing was running.
   Future<bool> stopTask(String org, String agentId, String sessionId) async {
     final m = asMap(await request('POST', '/orgs/$org/agents/$agentId/assistant/subsessions/$sessionId/stop', body: {}));

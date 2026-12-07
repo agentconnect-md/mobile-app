@@ -14,11 +14,11 @@ class PrCheck {
   final DateTime? completedAt;
   final String? url;
 
-  /// How long it ran (or has been running, from [now]); null without a start.
-  Duration? duration(DateTime now) {
-    final s = startedAt;
-    if (s == null) return null;
-    final d = (completedAt ?? now).difference(s);
+  /// How long a finished check ran; null when either end is missing (the console shows none either).
+  Duration? get duration {
+    final s = startedAt, c = completedAt;
+    if (s == null || c == null) return null;
+    final d = c.difference(s);
     return d.isNegative ? null : d;
   }
 
@@ -222,3 +222,30 @@ class SessionPullRequest {
     );
   }
 }
+
+/// The edge watcher's state after an arm or disarm (`POST …/pull-request/auto-merge`).
+class AutoMergeState {
+  const AutoMergeState({required this.armed, this.placement, this.waitingOn, this.error});
+  final bool armed;
+  final String? placement;
+  final String? waitingOn;
+  final String? error;
+  factory AutoMergeState.fromJson(dynamic j) {
+    final m = asMap(j);
+    return AutoMergeState(
+      armed: m['armed'] == true,
+      placement: asStr(m['placement']),
+      waitingOn: asStr(m['waitingOn']),
+      error: asStr(m['error']),
+    );
+  }
+}
+
+/// The merge route's refusal when the head the caller saw is no longer the head.
+const prHeadMoved = 'PULL_REQUEST_HEAD_MOVED';
+
+/// Arming would merge at once: use Merge, which is confirmed.
+const autoMergeAlreadyMergeable = 'AUTO_MERGE_ALREADY_MERGEABLE';
+
+/// The pod the watcher belongs in is asleep.
+const autoMergeSandboxAsleep = 'AUTO_MERGE_SANDBOX_ASLEEP';

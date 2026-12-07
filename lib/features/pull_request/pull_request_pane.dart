@@ -8,6 +8,8 @@ import '../../ui/icons.dart';
 import '../../ui/platform.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
+import 'instructions.dart';
+import 'merge_bar.dart';
 import 'pull_request_probe.dart';
 
 /// A session's pull request, read only (mobile-pr-panel.md §3.2–§3.4). [dense] is the phone's layout:
@@ -15,8 +17,11 @@ import 'pull_request_probe.dart';
 /// description last and folded. The Mac passes false for the console's full lists (decision 10).
 /// [active]: the view is on screen, which is when the probe polls.
 class PullRequestPane extends StatefulWidget {
-  const PullRequestPane({super.key, required this.probe, this.dense = true, this.active = true});
+  const PullRequestPane({super.key, required this.probe, this.dense = true, this.active = true, this.actions});
   final PullRequestProbe probe;
+
+  /// The writes; null shows the pull request without its merge bar.
+  final PullRequestActions? actions;
   final bool dense;
   final bool active;
   @override
@@ -25,6 +30,20 @@ class PullRequestPane extends StatefulWidget {
 
 class _PullRequestPaneState extends State<PullRequestPane> {
   bool _allChecks = false, _reviewsOpen = false, _bodyOpen = false;
+
+  /// A turn this view posted is under way (Auto-fix or Create pull request); Create's button then reads "Ask again".
+  bool _posted = false, _askedCreate = false;
+
+  /// Posts [text] as a turn of its own (§4.3); the view re-reads when that turn ends (the screen's turn end).
+  void _post(String text, {bool create = false}) {
+    final turns = widget.actions?.turns;
+    if (turns == null || !turns.post(text)) return;
+    Haptics.light();
+    setState(() {
+      _posted = true;
+      if (create) _askedCreate = true;
+    });
+  }
 
   // The probe tells its listeners (the session screen too) at once, so it hears about visibility after the frame.
   void _tell(PullRequestProbe probe, bool visible) =>
@@ -51,10 +70,15 @@ class _PullRequestPaneState extends State<PullRequestPane> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: widget.probe,
+        listenable: Listenable.merge([widget.probe, ?widget.actions?.turns]),
         builder: (context, _) {
           final l = AppLocalizations.of(context);
           final pr = widget.probe.view;
+          final turns = widget.actions?.turns;
+          if (_posted && (turns?.ready ?? true)) _posted = false;
+          if (pr == null && widget.probe.answer == PrAnswer.none && widget.probe.branch != null) {
+            return _create(context, l, widget.probe.branch!);
+          }
           if (pr == null) {
             if (widget.probe.answer == PrAnswer.failed) {
               return StateView(
@@ -66,13 +90,20 @@ class _PullRequestPaneState extends State<PullRequestPane> {
             }
             return const Center(child: Spinner());
           }
-          return RefreshIndicator.adaptive(
+          final list = RefreshIndicator.adaptive(
             onRefresh: () => widget.probe.read(refresh: true),
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
               children: _content(context, l, pr),
             ),
           );
+          final actions = widget.actions;
+          // The merge bar stays at the bottom, in thumb reach, for an open pull request GitHub answered for.
+          if (actions == null || pr.degraded || !pr.open) return list;
+          return Column(children: [
+            Expanded(child: list),
+            MergeBar(probe: widget.probe, actions: actions),
+          ]);
         },
       );
 
@@ -170,11 +201,63 @@ class _PullRequestPaneState extends State<PullRequestPane> {
     ]);
   }
 
+  /// Auto-fix and Create pull request, one tap each (decision 4); enabled only while a turn of their own can go.
+  Widget? _turnButton(BuildContext context, AppLocalizations l, String label, String Function() text,
+      {bool create = false}) {
+    final actions = widget.actions;
+    final turns = actions?.turns;
+    if (actions == null || turns == null) return null;
+    final ready = actions.canWrite && turns.ready && !_posted;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      if (_posted) const Padding(padding: EdgeInsets.only(right: 8), child: SizedBox(width: 14, height: 14, child: Spinner(strokeWidth: 2))),
+      OutlinedButton.icon(
+        onPressed: ready ? () => _post(text(), create: create) : null,
+        icon: Icon(create ? AppIcons.mergeType : AppIcons.autoAwesomeOutlined, size: 16),
+        label: Text(label),
+      ),
+    ]);
+  }
+
+  /// Why a turn action is off, under it; nothing while it can go or while its own turn runs.
+  Widget? _turnHint(BuildContext context, AppLocalizations l) {
+    final actions = widget.actions;
+    final turns = actions?.turns;
+    if (actions == null || turns == null || _posted) return null;
+    final why = !actions.canWrite ? l.prViewOnlyTurn : (!turns.ready ? l.prTurnRunning : null);
+    return why == null ? null : _Footnote(why);
+  }
+
+  Widget _create(BuildContext context, AppLocalizations l, PrBranch b) {
+    final p = context.pal;
+    final note = b.branch == null
+        ? l.prSessionNoPullRequest
+        : b.tracking == null
+            ? l.prBranchNoRemote(b.branch!)
+            : l.prBranchNoPullRequest(b.branch!, b.tracking!);
+    final button = _turnButton(context, l, _askedCreate ? l.prAskAgain : l.prCreatePullRequest,
+        () => createPullRequestInstruction(b.branch, b.tracking, b.base), create: true);
+    return RefreshIndicator.adaptive(
+      onRefresh: () => widget.probe.read(refresh: true),
+      child: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 24), children: [
+        Text(note, style: TextStyle(fontSize: 14, height: 1.45, color: p.ink)),
+        if (button != null) ...[const SizedBox(height: 12), Align(alignment: Alignment.centerLeft, child: button)],
+        ?_turnHint(context, l),
+        if (_askedCreate) ...[const SizedBox(height: 10), _Footnote(l.prCreateRequested)],
+      ]),
+    );
+  }
+
   Widget _threads(BuildContext context, AppLocalizations l, SessionPullRequest pr) {
     final p = context.pal;
     final count = pr.threadsTruncated ? '${pr.unresolvedCount}+' : '${pr.unresolvedCount}';
+    final autoFix = pr.threads.isEmpty ? null : _turnButton(context, l, l.prAutoFix, () => autoFixInstruction(pr));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SectionHeader(l.prThreads, trailing: pr.unresolvedCount > 0 ? count : null),
+      if (autoFix != null) ...[
+        Align(alignment: Alignment.centerLeft, child: autoFix),
+        ?_turnHint(context, l),
+        const SizedBox(height: 8),
+      ],
       if (pr.threads.isEmpty)
         AppCard(child: Text(l.prNoThreads, style: TextStyle(color: p.secondary)))
       else ...[
@@ -360,10 +443,13 @@ class _Count extends StatelessWidget {
       _ => (AppIcons.radioButtonUnchecked, p.tertiary),
     };
 
+/// The console's `formatCheckDuration`: `45s`, `3m 05s`, `1h 02m`.
 String formatDuration(Duration d) {
-  if (d.inHours > 0) return '${d.inHours}h ${d.inMinutes.remainder(60)}m';
-  if (d.inMinutes > 0) return '${d.inMinutes}m ${d.inSeconds.remainder(60)}s';
-  return '${d.inSeconds}s';
+  final seconds = (d.inMilliseconds / 1000).round();
+  if (seconds < 60) return '${seconds}s';
+  final minutes = seconds ~/ 60;
+  if (minutes < 60) return '${minutes}m ${(seconds % 60).toString().padLeft(2, '0')}s';
+  return '${minutes ~/ 60}h ${(minutes % 60).toString().padLeft(2, '0')}m';
 }
 
 class _CheckRow extends StatelessWidget {
@@ -376,7 +462,7 @@ class _CheckRow extends StatelessWidget {
     final l = AppLocalizations.of(context);
     final p = context.pal;
     final (icon, color) = checkGlyph(p, check.state);
-    final d = check.duration(DateTime.now());
+    final d = check.duration;
     final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 44),
       child: Padding(

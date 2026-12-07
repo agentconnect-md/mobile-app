@@ -360,3 +360,7 @@ no new server route.
   12), `linkedBy` / `linkBranch` / `linkScope` / `linkAmbiguous`, `autoMergeSessionPlaced`.
 - `POST …/pull-request/merge {expectedHeadOid}` and `POST …/pull-request/auto-merge {enabled}` need `mcp:write`; the merge
   answers 409 `PULL_REQUEST_HEAD_MOVED` when the head the caller saw is no longer the head (agentconnect #4702).
+- Auto-fix and Create pull request are ordinary webchat turns (no PR route); the app sends them only while the chat is idle
+  (`ChatController.sendStandalone`), never queued or steered. Create's base comes from
+  `GET /orgs/{org}/agents/{id}/workspace/gitlog?sessionId=` `base` (the workspace's configured branch), not from `tracking`.
+  Whether the caller may send at all is session detail's `canContinue`.
