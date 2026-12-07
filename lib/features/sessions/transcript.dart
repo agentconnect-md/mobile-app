@@ -51,6 +51,12 @@ class TranscriptItem {
   final String? toolStatus;
   String? body;
   bool truncated;
+
+  /// The member session this row was read from, in a transcript merged from several (null otherwise).
+  String? source;
+
+  /// When the row happened, in microseconds: the daemon's event time, else its timestamp.
+  int? get timeUs => eventTimeUs ?? ts?.microsecondsSinceEpoch;
 }
 
 /// Maps API messages to display items, sorted by seq. [agentIds] are the

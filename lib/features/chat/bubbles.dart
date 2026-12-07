@@ -45,9 +45,13 @@ class UserEntry extends Entry {
       this.images = const [],
       this.files = const [],
       this.onReplyInThread,
-      this.steered});
+      this.steered,
+      this.source});
   final String text;
   final String? name;
+
+  /// The member session it was read from in a merged timeline: its link names that session.
+  final String? source;
   final String? postId;
 
   /// Sent into the running turn: true once the daemon confirmed it, false
@@ -65,8 +69,17 @@ class UserEntry extends Entry {
 
 class AgentEntry extends Entry {
   const AgentEntry(this.text,
-      {this.postId, this.seq, this.images = const [], this.files = const [], this.onReplyInThread, this.agentId});
+      {this.postId,
+      this.seq,
+      this.images = const [],
+      this.files = const [],
+      this.onReplyInThread,
+      this.agentId,
+      this.source});
   final String text;
+
+  /// The member session it was read from in a merged timeline: its link names that session.
+  final String? source;
 
   /// The agent that wrote it (the transcript row's sender, the live stream's agent); null when unknown.
   final String? agentId;
@@ -212,9 +225,11 @@ List<Entry> entriesFromTranscript(List<TranscriptItem> items) => [
       for (final i in items)
         switch (i.kind) {
           ItemKind.user =>
-            UserEntry(i.text, i.senderName, postId: i.postId, seq: i.seq, images: i.images, files: i.files),
+            UserEntry(i.text, i.senderName,
+                postId: i.postId, seq: i.seq, images: i.images, files: i.files, source: i.source),
           ItemKind.agent =>
-            AgentEntry(i.text, postId: i.postId, seq: i.seq, images: i.images, files: i.files, agentId: i.sender),
+            AgentEntry(i.text,
+                postId: i.postId, seq: i.seq, images: i.images, files: i.files, agentId: i.sender, source: i.source),
           ItemKind.reasoning => ReasoningEntry(i.text),
           ItemKind.tool => ToolEntry(
               title: i.text,
@@ -368,11 +383,11 @@ class EntryView extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onLongPress: () =>
           showMessageMenu(context,
-              text: text, sessionId: sessionId, seq: seq, thread: linkThread, onReplyInThread: onReplyInThread),
+              text: text, sessionId: _linkSession, seq: seq, thread: linkThread, onReplyInThread: onReplyInThread),
       // The Mac: a right-click opens what a long press opens.
       onSecondaryTap: isMacOS
           ? () => showMessageMenu(context,
-              text: text, sessionId: sessionId, seq: seq, thread: linkThread, onReplyInThread: onReplyInThread)
+              text: text, sessionId: _linkSession, seq: seq, thread: linkThread, onReplyInThread: onReplyInThread)
           : null,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 400),
@@ -384,6 +399,17 @@ class EntryView extends StatelessWidget {
       ),
     );
   }
+
+  /// The session a message's link names: the one it was read from in a merged timeline.
+  String? get _linkSession => switch (entry) {
+        UserEntry(:final source?) => source,
+        AgentEntry(:final source?) => source,
+        _ => sessionId,
+      };
+
+  /// Who ran a group of commands, named only in a multi-agent room.
+  String? _runner(String? id) =>
+      agentOf == null || id == null ? null : (agentOf!(id)?.label ?? shortAgentId(id));
 
   /// Who wrote a message: by its agent id in a multi-agent room, else the chat's agent.
   Agent? _author(String? id) {
@@ -419,7 +445,7 @@ class EntryView extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: p.tertiary, fontStyle: FontStyle.italic, fontSize: 13)),
         ),
-      _ToolGroupEntry() => ToolGroup(tools: e.tools, sessionId: sessionId),
+      _ToolGroupEntry() => ToolGroup(tools: e.tools, sessionId: sessionId, by: _runner(e.tools.first.agentId)),
       NoticeEntry() => Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Center(child: Text(e.text, textAlign: TextAlign.center, style: mono(context, size: 12))),
@@ -438,7 +464,7 @@ class EntryView extends StatelessWidget {
       ElicitEntry() => ElicitCardView(key: ValueKey('elicit:${e.item.requestId}'), item: e.item, chat: chat),
       CapabilityEntry() => CapabilityCardView(key: ValueKey('capability:${e.item.requestId}'), item: e.item),
       TaskEntry() => TaskCard(task: e.task, onOpen: e.onOpen),
-      ToolEntry() => ToolGroup(tools: [e], sessionId: sessionId),
+      ToolEntry() => ToolGroup(tools: [e], sessionId: sessionId, by: _runner(e.agentId)),
     };
   }
 }
@@ -590,9 +616,12 @@ class _AgentMessage extends StatelessWidget {
 /// "> Ran 2 commands": collapsed by default; each command shows its output
 /// preview; a truncated body loads the rest on demand.
 class ToolGroup extends StatefulWidget {
-  const ToolGroup({super.key, required this.tools, this.sessionId});
+  const ToolGroup({super.key, required this.tools, this.sessionId, this.by});
   final List<ToolEntry> tools;
   final String? sessionId;
+
+  /// The agent that ran them, named in a multi-agent room ("Agent B ran 2 commands").
+  final String? by;
   @override
   State<ToolGroup> createState() => _ToolGroupState();
 }
@@ -619,7 +648,7 @@ class _ToolGroupState extends State<ToolGroup> {
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Icon(_open ? AppIcons.expandMore : AppIcons.chevronRight, size: 18, color: p.tertiary),
                 const SizedBox(width: 4),
-                Text(l.ranCommands(widget.tools.length),
+                Text(widget.by == null ? l.ranCommands(widget.tools.length) : l.agentRanCommands(widget.by!, widget.tools.length),
                     style: TextStyle(fontSize: 14, color: failed ? p.error : p.secondary)),
               ]),
             ),

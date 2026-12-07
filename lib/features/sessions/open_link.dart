@@ -67,8 +67,18 @@ class _LinkedSessionState extends State<_LinkedSession> {
         return;
       }
       final (row, _) = await app.client.session(app.current!.orgId, widget.link.sessionId);
+      // A webchat session of several agents opens as its whole conversation, focused on that agent (design §5.7).
+      Conversation? whole;
+      final key = row.isWebchat ? row.webchatConversationId : null;
+      if (key != null) {
+        try {
+          whole = await app.client.conversationByKey(app.current!.orgId, key);
+        } catch (_) {}
+      }
       if (!mounted) return;
-      setState(() => _conv = Conversation(key: row.sessionId, platform: row.platform, sessions: [row]));
+      setState(() => _conv = whole != null && whole.sessions.length > 1 && whole.sessions.any((x) => x.sessionId == row.sessionId)
+          ? whole
+          : Conversation(key: row.sessionId, platform: row.platform, sessions: [row]));
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() => e.status == 404 || e.status == 403 ? _notFound = true : _error = e);
@@ -84,6 +94,7 @@ class _LinkedSessionState extends State<_LinkedSession> {
     if (conv != null) {
       return SessionScreen(
         conversation: conv,
+        focusSessionId: widget.link.sessionId,
         focusSeq: widget.link.seq,
         fillRequestId: widget.link.fill,
         threadRoot: widget.link.thread,

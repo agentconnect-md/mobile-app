@@ -37,7 +37,7 @@ List<Entry> threadedEntries(
     switch (i.kind) {
       case ItemKind.user:
         out.add(UserEntry(i.text, i.senderName,
-            postId: root, seq: i.seq, images: i.images, files: i.files, onReplyInThread: reply));
+            postId: root, seq: i.seq, images: i.images, files: i.files, onReplyInThread: reply, source: i.source));
       case ItemKind.agent:
         out.add(AgentEntry(i.text,
             postId: root,
@@ -45,7 +45,8 @@ List<Entry> threadedEntries(
             images: i.images,
             files: i.files,
             onReplyInThread: reply,
-            agentId: i.sender));
+            agentId: i.sender,
+            source: i.source));
       default:
         out.addAll(entriesFromTranscript([i]));
     }

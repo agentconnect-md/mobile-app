@@ -280,6 +280,13 @@ class ApiClient {
     return ConversationPage.fromJson(j);
   }
 
+  /// The conversation [key] names (a webchat conversation id, or an encoded key), with every member session;
+  /// null when it has none this sign-in can see.
+  Future<Conversation?> conversationByKey(String org, String key) async {
+    final j = await request('GET', '/orgs/$org/sessions', query: {'conversationKey': key, 'limit': '50'});
+    return ConversationPage.fromJson(j).conversations.firstOrNull;
+  }
+
   /// Most session ids one `read-state` call takes.
   static const readStateBatch = 50;
 
