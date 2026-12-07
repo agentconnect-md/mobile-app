@@ -51,7 +51,7 @@ class ArtifactWebHost extends StatefulWidget {
   final ArtifactFiles files;
   final VoidCallback onOpenInBrowser;
 
-  /// Null for a multi-file revision, which downloads in the browser.
+  /// Null where the page offers no download.
   final VoidCallback? onDownload;
 
   /// iOS and the Mac, Office files: QuickLook, offered with every fallback.

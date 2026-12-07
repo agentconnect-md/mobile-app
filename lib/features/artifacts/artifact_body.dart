@@ -89,7 +89,7 @@ class ArtifactBody extends StatelessWidget {
             files: files,
             title: title,
             entry: entry,
-            onDownload: revision.files.length == 1 ? onDownload : null,
+            onDownload: onDownload,
             onOpenInBrowser: onOpenInBrowser,
             onSystemPreview: onSystemPreview,
             onOpenPage: onOpenPage ?? onOpenInBrowser,
@@ -100,9 +100,7 @@ class ArtifactBody extends StatelessWidget {
           icon: AppIcons.insertDriveFileOutlined,
           title: l.artifactNoPreview,
           entry: entry,
-          primary: revision.files.length == 1
-              ? (l.artifactDownload, onDownload)
-              : (l.artifactDownloadInBrowser, onOpenInBrowser),
+          primary: (l.artifactDownload, onDownload),
         ),
     };
   }

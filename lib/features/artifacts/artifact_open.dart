@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
@@ -12,6 +13,7 @@ import '../../core/artifacts/cache.dart';
 import '../../core/artifacts/cellular.dart';
 import '../../core/artifacts/files.dart';
 import '../../core/artifacts/web_host_native.dart';
+import '../../core/artifacts/zip.dart';
 import '../../core/auth/account.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/console_links.dart';
@@ -145,8 +147,8 @@ Future<void> copyArtifactLink(BuildContext context, String artifactId, {int? rev
 }
 
 /// Downloads a revision: a single file streams to a temporary file and goes to the system share sheet (save to
-/// Files, AirDrop, another app), then is deleted; a multi-file revision is zipped by the console in the browser.
-Future<void> downloadArtifact(BuildContext context, String artifactId, int revision) async {
+/// Files, AirDrop, another app), then is deleted; a multi-file revision is zipped here, named after [title].
+Future<void> downloadArtifact(BuildContext context, String artifactId, int revision, {String title = ''}) async {
   final app = AppScope.read(context);
   final l = AppLocalizations.of(context);
   final org = app.current?.orgId;
@@ -162,15 +164,16 @@ Future<void> downloadArtifact(BuildContext context, String artifactId, int revis
     return;
   }
   if (!context.mounted) return;
-  if (rev.files.length > 1) {
-    await openArtifactInBrowser(context, artifactId, revision: revision);
-    return;
-  }
   final entry = rev.entryFile;
-  if (entry == null) return;
+  if (rev.files.length <= 1 && entry == null) return;
   final files = ArtifactFiles(client: app.client, orgId: org, artifactId: artifactId, revision: revision);
   try {
-    await downloadArtifactFile(context, files, entry, origin: origin);
+    if (rev.files.length > 1) {
+      await downloadArtifactZip(context, files, rev.files,
+          title: title, origin: origin, inBrowser: () => openArtifactInBrowser(context, artifactId, revision: revision));
+    } else {
+      await downloadArtifactFile(context, files, entry!, origin: origin);
+    }
   } finally {
     await files.dispose();
   }
@@ -209,6 +212,108 @@ Future<void> downloadArtifactFile(BuildContext context, ArtifactFiles files, Art
     // Stopped by the person.
   } catch (_) {
     messenger?.showSnackBar(SnackBar(content: Text(l.artifactDownloadFailed)));
+  }
+}
+
+/// Downloads a multi-file revision as one zip built on the device (mobile-artifacts.md §4.8, phase 4): each file is
+/// fetched, checked against the manifest's sha256 and zipped under its manifest path into a temporary file named
+/// after [title], which goes to the system share sheet as a single file does and is deleted afterwards. A revision
+/// past the limit is refused, offering [inBrowser].
+Future<void> downloadArtifactZip(
+  BuildContext context,
+  ArtifactFiles files,
+  List<ArtifactFile> manifest, {
+  required String title,
+  Rect? origin,
+  Future<void> Function()? inBrowser,
+}) async {
+  final l = AppLocalizations.of(context);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (origin == null) {
+    final box = context.findRenderObject() as RenderBox?;
+    origin = box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero) & box.size;
+  }
+  final total = artifactManifestBytes(manifest);
+  if (manifest.length > artifactMaxFiles || total > artifactMaxBytes) {
+    final body = l.artifactZipTooLargeBody(manifest.length, formatBytes(total), artifactMaxFiles, formatBytes(artifactMaxBytes));
+    if (inBrowser == null) {
+      await noticeDialog(context, title: l.artifactZipTooLargeTitle, body: body, close: l.close);
+      return;
+    }
+    final go = await confirmDialog(context,
+        title: l.artifactZipTooLargeTitle, body: body, cancel: l.cancel, confirm: l.artifactDownloadInBrowser);
+    if (go == true) await inBrowser();
+    return;
+  }
+  if (await CellularAsk.shouldAsk(total)) {
+    if (!context.mounted) return;
+    final ok = await confirmDialog(
+      context,
+      title: l.artifactCellularDownloadTitle(formatBytes(total)),
+      body: l.artifactCellularDownloadBody,
+      cancel: l.cancel,
+      confirm: l.artifactDownload,
+    );
+    if (ok != true) return;
+  }
+  if (!context.mounted) return;
+  // Left to the garbage collector: the dialog may still listen while it animates out.
+  final progress = ValueNotifier(ArtifactZipProgress(
+      phase: ArtifactZipPhase.downloading, filesDone: 0, filesTotal: manifest.length, bytesDone: 0, bytesTotal: total));
+  File? zip;
+  try {
+    zip = await _withProgress(
+      context,
+      (cancel) => zipArtifactRevision(files, manifest,
+          title: title, cancel: cancel, onProgress: (p) => progress.value = p),
+      content: (_) => ArtifactZipProgressView(progress: progress),
+    );
+    if (zip == null) return;
+    await SharePlus.instance.share(ShareParams(
+      files: [XFile(zip.path, mimeType: 'application/zip', name: artifactZipName(title))],
+      sharePositionOrigin: origin,
+    ));
+  } on DownloadCancelled {
+    // Stopped by the person.
+  } on ArtifactFileMismatch {
+    messenger?.showSnackBar(SnackBar(content: Text(l.artifactZipMismatch)));
+  } catch (_) {
+    messenger?.showSnackBar(SnackBar(content: Text(l.artifactDownloadFailed)));
+  } finally {
+    if (zip != null) await discardArtifactZip(zip);
+  }
+}
+
+/// A zip download's progress: files done of the total and bytes fetched, then the zipping.
+class ArtifactZipProgressView extends StatelessWidget {
+  const ArtifactZipProgressView({super.key, required this.progress});
+  final ValueListenable<ArtifactZipProgress> progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    return ValueListenableBuilder<ArtifactZipProgress>(
+      valueListenable: progress,
+      builder: (context, p, _) {
+        final zipping = p.phase == ArtifactZipPhase.zipping;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(zipping
+                ? l.artifactZipZipping(p.filesDone, p.filesTotal)
+                : l.artifactZipDownloading(p.filesDone, p.filesTotal)),
+            const SizedBox(height: 16),
+            LinearProgressIndicator(value: p.fraction),
+            const SizedBox(height: 8),
+            Text(
+              l.artifactZipBytes(formatBytes(p.bytesDone), formatBytes(p.bytesTotal)),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        );
+      },
+    );
   }
 }
 
@@ -308,8 +413,10 @@ Future<ArtifactFile?> _entryOf(BuildContext context, ArtifactFiles files) async 
   }
 }
 
-/// Runs a download under a small "Downloading…" dialog with Cancel; null when cancelled.
-Future<File?> _withProgress(BuildContext context, Future<File> Function(Future<void> cancel) run) async {
+/// Runs a download under a small "Downloading…" dialog with Cancel, or [content] in place of its spinner; null when
+/// cancelled.
+Future<File?> _withProgress(BuildContext context, Future<File> Function(Future<void> cancel) run,
+    {WidgetBuilder? content}) async {
   final l = AppLocalizations.of(context);
   final cancel = Completer<void>();
   final nav = Navigator.of(context, rootNavigator: true);
@@ -319,11 +426,12 @@ Future<File?> _withProgress(BuildContext context, Future<File> Function(Future<v
     barrierDismissible: false,
     useRootNavigator: true,
     builder: (c) => AlertDialog(
-      content: Row(children: [
-        const SizedBox(width: 22, height: 22, child: Spinner(strokeWidth: 2)),
-        const SizedBox(width: 16),
-        Expanded(child: Text(l.artifactDownloading)),
-      ]),
+      content: content?.call(c) ??
+          Row(children: [
+            const SizedBox(width: 22, height: 22, child: Spinner(strokeWidth: 2)),
+            const SizedBox(width: 16),
+            Expanded(child: Text(l.artifactDownloading)),
+          ]),
       actions: [
         TextButton(
           onPressed: () {
@@ -362,7 +470,7 @@ Future<void> showArtifactCardMenu(BuildContext context, ArtifactMarker marker,
       await showArtifactShareSheet(context,
           artifact: artifact, revision: marker.revision, newest: marker.revision >= artifact.latestRevision);
     case 'download':
-      await downloadArtifact(context, marker.artifactId, marker.revision);
+      await downloadArtifact(context, marker.artifactId, marker.revision, title: artifact?.title ?? marker.title);
     case 'copy':
       await copyArtifactLink(context, marker.artifactId, revision: marker.revision);
     case 'browser':

@@ -188,8 +188,9 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       ?edit,
       // Sharing writes: a view-only sign-in doesn't offer it, and the menu says why.
       if (a != null && rev != null && app.canWrite) MenuAction('share', AppIcons.iosShare, l.artifactShare),
-      if (n != null && rev != null)
-        MenuAction('download', AppIcons.download, multi ? l.artifactDownloadInBrowser : l.artifactDownload),
+      if (n != null && rev != null) MenuAction('download', AppIcons.download, l.artifactDownload),
+      // A multi-file revision zips here; the console's zip stays a second way (mobile-artifacts.md Q6).
+      if (n != null && rev != null && multi) MenuAction('downloadInBrowser', AppIcons.openInNew, l.artifactDownloadInBrowser),
       if (office && isAndroid && _files != null) MenuAction('openWith', AppIcons.northEast, l.artifactOpenWith),
       if (office && isApple && _files != null) MenuAction('preview', AppIcons.visibilityOutlined, l.artifactSystemPreview),
       MenuAction('browser', AppIcons.openInNew, l.artifactOpenInBrowser),
@@ -205,8 +206,8 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       case 'share' when a != null && n != null:
         await showArtifactShareSheet(context, artifact: a, revision: n, newest: n == (a.newest?.number ?? a.latestRevision));
       case 'download':
-        await downloadArtifact(context, widget.artifactId, n!);
-      case 'browser':
+        await downloadArtifact(context, widget.artifactId, n!, title: a?.title ?? widget.title ?? '');
+      case 'downloadInBrowser' || 'browser':
         await openArtifactInBrowser(context, widget.artifactId, revision: n);
       case 'copy':
         await copyArtifactLink(context, widget.artifactId, revision: n);
@@ -397,7 +398,8 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
           key: ValueKey('${widget.artifactId}:${rev.summary.number}'),
           revision: rev,
           files: files,
-          onDownload: () => downloadArtifact(context, widget.artifactId, rev.summary.number),
+          onDownload: () => downloadArtifact(context, widget.artifactId, rev.summary.number,
+              title: _lookup.artifact?.title ?? widget.title ?? ''),
           onOpenInBrowser: () => openArtifactInBrowser(context, widget.artifactId, revision: rev.summary.number),
           onOpenPage: () => openArtifactInBrowser(context, widget.artifactId, revision: rev.summary.number, inApp: true),
           onSystemPreview: isApple && officeFormat(rev.entryFile?.mediaType ?? '', rev.entry) != null
