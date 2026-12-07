@@ -347,3 +347,16 @@ no new server route.
   viewable, revision not ready or kept), 404 `ARTIFACT_FORK_SOURCE_GONE`; 409 `ARTIFACT_FORK_AGENT_REQUIRED` with
   `details.reason`, `ARTIFACT_ORG_LIMIT`, `ARTIFACT_IDEMPOTENCY_CONFLICT`, `ARTIFACTS_NOT_ENABLED`; 503
   `ARTIFACT_FORK_COPY_FAILED` (retry with the same key). Error bodies' `details` reach `ApiException.details`.
+
+## Session pull request (2026-12-07; from agentconnect `sessions.ts` and `docs/designs/mobile-pr-panel.md`)
+
+- `GET /orgs/{org}/sessions/{id}/pull-request[?refresh=true]` — the console's `SessionPullRequestDto`: identity, GitHub's
+  checks, current reviews and unresolved threads, the merge-when-ready overlay, `canArmAutoMerge` (the agent's access) and
+  `canMerge` (the caller's, agentconnect #4630). A 404 means no pull request (no run link and no PR on the session's branch,
+  no GitHub App, or a session the caller can't see). `refresh=true` skips the CP's 20 s cache; reads are not stored.
+- GitHub trouble is data, not an error: `degraded` with `degradedReason` (`rate_limited` / `denied` / `unreachable`), the
+  identity kept and the lists empty.
+- Fields an older CP omits: `provider` (reads as GitHub), `headOid`, `canMerge` (the app offers no writes without it, decision
+  12), `linkedBy` / `linkBranch` / `linkScope` / `linkAmbiguous`, `autoMergeSessionPlaced`.
+- `POST …/pull-request/merge {expectedHeadOid}` and `POST …/pull-request/auto-merge {enabled}` need `mcp:write`; the merge
+  answers 409 `PULL_REQUEST_HEAD_MOVED` when the head the caller saw is no longer the head (agentconnect #4702).

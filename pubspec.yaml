@@ -66,6 +66,8 @@ dev_dependencies:
     sdk: flutter
   # A fake web view platform for the artifact web view's tests.
   webview_flutter_platform_interface: ^2.15.1
+  # Timers on a fake clock for the pull-request probe's cadence tests.
+  fake_async: ^1.3.3
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is

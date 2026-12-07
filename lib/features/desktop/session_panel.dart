@@ -15,10 +15,12 @@ import '../../ui/theme.dart';
 import '../artifacts/artifact_list.dart';
 import '../artifacts/artifact_viewer.dart';
 import '../files/workspace_tree.dart';
+import '../pull_request/pull_request_pane.dart';
+import '../pull_request/pull_request_probe.dart';
 import '../sessions/workspace_sheet.dart';
 
 /// The tabs of the side panel, in the web console's order.
-enum PanelTab { sessions, files, git, tasks, artifacts }
+enum PanelTab { sessions, files, git, pr, tasks, artifacts }
 
 /// What the conversation on screen gives the side panel: its workspace and
 /// the tasks it started. Null for a new chat (the panel then has Sessions only).
@@ -29,7 +31,11 @@ class PanelWorkspace {
     this.threads = const [],
     this.onOpenThread,
     this.opensOn,
+    this.pullRequest,
   });
+
+  /// The session's pull request: the PR tab shows while the probe offers it.
+  final PullRequestProbe? pullRequest;
 
   /// The tab this conversation opens on, when not Sessions.
   final PanelTab? opensOn;
@@ -92,7 +98,9 @@ class SessionPanel extends ChangeNotifier {
     // workspace, and an expanded thread of it is that session's.
     return [
       for (final t in PanelTab.values)
-        if (t != PanelTab.artifacts || (_artifacts && w.ref.sessionId != null)) t,
+        if ((t != PanelTab.artifacts || (_artifacts && w.ref.sessionId != null)) &&
+            (t != PanelTab.pr || (w.pullRequest?.shown ?? false)))
+          t,
     ];
   }
 
@@ -360,6 +368,15 @@ class SessionSidePanel extends StatelessWidget {
         PanelTab.git => Scaffold(
           body: WorkspaceGit(ws: w.ref, onStatus: (g) => panel.reportGit(g.files.length)),
         ),
+        // The console's density on the Mac (decision 10); it polls while it is the tab on screen.
+        PanelTab.pr when w.pullRequest != null => Scaffold(
+          body: PullRequestPane(
+            probe: w.pullRequest!,
+            dense: false,
+            active: panel.tab == PanelTab.pr && panel.shown,
+          ),
+        ),
+        PanelTab.pr => const SizedBox.shrink(),
         PanelTab.artifacts => _TabNavigator(
           navKey: panel.artifactsKey,
           page: Builder(
@@ -413,6 +430,7 @@ class SessionSidePanel extends StatelessWidget {
                           PanelTab.sessions => AppIcons.forumOutlined,
                           PanelTab.files => AppIcons.accountTreeOutlined,
                           PanelTab.git => AppIcons.commit,
+                          PanelTab.pr => AppIcons.mergeType,
                           PanelTab.tasks => AppIcons.checklist,
                           PanelTab.artifacts => AppIcons.layersOutlined,
                         },
@@ -420,12 +438,14 @@ class SessionSidePanel extends StatelessWidget {
                           PanelTab.sessions => l.tabSessions,
                           PanelTab.files => l.tabFiles,
                           PanelTab.git => l.tabGit,
+                          PanelTab.pr => l.tabPullRequest,
                           PanelTab.tasks => l.tabTasks,
                           PanelTab.artifacts => l.tabArtifacts,
                         },
                         badge: switch (t) {
                           PanelTab.tasks => running,
                           PanelTab.git => panel.gitChanges,
+                          PanelTab.pr => _prThreads(w?.pullRequest),
                           _ => 0,
                         },
                         selected: panel.tab == t,
@@ -450,6 +470,12 @@ class SessionSidePanel extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Unresolved threads for the PR tab's count; none while GitHub is degraded.
+int _prThreads(PullRequestProbe? probe) {
+  final v = probe?.view;
+  return v == null || v.degraded ? 0 : v.unresolvedCount;
 }
 
 /// A tab with a navigator of its own, measured against the panel.

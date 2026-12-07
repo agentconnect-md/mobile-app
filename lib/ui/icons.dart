@@ -58,6 +58,7 @@ abstract final class AppIcons {
   static IconData get folderOutlined => _sf ? CupertinoIcons.folder : Icons.folder_outlined;
   static IconData get folderZipOutlined => _sf ? CupertinoIcons.archivebox : Icons.folder_zip_outlined;
   static IconData get forkRight => _sf ? CupertinoIcons.arrow_branch : Icons.fork_right;
+  static IconData get mergeType => _sf ? CupertinoIcons.arrow_merge : Icons.merge_type;
   static IconData get forumOutlined => _sf ? CupertinoIcons.bubble_left_bubble_right : Icons.forum_outlined;
   static IconData get gppMaybeOutlined => _sf ? CupertinoIcons.exclamationmark_shield : Icons.gpp_maybe_outlined;
   static IconData get groupOutlined => _sf ? CupertinoIcons.person_2 : Icons.group_outlined;

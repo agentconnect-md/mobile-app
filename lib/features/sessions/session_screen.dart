@@ -27,6 +27,7 @@ import 'task_widgets.dart';
 import 'thread_screen.dart';
 import 'thread_widgets.dart';
 import 'workspace_sheet.dart';
+import '../pull_request/pull_request_probe.dart';
 import 'session_details.dart';
 import 'session_header_bar.dart';
 import 'share_sheet.dart';
@@ -97,6 +98,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     });
     _load();
     _loadInfo();
+    _newProbe();
     _publish();
   }
 
@@ -124,6 +126,36 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final app = AppScope.read(context);
     showParticipants(context,
         agents: _members(app), people: _humans().values.toList(), onFocus: (id) => _focus(id));
+  }
+
+  /// The focused session's pull request (mobile-pr-panel.md §3.1); null for a coordinator, whose page has none.
+  PullRequestProbe? _pr;
+
+  /// A probe for the session shown now; a switch of session starts a new one.
+  void _newProbe() {
+    _pr?.removeListener(_prChanged);
+    _pr?.dispose();
+    _pr = null;
+    final s = _session;
+    final app = AppScope.read(context);
+    final agent = app.orgData?.agent(s.agentId);
+    // A known agent with no git checkout has no pull request to read.
+    if (s.coordinator || (agent != null && agent.workspace == null)) return;
+    final org = app.current!.orgId;
+    final id = s.sessionId;
+    _pr = PullRequestProbe(({bool refresh = false}) => app.client.pullRequest(org, id, refresh: refresh))
+      ..setForeground(_looking)
+      ..addListener(_prChanged)
+      ..start();
+  }
+
+  bool? _prWasShown;
+  void _prChanged() {
+    if (!mounted) return;
+    final shown = _pr?.shown ?? false;
+    // The Mac's panel lists its tabs from the published workspace; its count follows the read.
+    _publish();
+    if (shown != _prWasShown) setState(() => _prWasShown = shown);
   }
 
   /// The member's read state, synced with the console: told what this
@@ -163,6 +195,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _pr?.setForeground(state == AppLifecycleState.resumed);
     if (state != AppLifecycleState.resumed) {
       _looking = false;
       return;
@@ -244,6 +277,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _load();
     _loadTasks();
     _loadInfo();
+    _newProbe();
     _publish();
   }
 
@@ -296,6 +330,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         tasks: _tasks,
         threads: _threadList,
         onOpenThread: (root) => _openThread(root, AppScope.read(context).orgData?.agent(s.agentId)),
+        pullRequest: _pr,
         // As the console opens them: a coordinator on its tasks, a task's page on its files.
         opensOn: s.coordinator
             ? PanelTab.tasks
@@ -359,6 +394,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _pr?.removeListener(_prChanged);
+    _pr?.dispose();
     _reads?.hide(this);
     _sub?.cancel();
     _debounce?.cancel();
@@ -592,6 +629,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           onTurnDone: () {
             _load(silent: true);
             _loadTasks();
+            _pr?.turnEnded();
           },
           runDefaults: RunDefaults(
               model: agent?.model ?? s.model, effort: s.effort, permissionMode: s.permissionMode, agent: agent),
@@ -723,6 +761,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                 tasks: _tasks,
                 threads: _threadList,
                 onOpenThread: (root) => _openThread(root, agent),
+                pullRequest: _pr,
               ),
               icon: Badge(
                 isLabelVisible: _tasks.any((t) => t.running),
