@@ -15,6 +15,7 @@ abstract final class AppIcons {
   static IconData get add => _sf ? CupertinoIcons.plus : Icons.add;
   static IconData get addCircleOutline => _sf ? CupertinoIcons.plus_circle : Icons.add_circle_outline;
   static IconData get addCommentOutlined => _sf ? CupertinoIcons.plus_bubble : Icons.add_comment_outlined;
+  static IconData get alternateEmail => _sf ? CupertinoIcons.at : Icons.alternate_email;
   static IconData get arrowDownward => _sf ? CupertinoIcons.arrow_down : Icons.arrow_downward;
   static IconData get arrowUpward => _sf ? CupertinoIcons.arrow_up : Icons.arrow_upward;
   static IconData get articleOutlined => _sf ? CupertinoIcons.doc_text : Icons.article_outlined;
