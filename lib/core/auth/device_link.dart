@@ -18,10 +18,13 @@ const deviceLinkGrantType = 'urn:agentconnect:params:oauth:grant-type:device-lin
 
 /// `POST /oauth/device-link`'s answer.
 class DeviceLinkClaim {
-  const DeviceLinkClaim({required this.interval, required this.expiresIn, this.consoleOrigin});
+  const DeviceLinkClaim({required this.interval, required this.expiresIn, this.consoleOrigin, this.matchNumber});
   final int interval;
   final int expiresIn;
   final String? consoleOrigin;
+
+  /// The number the member picks on the console (number matching, §4.1); null from a server without it.
+  final int? matchNumber;
 }
 
 Map<String, dynamic>? _json(String body) {
@@ -64,10 +67,12 @@ Future<DeviceLinkClaim> claimDeviceLink(
   if (m == null) throw OAuthError('claim_failed', status: r.status);
   int n(Object? v, int d) => v is num ? v.toInt() : int.tryParse('$v') ?? d;
   final origin = m['console_origin'];
+  final match = m['match_number'];
   return DeviceLinkClaim(
     interval: n(m['interval'], 2).clamp(1, 60),
     expiresIn: n(m['expires_in'], 60),
     consoleOrigin: origin is String && origin.isNotEmpty ? origin : null,
+    matchNumber: match is num && match >= 10 && match <= 99 ? match.toInt() : null,
   );
 }
 
@@ -158,7 +163,7 @@ class QrCancel {
 
 /// Discovery → registration (shared with browser sign-in through [clients]
 /// and [redirectUri]) → claim → polling. [onClaimed] runs once the console
-/// shows this phone, so the screen can say "Confirm on your computer".
+/// shows this phone, with the number to pick there, so the screen can say "Confirm on your computer".
 class QrSignInFlow {
   QrSignInFlow({
     required this.clients,
@@ -189,7 +194,7 @@ class QrSignInFlow {
   /// Polls that may fail on the network in a row before the sign-in gives up.
   static const networkRetries = 3;
 
-  Future<QrGrant> run(QrLink link, {void Function()? onClaimed, QrCancel? cancel}) async {
+  Future<QrGrant> run(QrLink link, {void Function(int? matchNumber)? onClaimed, QrCancel? cancel}) async {
     try {
       return await _run(link, onClaimed, cancel ?? QrCancel());
     } on NotAnAgentConnectServer {
@@ -239,7 +244,7 @@ class QrSignInFlow {
     return info.tokenParams(id);
   }
 
-  Future<QrGrant> _run(QrLink link, void Function()? onClaimed, QrCancel cancel) async {
+  Future<QrGrant> _run(QrLink link, void Function(int? matchNumber)? onClaimed, QrCancel cancel) async {
     final server = await discover(link.apiBase, fetch: _fetch);
     _check(cancel);
     final endpoint = server.deviceLinkEndpoint;
@@ -272,7 +277,7 @@ class QrSignInFlow {
       throw QrSignInException(QrSignInError.mismatch, 'console_origin');
     }
     _check(cancel);
-    onClaimed?.call();
+    onClaimed?.call(claim.matchNumber);
     final tokens = await _poll(server, link, clientId, verifier, claim.interval, cancel);
     return QrGrant(SignInGrant(link.apiBase, server, clientId, tokens), shown ?? named);
   }

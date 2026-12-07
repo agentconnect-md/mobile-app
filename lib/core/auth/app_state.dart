@@ -842,7 +842,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// code, waits for the console's approval and reads who signed in. The
   /// account is not stored until [openQrAccount]; [discardQrAccount] takes it
   /// back. Throws [QrSignInException].
-  Future<QrPending> qrSignIn(QrLink link, {void Function()? onClaimed, QrCancel? cancel}) async {
+  Future<QrPending> qrSignIn(QrLink link, {void Function(int? matchNumber)? onClaimed, QrCancel? cancel}) async {
     final stop = cancel ?? QrCancel();
     final redirect = qrEnv(link.apiBase, link.consoleOrigin).redirectUri;
     final flow = _qrFlowFactory?.call(redirect, clients, devices) ??

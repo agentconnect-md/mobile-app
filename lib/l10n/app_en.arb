@@ -1903,6 +1903,22 @@
       }
     }
   },
+  "qrConfirmMatch": "Your computer asks whether {device} may sign in. Pick this number there:",
+  "@qrConfirmMatch": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "qrMatchNumberLabel": "Number to pick on your computer: {number}",
+  "@qrMatchNumberLabel": {
+    "placeholders": {
+      "number": {
+        "type": "String"
+      }
+    }
+  },
   "qrThisDevice": "this phone",
   "qrReviewTitle": "Signed in to {org}",
   "@qrReviewTitle": {

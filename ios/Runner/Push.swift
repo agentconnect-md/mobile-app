@@ -16,6 +16,8 @@ import UserNotifications
 ///   are off here, or its organization did not register.
 /// - A clear is a background push (`content-available`) whose `ac.clear` lists
 ///   the tags to remove; `ac.badge` is that organization's count.
+/// - A farewell is a clear with `ac.signedOut`: the organization was signed out
+///   on the server, so all of its notifications and its badge share go.
 ///
 /// Nothing here logs a token, a title or a name.
 final class Push {
@@ -25,6 +27,7 @@ final class Push {
   private static let enabledKey = "agentconnect.push.enabled"
   private static let orgsKey = "agentconnect.push.orgs"
   private static let badgesKey = "agentconnect.push.badges"
+  private static let registeredAtKey = "agentconnect.push.registeredAt"
 
   /// Token requests waiting for the system's answer.
   private var waiting: [FlutterResult] = []
@@ -114,8 +117,17 @@ final class Push {
   // MARK: State from Dart (kept for a push that arrives with no Dart running)
 
   func setState(enabled: Bool, orgs: [String]) {
+    // When each organization joined the set: a farewell from before then ends an earlier sign-in.
+    var since = registeredAt
+    let now = Date().timeIntervalSince1970
+    for org in Set(orgs).subtracting(self.orgs) { since[org] = now }
+    defaults.set(since.filter { orgs.contains($0.key) }, forKey: Self.registeredAtKey)
     defaults.set(enabled, forKey: Self.enabledKey)
     defaults.set(orgs, forKey: Self.orgsKey)
+  }
+
+  private var registeredAt: [String: Double] {
+    (defaults.dictionary(forKey: Self.registeredAtKey) as? [String: Double]) ?? [:]
   }
 
   /// Each organization's count as its server last gave it (`/me/attention`).
@@ -162,6 +174,13 @@ final class Push {
     toDart?("pushReceived", nil)
     let tags = Self.tags(raw)
     let org = ac["orgId"] as? String
+    if Self.signedOut(ac), let org {
+      // Registered again after the revocation: this farewell ends an earlier sign-in.
+      if let at = Self.date(ac["at"]), let since = registeredAt[org], since > at.timeIntervalSince1970 {
+        return done(.noData)
+      }
+      return farewell(org, tags: tags, done: done)
+    }
     // The badge only for an organization still registered here with
     // notifications allowed: a late clear must not bring back a badge that was
     // removed when notifications were blocked or the org signed out.
@@ -175,6 +194,40 @@ final class Push {
       guard let total else { return done(.newData) }
       UNUserNotificationCenter.current().setBadgeCount(total) { _ in done(.newData) }
     }
+  }
+
+  /// The organization was signed out on the server (agentconnect `mobile-devices-qr-login.md` §7.3):
+  /// remove its delivered notifications, stop presenting its pushes and drop its badge share.
+  private func farewell(_ org: String, tags: [String], done: @escaping (UIBackgroundFetchResult) -> Void) {
+    defaults.set(orgs.subtracting([org]).sorted(), forKey: Self.orgsKey)
+    defaults.set(registeredAt.filter { $0.key != org }, forKey: Self.registeredAtKey)
+    var b = badges
+    b.removeValue(forKey: org)
+    defaults.set(b, forKey: Self.badgesKey)
+    let registered = orgs
+    let total = b.filter { registered.contains($0.key) }.values.reduce(0, +)
+    let center = UNUserNotificationCenter.current()
+    center.getDeliveredNotifications { delivered in
+      let ofOrg = delivered.filter { (Self.ac($0.request.content.userInfo)?["orgId"] as? String) == org }
+        .map { $0.request.identifier }
+      Notifier.shared.clear(tags + ofOrg) {
+        center.setBadgeCount(total) { _ in done(.newData) }
+      }
+    }
+  }
+
+  static func date(_ v: Any?) -> Date? {
+    guard let s = v as? String else { return nil }
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return f.date(from: s) ?? ISO8601DateFormatter().date(from: s)
+  }
+
+  static func signedOut(_ ac: [String: Any]) -> Bool {
+    if let b = ac["signedOut"] as? Bool { return b }
+    if let n = ac["signedOut"] as? NSNumber { return n.boolValue }
+    if let s = ac["signedOut"] as? String { return s == "1" || s == "true" }
+    return false
   }
 
   /// `clear` as an array of tags, a JSON array string, or tags separated by commas.
