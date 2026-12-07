@@ -398,6 +398,36 @@ void main() {
       expect(sent.where((m) => m['type'] == 'attach'), hasLength(2), reason: 'asked once');
     });
 
+    test("two agents writing different turns are both picked up, and both resume after a reconnect", () {
+      final sent = <Map<String, dynamic>>[];
+      final c = _chat(sent)..attachOnReady = true;
+      c.debugFrame(_ready([_a, _b]));
+      c
+        ..debugFrame(attached(_a, turnId: 'turn-a', generation: 1))
+        ..debugFrame(attached(_b, turnId: 'turn-b', generation: 5));
+      final resumes = sent.where((m) => m['type'] == 'resume').toList();
+      expect(resumes.map((m) => (m['turnId'], m['agentId'], m['generation'])),
+          [('turn-a', _a, 2), ('turn-b', _b, 6)]);
+      c
+        ..debugFrame(_text('turn-a', _a, 0, 'from A', 'pa'))
+        ..debugFrame(_text('turn-b', _b, 0, 'from B', 'pb'));
+      expect(c.items.map((i) => i.text), ['from A', 'from B']);
+
+      c.debugClosed();
+      c.debugConnect((s) => sent.add(jsonDecode(s) as Map<String, dynamic>));
+      c.debugFrame(_ready([_a, _b]));
+      final again = sent.where((m) => m['type'] == 'resume').skip(2).toList();
+      expect(again.map((m) => (m['turnId'], m['agentId'], m['afterIndex'])),
+          [('turn-a', _a, 0), ('turn-b', _b, 0)]);
+      expect(sent.where((m) => m['type'] == 'attach'), hasLength(2), reason: 'the probe is asked once');
+
+      c.debugFrame(_done('turn-a', _a));
+      expect(c.busy, isFalse);
+      expect(c.streaming, isTrue, reason: "B's turn goes on");
+      c.debugFrame(_done('turn-b', _b));
+      expect(c.streaming, isFalse);
+    });
+
     test('a single-agent chat resumes the turn it finds', () {
       final sent = <Map<String, dynamic>>[];
       final c = _chat(sent)..attachOnReady = true;

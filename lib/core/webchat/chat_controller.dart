@@ -160,6 +160,9 @@ class ChatLane {
   /// Resumes sent for this lane: the daemon takes only one numbered above the last.
   int resumeGen = 0;
 
+  /// Picked up on open (`attach`) though not the person's turn: it is resumed after a reconnect too.
+  bool resumable = false;
+
   /// A resume waits for its verdict. [attaching]: it checks a `busy` answer to a turn sent again;
   /// [lenient]: the relay asked for it (`resync`), so "not now" leaves the lane waiting.
   bool resuming = false;
@@ -419,7 +422,7 @@ class ChatController extends ChangeNotifier {
     _resuming = _attaching = _lenient = false;
     // Agents' own turns aren't resumed: their lanes end here and the transcript reload shows them.
     for (final l in _lanes.values) {
-      if (l.turnId != _turnId) l.done = true;
+      if (l.turnId != _turnId && !l.resumable) l.done = true;
     }
     if (conn == ChatConn.readOnly) return;
     conn = ChatConn.lost;
@@ -491,6 +494,7 @@ class ChatController extends ChangeNotifier {
           _write(s.frame);
         }
         _recover();
+        _recoverOthers();
         _probeAttach();
       case AckFrame(turnId: final id?) when _steerIds.contains(id):
         final s = _steers.remove(id);
@@ -868,20 +872,32 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  /// A probe found [turnId] still streaming for [agent]: it becomes the running turn here and is replayed.
+  /// Lanes picked up on open that aren't the running turn resume on a new connection on their own.
+  void _recoverOthers() {
+    if (!multi) return;
+    for (final l in _lanes.values.where((l) => l.resumable && !l.done && l.turnId != _turnId).toList()) {
+      _resumeLane(l);
+    }
+  }
+
+  /// A probe found [turnId] still streaming for [agent]: the first becomes the running turn here, another
+  /// agent's different turn streams in a lane of its own, and each is replayed from its start.
   void _attached(String turnId, String? agent, int? generation) {
-    if (busy && turnId != _turnId) return;
     if (!multi) {
+      if (busy && turnId != _turnId) return;
       _openTurn(turnId, 0);
       _resumeGen = generation ?? 0;
       _unacked = null;
       _resume();
       return;
     }
-    busy = true;
-    _turnId ??= turnId;
+    if (!busy) {
+      busy = true;
+      _turnId = turnId;
+    }
     final lane = _lane(turnId, agent)
       ..acked = true
+      ..resumable = turnId != _turnId
       ..resumeGen = generation ?? 0;
     _resumeLane(lane);
   }
