@@ -105,7 +105,7 @@ void main() {
   });
 
   testWidgets('a fallback the page reports is explained with Open in browser and Download', (tester) async {
-    await viewer(tester, api());
+    await viewer(tester, api()..extraFiles = const ['about.html', 'logo.png']);
     await page({'v': 1, 't': 'fallback', 'reason': 'no-service-worker'});
     await tester.pump();
     expect(find.textContaining('Only the first page of this site shows here'), findsOneWidget);
@@ -114,6 +114,20 @@ void main() {
     await tester.tap(find.byTooltip('Dismiss'));
     await tester.pump();
     expect(find.byType(HostNoticeBar), findsNothing);
+  });
+
+  testWidgets('a single-file page shows no "first page only" notice: nothing else could fail to load',
+      (tester) async {
+    await viewer(tester, api()..extraFiles = const []);
+    for (final reason in ['no-service-worker', 'registration-failed', 'timeout', 'no-content-domain']) {
+      await page({'v': 1, 't': 'fallback', 'reason': reason});
+      await tester.pump();
+      expect(find.byType(HostNoticeBar), findsNothing, reason: reason);
+    }
+    // A page that cannot be shown at all still says so.
+    await page({'v': 1, 't': 'fallback', 'reason': 'too-large'});
+    await tester.pump();
+    expect(find.byType(HostNoticeBar), findsOneWidget);
   });
 
   testWidgets('a site page the page reports is passed back when the revision opens again', (tester) async {

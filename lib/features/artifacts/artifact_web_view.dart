@@ -262,11 +262,19 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
     ]);
   }
 
+  /// An HTML entry with no other file in its revision: nothing else of the site could fail to load.
+  bool get _singlePage {
+    final r = widget.revision;
+    final files = r.files.isNotEmpty ? r.files.length : r.summary.fileCount;
+    return files <= 1 && artifactKind(r.summary.entryMediaType, r.entry) == ArtifactKind.page;
+  }
+
   String? _noticeText(AppLocalizations l) {
     if (_entryFailed) return l.artifactHostEntryFailed;
     return switch (_fallback) {
       null || HostFallbackReason.unknown => null,
-      final r when r.entryOnly => l.artifactHostEntryOnly,
+      // A page that is its revision's only file loses nothing when the page draws it alone.
+      final r when r.entryOnly => _singlePage ? null : l.artifactHostEntryOnly,
       HostFallbackReason.tooLarge => l.artifactHostTooLarge,
       HostFallbackReason.noPreview => l.artifactNoPreview,
       _ => l.artifactPreviewFailed,
