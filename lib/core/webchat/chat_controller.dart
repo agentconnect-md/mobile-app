@@ -403,6 +403,10 @@ class ChatController extends ChangeNotifier {
     _ready = false;
     // Verdicts asked for on that connection never come.
     _resuming = _attaching = _lenient = false;
+    // Agents' own turns aren't resumed: their lanes end here and the transcript reload shows them.
+    for (final l in _lanes.values) {
+      if (l.turnId != _turnId) l.done = true;
+    }
     if (conn == ChatConn.readOnly) return;
     conn = ChatConn.lost;
     _dropQueue(ComposerNoteKind.queueLost);
@@ -1044,10 +1048,13 @@ class ChatController extends ChangeNotifier {
   /// a turn isn't listed twice (transcript above, live copy below). Doesn't
   /// notify: it is called while the view is about to rebuild anyway.
   void dropSettled() {
-    if (busy) return;
+    if (busy || streaming) return;
     items.clear();
-    _lanes.removeWhere((_, l) => l.done);
+    _lanes.clear();
   }
+
+  /// A lane is still being written: an agent-started turn can outlive the person's.
+  bool get streaming => _lanes.values.any((l) => !l.done);
 
   /// Answers an in-stream approval card.
   void answerPermission(LiveItem item, bool allow) {

@@ -277,7 +277,7 @@ class _ChatViewState extends State<ChatView> {
   void _settle() {
     final c = _chat;
     final mark = _liveMark;
-    if (c == null || mark == null || c.busy || c.items.isEmpty) return;
+    if (c == null || mark == null || c.busy || c.streaming || c.items.isEmpty) return;
     final tail = widget.header.sublist(storedBefore(widget.header, mark));
     if (!liveTurnStored(tail, c.items, waited: _waited)) return;
     c.dropSettled();
@@ -326,7 +326,7 @@ class _ChatViewState extends State<ChatView> {
     // the turn was saved after the first refresh.
     _quiet?.cancel();
     _waited = false;
-    if (_liveMark != null && !c.busy && c.items.isNotEmpty) {
+    if (_liveMark != null && !c.busy && !c.streaming && c.items.isNotEmpty) {
       _quiet = Timer(_settleWait, () {
         if (!mounted) return;
         setState(() {

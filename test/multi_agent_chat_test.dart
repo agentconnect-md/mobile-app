@@ -235,4 +235,34 @@ void main() {
     c.debugFrame(_done(id, _a));
     expect(c.busy, isFalse);
   });
+
+  test("an agent-started lane that outlives the person's turn keeps its rows", () {
+    final sent = <Map<String, dynamic>>[];
+    final c = _chat(sent)..debugFrame(_ready([_a, _b]));
+    c.send('hello');
+    final id = _turn(sent)['turnId'] as String;
+    c
+      ..debugFrame(_text(id, _a, 0, 'A', 'pa'))
+      ..debugFrame(_text(id, _b, 0, 'B', 'pb'))
+      ..debugFrame(_text('peer-turn', _b, 0, 'still', 'pp'))
+      ..debugFrame(_done(id, _a))
+      ..debugFrame(_done(id, _b));
+    expect(c.busy, isFalse);
+    expect(c.streaming, isTrue);
+    c.dropSettled();
+    c.debugFrame(_text('peer-turn', _b, 1, ' going', 'pp'));
+    expect(c.items.where((i) => i.kind == LiveKind.agent).map((i) => i.text), contains('still going'));
+    c.debugFrame(_done('peer-turn', _b));
+    c.dropSettled();
+    expect(c.items, isEmpty);
+  });
+
+  test('a lost connection ends the lanes of turns agents started', () {
+    final sent = <Map<String, dynamic>>[];
+    final c = _chat(sent)..debugFrame(_ready([_a, _b]));
+    c.debugFrame(_text('peer-turn', _b, 0, 'x', 'pp'));
+    expect(c.streaming, isTrue);
+    c.debugClosed();
+    expect(c.streaming, isFalse);
+  });
 }
