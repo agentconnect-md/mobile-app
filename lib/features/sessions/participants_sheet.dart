@@ -1,0 +1,164 @@
+import 'package:flutter/material.dart';
+
+import '../../core/api/models.dart';
+import '../../l10n/app_localizations.dart';
+import '../../ui/adaptive.dart';
+import '../../ui/icons.dart';
+import '../../ui/platform.dart';
+import '../../ui/theme.dart';
+import '../../ui/widgets.dart';
+import '../nav.dart';
+
+/// One agent of a conversation, as its header and participants sheet show it.
+class RoomMember {
+  const RoomMember({required this.session, this.agent, this.focused = false});
+
+  /// The agent's session in this conversation.
+  final SessionRow session;
+  final Agent? agent;
+  final bool focused;
+
+  String get name => agent?.label ?? session.agentName;
+}
+
+/// The conversation's agents and people (design §5.6): tapping an agent makes it the focus, ↗ opens the agent.
+Future<void> showParticipants(BuildContext context,
+    {required List<RoomMember> agents, required List<String> people, ValueChanged<String>? onFocus}) {
+  return showAppSheet<void>(
+    context: context,
+    showDragHandle: true,
+    useSafeArea: true,
+    isScrollControlled: true,
+    builder: (c) => _ParticipantsSheet(agents: agents, people: people, onFocus: onFocus),
+  );
+}
+
+class _ParticipantsSheet extends StatelessWidget {
+  const _ParticipantsSheet({required this.agents, required this.people, this.onFocus});
+  final List<RoomMember> agents;
+  final List<String> people;
+  final ValueChanged<String>? onFocus;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    Widget section(String text) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Text(text.toUpperCase(), style: mono(context, size: 11, color: p.tertiary)),
+        );
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          section(l.headerAgents),
+          for (final a in agents)
+            ListTile(
+              minTileHeight: 52,
+              leading: AgentAvatar(
+                  iconUrl: a.agent?.iconUrl, runtime: a.agent?.runtime, name: a.name, size: 30, showDot: false),
+              title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: a.focused && (a.agent?.model ?? a.session.model) != null
+                  ? Text([a.agent?.model ?? a.session.model, a.agent?.daemonName].whereType<String>().join(' · '),
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 12))
+                  : null,
+              selected: a.focused && agents.length > 1,
+              onTap: agents.length > 1 && !a.focused
+                  ? () {
+                      Haptics.selection();
+                      Navigator.of(context).maybePop();
+                      onFocus?.call(a.session.sessionId);
+                    }
+                  : null,
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (a.focused && agents.length > 1)
+                  Semantics(label: l.focusedAgent, child: Icon(AppIcons.check, size: 18, color: p.brandText)),
+                if (a.agent != null)
+                  IconButton(
+                    tooltip: l.openAgentNamed(a.name),
+                    onPressed: () {
+                      Navigator.of(context).maybePop();
+                      openAgent(context, a.agent!);
+                    },
+                    icon: Icon(AppIcons.northEast, size: 18),
+                  ),
+              ]),
+            ),
+          if (people.isNotEmpty) ...[
+            section(l.headerPeopleSection),
+            for (final name in people)
+              ListTile(
+                minTileHeight: 48,
+                leading: PersonFace(name: name, size: 30),
+                title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+  }
+}
+
+/// A person's initial in a circle.
+class PersonFace extends StatelessWidget {
+  const PersonFace({super.key, required this.name, required this.size});
+  final String name;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: p.sunken, shape: BoxShape.circle, border: Border.all(color: p.canvas, width: 1.5)),
+      child: Text(name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+          style: TextStyle(fontSize: size * 0.42, fontWeight: FontWeight.w600, color: p.secondary)),
+    );
+  }
+}
+
+/// The phone header's button for a conversation of several agents: the focused agent's face, up to two more,
+/// and "+N" for the rest. Opens the participants sheet.
+class RoomFaces extends StatelessWidget {
+  const RoomFaces({super.key, required this.agents, required this.onTap});
+  final List<RoomMember> agents;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    final focused = agents.firstWhere((a) => a.focused, orElse: () => agents.first);
+    final others = agents.where((a) => !identical(a, focused)).toList();
+    Widget face(RoomMember a) => Container(
+          decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: p.canvas, width: 1.5)),
+          child: AgentAvatar(iconUrl: a.agent?.iconUrl, runtime: a.agent?.runtime, name: a.name, size: 24, showDot: false),
+        );
+    return Semantics(
+      button: true,
+      label: '${l.headerAgents}: ${agents.map((a) => a.name).join(', ')}',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              face(focused),
+              for (final a in others.take(2)) Transform.translate(offset: const Offset(-6, 0), child: face(a)),
+              if (others.length > 2)
+                Transform.translate(
+                  offset: const Offset(-4, 0),
+                  child: Text('+${others.length - 2}', style: mono(context, size: 11, color: p.secondary)),
+                ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}

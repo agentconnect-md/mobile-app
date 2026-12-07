@@ -1190,9 +1190,38 @@ class SessionAccess {
 
 /// What a session's detail adds to its list row: who can see it, and the
 /// conversation it is a task of.
+/// One agent of a multi-agent webchat conversation's live roster (`participants` on the session detail).
+class RosterEntry {
+  const RosterEntry(this.agentId, {this.name, this.primary = false});
+  final String agentId;
+  final String? name;
+  final bool primary;
+}
+
 class SessionInfo {
-  const SessionInfo({required this.access, this.parentId, this.parentTitle, this.task = false});
+  const SessionInfo(
+      {required this.access,
+      this.parentId,
+      this.parentTitle,
+      this.task = false,
+      this.participants,
+      this.ownsConversation = false});
   final SessionAccess access;
+
+  /// A multi-agent webchat conversation's roster in pick order, primary first; null otherwise (or from a
+  /// server that predates it).
+  final List<RosterEntry>? participants;
+
+  /// The caller owns this webchat conversation.
+  final bool ownsConversation;
+
+  /// The roster's primary agent, when the detail names one.
+  String? get primaryAgentId {
+    for (final p in participants ?? const <RosterEntry>[]) {
+      if (p.primary) return p.agentId;
+    }
+    return null;
+  }
 
   /// The session that started this one (a task's coordinator conversation).
   final String? parentId;
@@ -1209,6 +1238,14 @@ class SessionInfo {
       parentId: asStr(parent['id']),
       parentTitle: asStr(parent['title']),
       task: m['task'] == true,
+      participants: m['participants'] is List
+          ? [
+              for (final x in asList(m['participants']))
+                if (asStr(asMap(x)['agentId']) case final id?)
+                  RosterEntry(id, name: asStr(asMap(x)['name']), primary: asMap(x)['primary'] == true),
+            ]
+          : null,
+      ownsConversation: m['ownsConversation'] == true,
     );
   }
 }

@@ -1650,6 +1650,15 @@
   "whoCanSee": "Who can see it",
   "headerPeople": "People in this session",
   "headerAgents": "Agents",
+  "focusedAgent": "Shown now",
+  "viewingRecordOf": "Viewing {agent}'s record, with its tool steps",
+  "@viewingRecordOf": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
   "headerPeopleSection": "People",
   "openAgentNamed": "Open {agent}",
   "@openAgentNamed": {"placeholders": {"agent": {"type": "String"}}},
