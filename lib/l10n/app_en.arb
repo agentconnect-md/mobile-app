@@ -2468,5 +2468,11 @@
   "@computerVideoRtt": {"placeholders": {"ms": {"type": "int"}}},
   "computerVideoConnecting": "Starting video…",
   "computerConnectionDetails": "Connection details",
-  "computerClose": "Close"
+  "computerClose": "Close",
+  "computerBrowserLiveLine": "Browser · {path}",
+  "@computerBrowserLiveLine": {"placeholders": {"path": {"type": "String"}}},
+  "computerLive": "Live",
+  "computerLiveTitle": "Stream over mobile data?",
+  "computerLiveBody": "Live frames of the browser use more data than screenshots, up to about 1 GB an hour.",
+  "computerLiveConfirm": "Stream"
 }

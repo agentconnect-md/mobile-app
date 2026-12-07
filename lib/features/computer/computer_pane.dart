@@ -274,6 +274,12 @@ class _ComputerPaneState extends State<ComputerPane> with WidgetsBindingObserver
       video: _appVideo && (!_cellular || _cellularVideoAccepted),
     );
     session.framesPaused = !widget.active || _covered;
+    // Pushed Browser frames are sized for this screen (§6.4).
+    final mq = MediaQuery.of(context);
+    session.browserViewport = (
+      width: (mq.size.width * mq.devicePixelRatio).round(),
+      height: (mq.size.height * mq.devicePixelRatio).round(),
+    );
     session.state.addListener(_followSurface);
     setState(() {
       _session = session;
@@ -311,8 +317,12 @@ class _ComputerPaneState extends State<ComputerPane> with WidgetsBindingObserver
     }
     if (_cellular && !_cellularVideoAccepted) {
       final l = AppLocalizations.of(context);
+      final browser = s.surface == ViewerSurface.browser;
       final ok = await confirmDialog(context,
-          title: l.computerVideoTitle, body: l.computerVideoBody, cancel: l.computerCancel, confirm: l.computerVideoConfirm);
+          title: browser ? l.computerLiveTitle : l.computerVideoTitle,
+          body: browser ? l.computerLiveBody : l.computerVideoBody,
+          cancel: l.computerCancel,
+          confirm: browser ? l.computerLiveConfirm : l.computerVideoConfirm);
       if (ok != true || !mounted || _session != s) return;
       _cellularVideoAccepted = true;
     }
@@ -571,18 +581,27 @@ String _size(int bytes) => bytes >= 1024 * 1024
     : '${(bytes / 1024).round()} KB';
 
 /// The status line under the picture (§6.1): connecting, the rate and the last frame's numbers, or why it failed.
-String viewerStatusLine(AppLocalizations l, ViewerState st, Duration rate) {
+String viewerStatusLine(AppLocalizations l, ViewerState st, Duration rate, {ViewerSurface? surface}) {
   if (st.error != null) return viewerErrorText(l, st.error!);
   if (st.status?.unavailable != null) return st.status!.unavailable!;
   final media = st.media;
   if (media != null) {
     final m = st.mediaStats;
+    final path = switch (media) {
+      MediaPath.direct => l.computerPathDirect,
+      MediaPath.p2p => l.computerPathP2p,
+      MediaPath.turn => l.computerPathTurn,
+    };
+    // Pushed Browser frames: the path, the last frame's size and the DataChannel's round trip.
+    if (surface == ViewerSurface.browser) {
+      final bytes = st.stats.frameBytes;
+      return [
+        l.computerBrowserLiveLine(path),
+        if (bytes != null && st.frameSurface == ViewerSurface.browser) l.computerFrameStats(_size(bytes), m.rttMs ?? 0),
+      ].join(' · ');
+    }
     return [
-      l.computerVideoLine(switch (media) {
-        MediaPath.direct => l.computerPathDirect,
-        MediaPath.p2p => l.computerPathP2p,
-        MediaPath.turn => l.computerPathTurn,
-      }),
+      l.computerVideoLine(path),
       if (m.fps != null) l.computerVideoFps(m.fps!.round()),
       if (m.kbps != null) l.computerVideoMbps((m.kbps! / 1000).toStringAsFixed(1)),
       if (m.rttMs != null) l.computerVideoRtt(m.rttMs!),
@@ -689,7 +708,7 @@ class _Watching extends StatelessWidget {
           const SizedBox(height: 8),
           Row(children: [
             Expanded(
-              child: Text(viewerStatusLine(l, st, session.frameInterval),
+              child: Text(viewerStatusLine(l, st, session.frameInterval, surface: session.surface),
                   style: TextStyle(fontSize: 12, color: st.error != null ? p.error : p.secondary)),
             ),
             if (!ended && cellular && !faster && st.media == null)
@@ -707,10 +726,10 @@ class _Watching extends StatelessWidget {
                   onPressed: st.frame == null && !live ? null : onFullScreen,
                   icon: Icon(AppIcons.openInFull, size: 16),
                   label: Text(l.computerFullScreen)),
-              if (canVideo && !onBrowser)
+              if (canVideo)
                 TextButton(
                   onPressed: onVideo,
-                  child: Text(session.video ? l.computerScreenshots : l.computerVideo),
+                  child: Text(session.video ? l.computerScreenshots : (onBrowser ? l.computerLive : l.computerVideo)),
                 ),
               if (canFaster)
                 TextButton(
@@ -1041,7 +1060,8 @@ class _ComputerFullScreenState extends State<ComputerFullScreen> with WidgetsBin
                             style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
                         ValueListenableBuilder<ViewerState>(
                           valueListenable: widget.session.state,
-                          builder: (_, st, _) => Text(viewerStatusLine(l, st, widget.session.frameInterval),
+                          builder: (_, st, _) => Text(
+                              viewerStatusLine(l, st, widget.session.frameInterval, surface: widget.session.surface),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(color: Colors.white70, fontSize: 12)),

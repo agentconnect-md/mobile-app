@@ -306,16 +306,49 @@ void main() {
       });
     });
 
-    test('the Browser view drops the desktop video and polls its own frames', () {
+    test('the Browser view gets its own peer, sized for the screen, and shows the frames pushed over its DataChannel', () {
       fakeAsync((async) {
         final rig = _Rig();
-        final s = rig.session();
+        final s = rig.session()..browserViewport = (width: 1170, height: 2532);
         s.start();
         async.elapse(const Duration(milliseconds: 50));
+        expect(s.state.value.media, MediaPath.direct);
         s.surface = ViewerSurface.browser;
-        async.elapse(const Duration(milliseconds: 10));
-        expect(rig.peers.single.closed, isTrue);
-        expect(s.state.value.media, isNull);
+        async.elapse(const Duration(milliseconds: 50));
+        expect(rig.peers.first.closed, isTrue);
+        expect(rig.peers, hasLength(2));
+        final offer = rig.posts.where((p) => p.$1 == 'rtc/offer').last.$2;
+        expect(offer['browser'], {'maxWidth': 1170, 'maxHeight': 2048});
+        expect(s.state.value.media, MediaPath.direct);
+        final channel = FakeChannel();
+        rig.peers.last.channels_.add(channel);
+        async.elapse(Duration.zero);
+        // One frame in two chunks, with the ACBF header (frame id 7).
+        Uint8List chunk(int index, List<int> payload) {
+          final b = ByteData(12 + payload.length)
+            ..setUint32(0, 0x41434246)
+            ..setUint32(4, 7)
+            ..setUint16(8, index)
+            ..setUint16(10, 2);
+          final out = b.buffer.asUint8List();
+          out.setRange(12, out.length, payload);
+          return out;
+        }
+
+        channel.push(ViewerChannelMessage.binary(chunk(0, [1, 2, 3])));
+        channel.push(ViewerChannelMessage.binary(chunk(1, [4, 5])));
+        async.elapse(Duration.zero);
+        expect(s.state.value.frame, [1, 2, 3, 4, 5]);
+        expect(s.state.value.frameSurface, ViewerSurface.browser);
+        // Pings measure the round trip; the DataChannel answers pong.
+        async.elapse(const Duration(seconds: 2));
+        async.elapse(const Duration(milliseconds: 30));
+        channel.push(const ViewerChannelMessage.text('pong'));
+        async.elapse(Duration.zero);
+        expect(s.state.value.mediaStats.rttMs, isNotNull);
+        final pulls = rig.gets.where((g) => g == 'browser/frame').length;
+        async.elapse(const Duration(seconds: 10));
+        expect(rig.gets.where((g) => g == 'browser/frame').length, pulls);
         s.dispose();
       });
     });

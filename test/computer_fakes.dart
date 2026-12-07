@@ -14,6 +14,9 @@ class FakeChannel implements ViewerChannel {
   void send(String text) => sent.add(text);
   @override
   Stream<ViewerChannelMessage> get messages => _messages.stream;
+
+  /// A message from the desktop.
+  void push(ViewerChannelMessage m) => _messages.add(m);
   @override
   Future<void> close() async => closed = true;
 }
