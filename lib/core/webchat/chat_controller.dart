@@ -694,9 +694,15 @@ class ChatController extends ChangeNotifier {
       // The agent's daemon relinked to the relay: what it streamed meanwhile
       // never got here, so ask for it again.
       case ResyncFrame(:final agentIds) when multi:
-        if (busy && _ready) {
-          for (final l in _lanes.values.where((l) =>
-              l.turnId == _turnId && !l.done && l.acked && (agentIds.isEmpty || agentIds.contains(l.agentId)))) {
+        // The running turn's lanes, and lanes picked up on open that stream a turn of their own.
+        if (_ready) {
+          for (final l in _lanes.values
+              .where((l) =>
+                  ((busy && l.turnId == _turnId) || l.resumable) &&
+                  !l.done &&
+                  l.acked &&
+                  (agentIds.isEmpty || agentIds.contains(l.agentId)))
+              .toList()) {
             _resumeLane(l, lenient: true);
           }
         }

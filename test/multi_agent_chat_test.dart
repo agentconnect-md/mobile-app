@@ -428,6 +428,31 @@ void main() {
       expect(c.streaming, isFalse);
     });
 
+    test("resync resumes a lane picked up on open, before and after the person's turn ends", () {
+      final sent = <Map<String, dynamic>>[];
+      final c = _chat(sent)..attachOnReady = true;
+      c.debugFrame(_ready([_a, _b]));
+      c
+        ..debugFrame(attached(_a, turnId: 'turn-a', generation: 1))
+        ..debugFrame(attached(_b, turnId: 'turn-b', generation: 1))
+        ..debugFrame(jsonEncode({'type': 'resumed', 'ack': {'accepted': true, 'turnId': 'turn-a', 'agentId': _a}}))
+        ..debugFrame(jsonEncode({'type': 'resumed', 'ack': {'accepted': true, 'turnId': 'turn-b', 'agentId': _b}}));
+      String resync() => jsonEncode({
+            'type': 'resync',
+            'agentIds': [_b]
+          });
+      List<Map<String, dynamic>> resumesOfB() =>
+          sent.where((m) => m['type'] == 'resume' && m['agentId'] == _b).toList();
+      c.debugFrame(resync());
+      expect(resumesOfB().map((m) => (m['turnId'], m['generation'])), [('turn-b', 2), ('turn-b', 3)]);
+      c
+        ..debugFrame(jsonEncode({'type': 'resumed', 'ack': {'accepted': true, 'turnId': 'turn-b', 'agentId': _b}}))
+        ..debugFrame(_done('turn-a', _a));
+      expect(c.busy, isFalse);
+      c.debugFrame(resync());
+      expect(resumesOfB().last['generation'], 4, reason: "B's lane is resumed after A's turn ended too");
+    });
+
     test('a single-agent chat resumes the turn it finds', () {
       final sent = <Map<String, dynamic>>[];
       final c = _chat(sent)..attachOnReady = true;
