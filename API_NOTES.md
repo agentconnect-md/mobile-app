@@ -194,6 +194,10 @@ All with existing endpoints / frames:
   desktop's DataChannel: `ping` every 2 s (it closes a session silent for 10 s) and `{seq, type:'auth', token}` after
   each renewal. The ladder, its timeouts and the Browser frame reassembly are checked against `ladder.json` and
   `browser-frame-chunks.json`. `GET /runtime-config` `computerViewer.appVideo` false (or absent) keeps screenshots.
+  The Browser view's own peer: `rtc/offer {transport, browser: {maxWidth, maxHeight}}` (64–2048); the desktop
+  screencasts the front tab and sends each JPEG over the DataChannel as ≤16 KiB packets with a 12-byte header
+  (`ACBF`, frame id u32, chunk index u16, chunk count u16, big-endian); there is no video track. The desktop answers
+  each `ping` with `pong`.
 
 ## Schedules (2026-11-19; read from the server source, not yet run live)
 From `packages/control-plane/src/http/routes/crons.ts` and the console's `lib/api.ts` / `lib/cron.ts`:
