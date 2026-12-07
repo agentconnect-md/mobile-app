@@ -299,8 +299,8 @@ List<Entry> entriesFromLive(List<LiveItem> items, String? myName, {bool byAgent 
         },
     ];
 
-/// [items] with each run between the person's messages ordered by agent, in the order agents first appear;
-/// rows of no agent keep their place at the front of the run.
+/// [items] with each run between the person's messages (or local notes) ordered by agent, in the order agents
+/// first appear; other rows of no agent keep their place at the front of the run.
 List<LiveItem> groupLiveByAgent(List<LiveItem> items) {
   final out = <LiveItem>[];
   var run = <LiveItem>[];
@@ -316,7 +316,8 @@ List<LiveItem> groupLiveByAgent(List<LiveItem> items) {
   }
 
   for (final i in items) {
-    if (i.kind == LiveKind.user) {
+    // The person's messages and this device's own notes (an agent added or removed) keep their place.
+    if (i.kind == LiveKind.user || (i.kind == LiveKind.notice && i.agentId == null)) {
       flush();
       out.add(i);
     } else {
