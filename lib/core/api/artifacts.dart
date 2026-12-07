@@ -572,8 +572,12 @@ class RuntimeConfig {
     this.artifactsEnabled = false,
     this.artifactsContentDomain,
     this.artifactsMobileHost,
+    this.computerAppVideo = false,
   });
   final FileTransferConfig? fileTransfer;
+
+  /// The deployment lets the app play a Computer's video (`computerViewer.appVideo`); false or absent keeps screenshots.
+  final bool computerAppVideo;
 
   /// Whether the deployment offers artifacts (a transfer bucket and a content domain); absent on older servers.
   final bool artifactsEnabled;
@@ -590,6 +594,7 @@ class RuntimeConfig {
       artifactsEnabled: a['enabled'] == true,
       artifactsContentDomain: asStr(a['contentDomain']),
       artifactsMobileHost: ArtifactMobileHost.fromJson(a['mobileHost']),
+      computerAppVideo: asMap(m['computerViewer'])['appVideo'] == true,
     );
   }
 }

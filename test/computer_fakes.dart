@@ -1,0 +1,59 @@
+import 'dart:async';
+
+import 'package:agentconnect/core/computer/viewer_media.dart';
+
+// Fakes for the Computer viewer's WebRTC: a DataChannel and a peer the test scripts.
+
+class FakeChannel implements ViewerChannel {
+  final sent = <String>[];
+  final _messages = StreamController<ViewerChannelMessage>.broadcast();
+  bool closed = false;
+  @override
+  bool get open => !closed;
+  @override
+  void send(String text) => sent.add(text);
+  @override
+  Stream<ViewerChannelMessage> get messages => _messages.stream;
+  @override
+  Future<void> close() async => closed = true;
+}
+
+/// A peer scripted by the test: it connects, fails or stays silent as told.
+class FakePeer implements ViewerPeer {
+  FakePeer(this.config);
+  final Map<String, dynamic> config;
+  final states = StreamController<String>.broadcast();
+  final candidates = StreamController<Map<String, dynamic>?>.broadcast();
+  final channels_ = StreamController<ViewerChannel>.broadcast();
+  final videos = StreamController<Object>.broadcast();
+  String? remoteOffer;
+  final added = <Map<String, dynamic>>[];
+  bool closed = false;
+  (String, String)? route;
+  ViewerMediaStats stats_ = const ViewerMediaStats(fps: 30, kbps: 2400, rttMs: 45);
+
+  @override
+  Future<void> setRemoteOffer(String sdp) async => remoteOffer = sdp;
+  @override
+  Future<String> answer() async => 'answer-sdp';
+  @override
+  Future<String?> localSdp() async => 'answer-sdp+candidates';
+  @override
+  Future<void> addCandidate(Map<String, dynamic> c) async => added.add(c);
+  @override
+  Stream<String> get connectionStates => states.stream;
+  @override
+  Stream<Map<String, dynamic>?> get localCandidates => candidates.stream;
+  @override
+  Future<void> gathered(Duration timeout) async {}
+  @override
+  Stream<ViewerChannel> get channels => channels_.stream;
+  @override
+  Stream<Object> get videoStreams => videos.stream;
+  @override
+  Future<ViewerMediaStats?> stats() async => stats_;
+  @override
+  Future<(String, String)?> selectedRoute() async => route;
+  @override
+  Future<void> close() async => closed = true;
+}

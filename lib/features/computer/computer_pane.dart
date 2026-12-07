@@ -3,12 +3,15 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' show MediaStream, RTCVideoRenderer, RTCVideoView, RTCVideoViewObjectFit;
 
 import '../../core/api/api_client.dart';
 import '../../core/api/computers.dart';
 import '../../core/artifacts/cellular.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/computer/operator.dart';
+import '../../core/computer/video_availability.dart';
+import '../../core/computer/viewer_media.dart';
 import '../../core/computer/viewer_session.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/adaptive.dart';
@@ -32,16 +35,41 @@ const watchIdleLimit = Duration(minutes: 10);
 /// Watching stops when the app stays inactive this long (Control Center, the app switcher).
 const inactiveLimit = Duration(seconds: 5);
 
+/// Forgets that video over mobile data was accepted (tests).
+@visibleForTesting
+void debugResetComputerVideoConsent() => _ComputerPaneState._cellularVideoAccepted = false;
+
 /// The session's Computer tab: the focused agent's Computers, who operates each, and a watch-only viewer
 /// (mobile-computer-viewer.md §6.1, §6.2). [active]: the tab is on screen; frames stop while it is not.
 class ComputerPane extends StatefulWidget {
-  const ComputerPane({super.key, required this.ws, this.active = true, this.openFullScreen, this.transport});
+  const ComputerPane({
+    super.key,
+    required this.ws,
+    this.active = true,
+    this.openFullScreen,
+    this.transport,
+    this.post,
+    this.peers,
+    this.videoView,
+  });
   final WorkspaceRef ws;
   final bool active;
 
   /// The viewer API transport; tests answer it from memory.
   @visibleForTesting
   final ViewerTransport? transport;
+
+  /// The signalling POSTs; tests answer them from memory.
+  @visibleForTesting
+  final ViewerPost? post;
+
+  /// Makes WebRTC peers; tests pass fakes. The default is flutter_webrtc.
+  @visibleForTesting
+  final ViewerPeerFactory? peers;
+
+  /// Draws a remote video stream; tests pass a stand-in for the platform view.
+  @visibleForTesting
+  final Widget Function(Object stream)? videoView;
 
   /// Shows the full-screen viewer; the default pushes [ComputerFullScreen] on the window's navigator. [onActivity] is
   /// called for each touch there, so the idle pause counts it.
@@ -58,6 +86,13 @@ class ComputerPane extends StatefulWidget {
 enum _Paused { background, idle }
 
 class _ComputerPaneState extends State<ComputerPane> with WidgetsBindingObserver {
+  /// Video over mobile data was accepted once in this run of the app (§3.3: remembered for the session).
+  static bool _cellularVideoAccepted = false;
+
+
+  /// The deployment lets the app play video (`computerViewer.appVideo`).
+  bool _appVideo = false;
+
   static const _refresh = Duration(seconds: 15);
   List<Computer>? _computers;
   Object? _loadError;
@@ -89,6 +124,10 @@ class _ComputerPaneState extends State<ComputerPane> with WidgetsBindingObserver
       _load();
       _loadMembers();
       _syncActive();
+      ComputerVideoAvailability.of(_client).then((on) {
+        if (mounted && on != _appVideo) setState(() => _appVideo = on);
+      });
+
     });
   }
 
@@ -218,7 +257,10 @@ class _ComputerPaneState extends State<ComputerPane> with WidgetsBindingObserver
     if (c == null || org == null) return;
     _stopWatching();
     _cellular = await CellularAsk.onCellular();
+    // The deployment's switch, read again at each Watch (§7.1).
+    final appVideo = await ComputerVideoAvailability.of(_client);
     if (!mounted) return;
+    if (appVideo != _appVideo) setState(() => _appVideo = appVideo);
     final desktop = _desktopOf(c);
     final session = ComputerViewerSession(
       grant: () => _client.computerViewer(org, c.id, desktop: desktop == 'main' ? null : desktop),
@@ -226,6 +268,10 @@ class _ComputerPaneState extends State<ComputerPane> with WidgetsBindingObserver
       desktop: desktop,
       frameInterval: _rateFor(ViewerSurface.desktop),
       transport: widget.transport,
+      post: widget.post,
+      peers: widget.peers ?? webRtcPeer,
+      // Video by default on Wi-Fi; on a mobile network only once the member accepted the data notice (§3.3).
+      video: _appVideo && (!_cellular || _cellularVideoAccepted),
     );
     session.framesPaused = !widget.active || _covered;
     session.state.addListener(_followSurface);
@@ -252,6 +298,26 @@ class _ComputerPaneState extends State<ComputerPane> with WidgetsBindingObserver
     _idleTimer?.cancel();
     if (_session == null) return;
     _idleTimer = Timer(watchIdleLimit, () => _stopWatching(paused: _Paused.idle));
+  }
+
+  Future<void> _toggleVideo() async {
+    final s = _session;
+    if (s == null) return;
+    _touch();
+    if (s.video) {
+      s.video = false;
+      setState(() {});
+      return;
+    }
+    if (_cellular && !_cellularVideoAccepted) {
+      final l = AppLocalizations.of(context);
+      final ok = await confirmDialog(context,
+          title: l.computerVideoTitle, body: l.computerVideoBody, cancel: l.computerCancel, confirm: l.computerVideoConfirm);
+      if (ok != true || !mounted || _session != s) return;
+      _cellularVideoAccepted = true;
+    }
+    s.video = true;
+    setState(() {});
   }
 
   Future<void> _toggleFaster() async {
@@ -435,11 +501,16 @@ class _ComputerPaneState extends State<ComputerPane> with WidgetsBindingObserver
               faster: _faster,
               onFaster: _toggleFaster,
               onSurface: _pickSurface,
+              canVideo: _appVideo,
+              onVideo: _toggleVideo,
+              videoView: widget.videoView ?? _defaultVideoView,
               onStop: () => _stopWatching(),
               onRetry: _watch,
               onFullScreen: () {
                 _touch();
-                final open = widget.openFullScreen ?? showComputerFullScreen;
+                final open = widget.openFullScreen ??
+                    (ctx, s, title, act) => showComputerFullScreen(ctx, s, title, act,
+                        videoView: widget.videoView ?? _defaultVideoView);
                 open(context, session, c.name, _touch);
               },
             ),
@@ -503,6 +574,21 @@ String _size(int bytes) => bytes >= 1024 * 1024
 String viewerStatusLine(AppLocalizations l, ViewerState st, Duration rate) {
   if (st.error != null) return viewerErrorText(l, st.error!);
   if (st.status?.unavailable != null) return st.status!.unavailable!;
+  final media = st.media;
+  if (media != null) {
+    final m = st.mediaStats;
+    return [
+      l.computerVideoLine(switch (media) {
+        MediaPath.direct => l.computerPathDirect,
+        MediaPath.p2p => l.computerPathP2p,
+        MediaPath.turn => l.computerPathTurn,
+      }),
+      if (m.fps != null) l.computerVideoFps(m.fps!.round()),
+      if (m.kbps != null) l.computerVideoMbps((m.kbps! / 1000).toStringAsFixed(1)),
+      if (m.rttMs != null) l.computerVideoRtt(m.rttMs!),
+    ].join(' · ');
+  }
+  if (st.connectingMedia && st.frame == null) return l.computerVideoConnecting;
   if (st.phase == ViewerPhase.connecting || st.frame == null) return l.computerConnecting;
   if (st.relayError) return l.computerReconnecting;
   final parts = [
@@ -524,6 +610,9 @@ class _Watching extends StatelessWidget {
     required this.onStop,
     required this.onRetry,
     required this.onFullScreen,
+    this.canVideo = false,
+    this.onVideo,
+    required this.videoView,
   });
   final ComputerViewerSession session;
   final bool covered;
@@ -531,6 +620,11 @@ class _Watching extends StatelessWidget {
   final bool faster;
   final VoidCallback onFaster;
   final ValueChanged<ViewerSurface> onSurface;
+
+  /// The deployment allows video; the Video / Screenshots switch shows for the desktop.
+  final bool canVideo;
+  final VoidCallback? onVideo;
+  final Widget Function(Object stream) videoView;
   final VoidCallback onStop;
   final VoidCallback onRetry;
   final VoidCallback onFullScreen;
@@ -547,8 +641,9 @@ class _Watching extends StatelessWidget {
         final showSwitch = !ended && !st.browserMissing && browser != null && browser.available;
         final onBrowser = session.surface == ViewerSurface.browser;
         final noTab = onBrowser && browser?.front == null;
-        // "Faster" only where it changes something: the Browser view on Wi-Fi is already at a frame a second.
-        final canFaster = faster || session.frameInterval > desktopFrameFaster;
+        final live = !onBrowser && st.media != null && st.video != null;
+        // "Faster" only where it changes something: not over video, and the Browser view on Wi-Fi is already at 1/s.
+        final canFaster = st.media == null && (faster || session.frameInterval > desktopFrameFaster);
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (showSwitch) ...[
             Segmented<ViewerSurface>(
@@ -572,7 +667,7 @@ class _Watching extends StatelessWidget {
             const SizedBox(height: 8),
           ],
           GestureDetector(
-            onTap: ended || st.frame == null ? null : onFullScreen,
+            onTap: ended || (st.frame == null && !live) ? null : onFullScreen,
             child: AspectRatio(
               aspectRatio: 16 / 10,
               child: Container(
@@ -581,9 +676,13 @@ class _Watching extends StatelessWidget {
                 alignment: Alignment.center,
                 child: noTab && !ended && !covered
                     ? Text(l.computerBrowserNoTabs, style: const TextStyle(color: Colors.white70, fontSize: 14))
-                    : covered || st.frame == null
-                        ? (ended || covered ? const SizedBox.shrink() : const Spinner())
-                        : FrameImage(bytes: st.frame!),
+                    : covered
+                        ? const SizedBox.shrink()
+                        : live
+                            ? videoView(st.video!)
+                            : st.frame == null
+                                ? (ended ? const SizedBox.shrink() : const Spinner())
+                                : FrameImage(bytes: st.frame!),
               ),
             ),
           ),
@@ -593,7 +692,7 @@ class _Watching extends StatelessWidget {
               child: Text(viewerStatusLine(l, st, session.frameInterval),
                   style: TextStyle(fontSize: 12, color: st.error != null ? p.error : p.secondary)),
             ),
-            if (!ended && cellular && !faster)
+            if (!ended && cellular && !faster && st.media == null)
               Padding(
                 padding: const EdgeInsets.only(left: 6),
                 child: Text(l.computerDataSaver, style: TextStyle(fontSize: 12, color: p.tertiary)),
@@ -605,9 +704,14 @@ class _Watching extends StatelessWidget {
               TextButton(onPressed: onRetry, child: Text(l.computerRetry))
             else ...[
               TextButton.icon(
-                  onPressed: st.frame == null ? null : onFullScreen,
+                  onPressed: st.frame == null && !live ? null : onFullScreen,
                   icon: Icon(AppIcons.openInFull, size: 16),
                   label: Text(l.computerFullScreen)),
+              if (canVideo && !onBrowser)
+                TextButton(
+                  onPressed: onVideo,
+                  child: Text(session.video ? l.computerScreenshots : l.computerVideo),
+                ),
               if (canFaster)
                 TextButton(
                   onPressed: onFaster,
@@ -615,6 +719,11 @@ class _Watching extends StatelessWidget {
                 ),
             ],
             TextButton(onPressed: onStop, child: Text(l.computerStopWatching)),
+            if (st.notes.isNotEmpty && !ended)
+              TextButton(
+                onPressed: () => _showNotes(context, st.notes),
+                child: Text(l.computerConnectionDetails),
+              ),
           ]),
           if (!ended)
             Text(l.computerViewOnly, style: TextStyle(fontSize: 12, color: p.tertiary)),
@@ -776,13 +885,19 @@ class _FrameImageState extends State<FrameImage> {
 }
 
 /// Opens the full-screen viewer over the whole window (on the Mac too, not only the side panel's column).
-void showComputerFullScreen(BuildContext context, ComputerViewerSession session, String title, VoidCallback onActivity) {
+void showComputerFullScreen(BuildContext context, ComputerViewerSession session, String title, VoidCallback onActivity,
+    {Widget Function(Object stream)? videoView}) {
   final app = AppScope.read(context);
   Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
     fullscreenDialog: true,
     builder: (_) => AppScope(
       state: app,
-      child: ComputerFullScreen(session: session, title: title, onActivity: onActivity),
+      child: ComputerFullScreen(
+        session: session,
+        title: title,
+        onActivity: onActivity,
+        videoView: videoView ?? _defaultVideoView,
+      ),
     ),
   ));
 }
@@ -790,9 +905,18 @@ void showComputerFullScreen(BuildContext context, ComputerViewerSession session,
 /// The picture on its own (§6.1): pinch to zoom and pan, double-tap to reset, a status bar that hides after a few
 /// seconds and returns on a tap. It shares the tab's session; closing it keeps watching in the tab.
 class ComputerFullScreen extends StatefulWidget {
-  const ComputerFullScreen({super.key, required this.session, required this.title, this.onActivity});
+  const ComputerFullScreen({
+    super.key,
+    required this.session,
+    required this.title,
+    this.onActivity,
+    this.videoView = _defaultVideoView,
+  });
   final ComputerViewerSession session;
   final String title;
+
+  /// Draws the remote video when the session has it.
+  final Widget Function(Object stream) videoView;
 
   /// A touch here: the tab's idle pause starts over.
   final VoidCallback? onActivity;
@@ -881,9 +1005,11 @@ class _ComputerFullScreenState extends State<ComputerFullScreen> with WidgetsBin
                   valueListenable: widget.session.state,
                   builder: (_, st, _) => _covered
                       ? const SizedBox.shrink()
-                      : st.frame == null
-                          ? const Spinner()
-                          : FrameImage(bytes: st.frame!),
+                      : st.media != null && st.video != null && widget.session.surface == ViewerSurface.desktop
+                          ? widget.videoView(st.video!)
+                          : st.frame == null
+                              ? const Spinner()
+                              : FrameImage(bytes: st.frame!),
                 ),
               ),
             ),
@@ -934,4 +1060,74 @@ class _ComputerFullScreenState extends State<ComputerFullScreen> with WidgetsBin
       ),
     );
   }
+}
+
+Widget _defaultVideoView(Object stream) => ComputerVideoView(stream: stream);
+
+void _showNotes(BuildContext context, List<String> notes) {
+  final l = AppLocalizations.of(context);
+  showAppSheet<void>(
+    context: context,
+    showDragHandle: true,
+    useSafeArea: true,
+    builder: (c) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(l.computerConnectionDetails, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 12),
+        for (final n in notes)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: SelectableText(n, style: mono(c, size: 12)),
+          ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(onPressed: () => Navigator.of(c).pop(), child: Text(l.computerClose)),
+        ),
+      ]),
+    ),
+  );
+}
+
+/// The desktop's live video (flutter_webrtc), fitted and centred in the space it is given.
+class ComputerVideoView extends StatefulWidget {
+  const ComputerVideoView({super.key, required this.stream});
+  final Object stream;
+  @override
+  State<ComputerVideoView> createState() => _ComputerVideoViewState();
+}
+
+class _ComputerVideoViewState extends State<ComputerVideoView> {
+  final _renderer = RTCVideoRenderer();
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _renderer.initialize().then((_) {
+      if (!mounted) return;
+      _renderer.srcObject = widget.stream as MediaStream;
+      setState(() => _ready = true);
+    });
+  }
+
+  @override
+  void didUpdateWidget(ComputerVideoView old) {
+    super.didUpdateWidget(old);
+    if (_ready && !identical(old.stream, widget.stream)) _renderer.srcObject = widget.stream as MediaStream;
+  }
+
+  @override
+  void dispose() {
+    _renderer.srcObject = null;
+    _renderer.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox.expand(
+        child: _ready
+            ? RTCVideoView(_renderer, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitContain)
+            : const SizedBox.shrink(),
+      );
 }

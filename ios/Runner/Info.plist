@@ -28,6 +28,8 @@
 	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>Take a photo to send to an agent, and scan sign-in codes.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>AgentConnect does not record audio. Watching a computer's live video uses a video component that can, so iOS asks for this description.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose photos to send to an agent.</string>
 	<key>NSFaceIDUsageDescription</key>

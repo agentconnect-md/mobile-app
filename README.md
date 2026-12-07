@@ -217,6 +217,14 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   as a strip (tapping one only says it can't be switched), the address (lock + host + path; long-press copies) and a
   banner for a page dialog. "No open tabs" without a front page; "The browser is not running." keeps the desktop. A
   desktop that predates the Browser view (404) shows no switch.
+  **Video** (phase 2, `flutter_webrtc`): where `GET /runtime-config` says `computerViewer.appVideo` (read at each
+  Watch), the desktop plays as WebRTC video down web's ladder: hole punching through the relays' STUN or direct (6 s,
+  8 s), then TURN (12 s), else screenshots. On Wi-Fi it starts by itself; on a mobile network it starts on screenshots
+  and **Video** asks once per app run ("Video uses about 1 GB an hour"). **Screenshots** switches back. The status line
+  reads "Video · Direct|Peer to peer|TURN relay · fps · Mbps · ms"; why a step failed is under "Connection details". A
+  dropped peer falls back to screenshots and tries again; a renewed token reaches the desktop over the DataChannel
+  (`{type:'auth'}`), with a ping every 2 s. Receive only: no camera or microphone is asked for (iOS carries a microphone
+  purpose string only because the video component links capture; the Mac's sandbox gains `network.server` for ICE).
 - **Artifacts** (agentconnect design `docs/designs/mobile-artifacts.md`, phase 1 "view"; shown only where
   `GET /runtime-config` says `artifacts.enabled`). An agent message ending in `[artifact: <id> r<n> "<title>"]` (parsed
   exactly as the console's `parseArtifactMarker`; the title is a JSON string) shows the text before it and a card: type

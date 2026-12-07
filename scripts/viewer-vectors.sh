@@ -5,7 +5,7 @@ set -euo pipefail
 commit="${1:?usage: scripts/viewer-vectors.sh <agentconnect commit>}"
 dir="$(cd "$(dirname "$0")/.." && pwd)/test/vectors/computer-viewer"
 base="https://raw.githubusercontent.com/agentconnect-md/agentconnect/${commit}/packages/protocol/test-vectors/computer-viewer"
-files=(relay-base.json renewal.json)
+files=(relay-base.json renewal.json ladder.json browser-frame-chunks.json)
 entries=()
 for f in "${files[@]}"; do
   curl -fsSL "$base/$f" -o "$dir/$f"

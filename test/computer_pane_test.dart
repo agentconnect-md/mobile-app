@@ -16,6 +16,8 @@ import 'package:agentconnect/ui/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'computer_fakes.dart';
+
 class _Tokens implements TokenProvider {
   @override
   bool get canWrite => false;
@@ -38,11 +40,19 @@ class _Api extends ApiClient {
     'stoppedAt': null,
   };
   int viewerStatus = 200;
+
+  /// What `GET /runtime-config` says about video.
+  bool appVideo = false;
   final viewerQueries = <Map<String, String?>?>[];
 
   @override
   Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
     if (path == '/orgs/org/computers/c1' && method == 'GET') return row;
+    if (path == '/runtime-config') {
+      return {
+        'computerViewer': {'appVideo': appVideo}
+      };
+    }
     if (path == '/orgs/org/members') {
       return [
         {'userId': 'u2', 'name': 'Dana', 'email': null}
@@ -90,6 +100,9 @@ class _Desktop {
   final urls = <Uri>[];
   Map<String, dynamic>? paused;
 
+  /// The desktop offers WebRTC (direct only) in its status.
+  bool webrtc = false;
+
   /// The desktop's screenshot; bytes that never decode unless a test sets a real PNG.
   Uint8List frame = Uint8List.fromList(List.filled(2048, 1));
 
@@ -103,7 +116,8 @@ class _Desktop {
         'inControl': false,
         'status': 'busy',
         'paused': paused,
-        'lease': paused == null ? {'holder': 'a1/s1'} : null
+        'lease': paused == null ? {'holder': 'a1/s1'} : null,
+        if (webrtc) 'webrtc': {'unavailable': null, 'stun': false, 'turn': false},
       });
     }
     if (url.path.endsWith('/browser/frame')) return ViewerResponse(200, Uint8List.fromList(List.filled(1024, 2)));
@@ -162,7 +176,10 @@ Future<void> _close(WidgetTester tester) async {
 }
 
 void main() {
-  tearDown(CellularAsk.debugReset);
+  tearDown(() {
+    CellularAsk.debugReset();
+    debugResetComputerVideoConsent();
+  });
 
   test('the tab is offered only for an agent with Computers', () {
     expect(ComputerPane.offered(_ws()), isTrue);
@@ -396,5 +413,115 @@ void main() {
     expect(find.text('No open tabs'), findsOneWidget);
     expect(desk.urls.where((u) => u.path.endsWith('/browser/frame')), isEmpty);
     await _close(tester);
+  });
+
+  group('video', () {
+    /// A desktop that offers WebRTC and a peer that connects as soon as it is answered.
+    Future<(List<FakePeer>, _Desktop)> pumpVideo(WidgetTester tester, {required bool appVideo}) async {
+      final api = _Api()..appVideo = appVideo;
+      final desk = _Desktop();
+      final peers = <FakePeer>[];
+      Future<ViewerResponse> post(Uri url, String token, Map<String, dynamic> body) async {
+        if (url.path.endsWith('rtc/offer')) return _json({'id': 'rtc-1', 'sdp': 'offer', 'candidates': 0});
+        if (url.path.endsWith('rtc/answer')) {
+          final peer = peers.last;
+          Future<void>.delayed(Duration.zero, () => peer.states.add('connected'));
+        }
+        return _json({'ok': true});
+      }
+
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(AppScope(
+        state: _App(api),
+        child: MaterialApp(
+          theme: buildTheme(Brightness.light),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ComputerPane(
+              ws: _ws(),
+              transport: desk.call,
+              post: post,
+              peers: (config) async {
+                final p = FakePeer(config);
+                peers.add(p);
+                return p;
+              },
+              videoView: (_) => const Text('VIDEO'),
+              openFullScreen: (_, _, _, _) {},
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump();
+      return (peers, desk);
+    }
+
+    testWidgets('on Wi-Fi it plays video when the deployment allows it, and switches back to screenshots', (tester) async {
+      CellularAsk.onCellular = () async => false;
+      final (peers, desk) = await pumpVideo(tester, appVideo: true);
+      desk.webrtc = true;
+      await tester.tap(find.text('Watch'));
+      await _settle(tester);
+      peers.single.videos.add('stream');
+      await tester.pump(const Duration(seconds: 1));
+      await _settle(tester);
+      expect(find.text('VIDEO'), findsOneWidget);
+      expect(find.text('Video · Direct · 30 fps · 2.4 Mbps · 45 ms'), findsOneWidget);
+      expect(find.text('Faster'), findsNothing);
+
+      await tester.tap(find.text('Screenshots'));
+      await _settle(tester);
+      expect(peers.single.closed, isTrue);
+      expect(find.text('VIDEO'), findsNothing);
+      expect(find.textContaining('Screenshots · every 2 s'), findsOneWidget);
+      expect(find.text('Video'), findsOneWidget);
+      await _close(tester);
+    });
+
+    testWidgets('on a mobile network it starts on screenshots and asks once before playing video', (tester) async {
+      CellularAsk.onCellular = () async => true;
+      final (peers, desk) = await pumpVideo(tester, appVideo: true);
+      desk.webrtc = true;
+      await tester.tap(find.text('Watch'));
+      await _settle(tester);
+      expect(peers, isEmpty);
+      expect(find.textContaining('every 5 s'), findsOneWidget);
+
+      await tester.tap(find.text('Video'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 50));
+      expect(find.text('Play video over mobile data?'), findsOneWidget);
+      await tester.tap(find.text('Play video'));
+      // The dialog's exit animation.
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(peers, hasLength(1));
+      expect(find.textContaining('Video · Direct'), findsOneWidget);
+
+      // Remembered for this run of the app: watching again plays video without asking.
+      await tester.tap(find.text('Stop watching'));
+      await _settle(tester);
+      await tester.tap(find.text('Watch'));
+      await _settle(tester);
+      expect(peers, hasLength(2));
+      expect(find.text('Play video over mobile data?'), findsNothing);
+      await _close(tester);
+    });
+
+    testWidgets('without the deployment’s switch there is no video at all', (tester) async {
+      CellularAsk.onCellular = () async => false;
+      final (peers, desk) = await pumpVideo(tester, appVideo: false);
+      desk.webrtc = true;
+      await tester.tap(find.text('Watch'));
+      await _settle(tester);
+      await tester.pump(const Duration(seconds: 3));
+      expect(peers, isEmpty);
+      expect(find.text('Video'), findsNothing);
+      await _close(tester);
+    });
   });
 }
