@@ -8,6 +8,7 @@ import '../../l10n/app_localizations.dart';
 import '../approvals_controller.dart';
 import '../auth/native.dart';
 import '../org_data.dart';
+import '../push/push.dart' show PushEvents;
 import '../read_state.dart';
 import 'attention.dart';
 
@@ -21,6 +22,7 @@ class Presence {
     required this.alertsOn,
     this.menuBar = false,
     bool Function()? pushDirect,
+    this.events,
     this.localBadgeChanged,
     this.alreadyNotified,
     this.seen,
@@ -37,6 +39,9 @@ class Presence {
   /// posted locally as well (see [coveredByPush]). Clearing and the badge
   /// still follow the live lists.
   final bool Function() pushDirect;
+
+  /// The kinds wanted on this device (Settings): one turned off is not posted locally either; null: all.
+  final PushEvents Function()? events;
 
   /// The count of the live lists changed (the caller may ask the server for
   /// the full one, [serverBadge]).
@@ -139,8 +144,10 @@ class Presence {
     final notices = _watcher.advance(state, now: DateTime.now(), reading: reading);
     if (alertsOn()) {
       final pushed = pushDirect();
+      final wanted = events?.call() ?? const PushEvents();
       for (final n in notices) {
         if (pushed && coveredByPush(n.kind)) continue;
+        if (!wantsNotice(wanted, n.kind)) continue;
         if (alreadyNotified?.call(n) ?? false) continue;
         _post(l, n);
       }
@@ -213,6 +220,13 @@ OpenTarget noticeTarget(Notice n, {String? orgId}) => n.sessionId != null
 bool coveredByPush(NoticeKind kind) => switch (kind) {
       NoticeKind.finished || NoticeKind.approval || NoticeKind.waiting => true,
       NoticeKind.agentOffline => false,
+    };
+
+/// Whether [events] lets a local notice of [kind] through, as the push kinds map; an agent going offline always is.
+bool wantsNotice(PushEvents events, NoticeKind kind) => switch (kind) {
+      NoticeKind.finished => events.replies,
+      NoticeKind.approval || NoticeKind.waiting => events.approvals,
+      NoticeKind.agentOffline => true,
     };
 
 /// Title and body of a notification. They name the agent and the

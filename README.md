@@ -278,7 +278,12 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   (Android) background checks run; denied or taken back, nothing is posted and the push registrations are deleted.
   Settings → Notifications is a status line ("Notifications are on" / "off in system settings") with a button to
   the system's notification settings for the app ("Allow Notifications" while the system was never asked), and the
-  push / background-check explanation. The `approvalAlerts` preference of earlier builds is removed on launch. One set of
+  push / background-check explanation. Under the status line, switches for this device (every organization on it,
+  `push.events.v1` in shared preferences): **Replies** (on), **Approvals and changes** (on: approvals and waiting
+  conversations, and the MCP write confirmations the server pushes as `confirm`), and, where server push is
+  supported (not the Mac), **Every approval I can answer** (off; greyed out while approvals are off). They are sent
+  as `events` with each push registration and gate the app's own notices and Android's background checks the same
+  way; an agent going offline and the badge are not affected. The `approvalAlerts` preference of earlier builds is removed on launch. One set of
   rules (`AttentionWatcher`, `lib/core/desktop/attention.dart`, tested in `test/attention_test.dart`): one of the
   member's own web chats (My chats) **turns unread** while it is not open in front (the agent replied or finished;
   "<agent> replied"), a conversation starts waiting for the member, an approval request arrives, an agent goes

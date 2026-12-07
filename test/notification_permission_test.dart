@@ -10,8 +10,11 @@ import 'package:agentconnect/core/auth/oauth.dart';
 import 'package:agentconnect/core/auth/oauth_session.dart';
 import 'package:agentconnect/core/auth/token_store.dart';
 import 'package:agentconnect/core/push/push.dart';
+import 'package:agentconnect/features/settings/settings_screen.dart';
+import 'package:agentconnect/l10n/app_localizations.dart';
+import 'package:agentconnect/ui/theme.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -21,16 +24,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _Server {
   late HttpServer server;
   final seen = <String>[];
+  final putBodies = <Map<String, dynamic>>[];
 
   Future<void> start() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((req) async {
-      await utf8.decoder.bind(req).join();
+      final text = await utf8.decoder.bind(req).join();
       final route = '${req.method} ${req.uri.path}';
       final res = req.response..headers.contentType = ContentType.json;
       if (req.uri.path.contains('/me/push-devices/')) {
         seen.add('${req.method} push-device');
         if (req.method == 'PUT') {
+          putBodies.add(jsonDecode(text) as Map<String, dynamic>);
           res.write(jsonEncode({'delivery': 'on'}));
         } else {
           res.statusCode = 204;
@@ -210,5 +215,90 @@ void main() {
     app = null;
     await start(secrets);
     expect(server.seen, ['DELETE push-device']);
+  });
+
+  test('a kind switched in Settings: kept for the device and sent to every account the server pushes for', () async {
+    SharedPreferences.setMockInitialValues({});
+    status = 'granted';
+    final secrets = await signedIn();
+    final s = await start(secrets);
+    expect(server.putBodies.single['events'], {'replies': true, 'approvals': true, 'allApprovals': false});
+
+    await s.setPushEvents(const PushEvents(replies: false, allApprovals: true));
+    expect(server.seen, ['PUT push-device', 'PUT push-device']);
+    expect(server.putBodies.last['events'], {'replies': false, 'approvals': true, 'allApprovals': true});
+    expect(server.putBodies.last['token'], 'tok');
+
+    // The same again asks nothing.
+    await s.setPushEvents(const PushEvents(replies: false, allApprovals: true));
+    expect(server.seen, hasLength(2));
+
+    // The next launch starts from it.
+    app!.dispose();
+    app = null;
+    final again = await start(secrets);
+    expect(again.pushEvents, const PushEvents(replies: false, allApprovals: true));
+    expect(server.putBodies.last['events'], {'replies': false, 'approvals': true, 'allApprovals': true});
+  });
+
+  test('a kind switched while notifications are blocked: kept, nothing sent', () async {
+    SharedPreferences.setMockInitialValues({});
+    status = 'denied';
+    final s = await start(await signedIn());
+    await s.setPushEvents(const PushEvents(approvals: false));
+    expect(server.seen, isEmpty);
+    expect(s.pushEvents.approvals, isFalse);
+  });
+
+  group('Settings > Notifications switches', () {
+    Future<AppState> show(WidgetTester tester, {required bool push}) async {
+      final s = AppState(secrets: MemoryStore(), build: const BuildConfig(env: AppEnv.placeholder))..pushSupported = push;
+      await tester.pumpWidget(AppScope(
+        state: s,
+        child: MaterialApp(
+          theme: buildTheme(Brightness.light),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(body: NotificationKinds()),
+        ),
+      ));
+      return s;
+    }
+
+    Switch switchOf(WidgetTester tester, String title) => tester.widget<Switch>(
+        find.descendant(of: find.ancestor(of: find.text(title), matching: find.byType(Row)).first, matching: find.byType(Switch)));
+
+    testWidgets('every approval is greyed out while approvals are off', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final s = await show(tester, push: true);
+      expect(find.text('Replies'), findsOneWidget);
+      expect(find.text('By default only the person an approval is routed to is notified.'), findsOneWidget);
+      expect(switchOf(tester, 'Replies').value, isTrue);
+      expect(switchOf(tester, 'Every approval I can answer').value, isFalse);
+      expect(switchOf(tester, 'Every approval I can answer').onChanged, isNotNull);
+
+      await tester.tap(find.text('Every approval I can answer'));
+      await tester.pump();
+      expect(s.pushEvents.allApprovals, isTrue);
+
+      await tester.tap(find.text('Approvals and changes'));
+      await tester.pump();
+      expect(s.pushEvents.approvals, isFalse);
+      expect(switchOf(tester, 'Every approval I can answer').onChanged, isNull);
+      expect(switchOf(tester, 'Every approval I can answer').value, isFalse);
+
+      await tester.tap(find.text('Replies'));
+      await tester.pump();
+      expect(s.pushEvents, const PushEvents(replies: false, approvals: false, allApprovals: true));
+      expect((await SharedPreferences.getInstance()).getString('push.events.v1'), isNotNull);
+    });
+
+    testWidgets('without server push (the Mac) only the kinds the app posts itself', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await show(tester, push: false);
+      expect(find.text('Replies'), findsOneWidget);
+      expect(find.text('Approvals and changes'), findsOneWidget);
+      expect(find.text('Every approval I can answer'), findsNothing);
+    });
   });
 }

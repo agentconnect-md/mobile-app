@@ -82,17 +82,53 @@ class PushDevice {
     );
   }
 
-  /// The body of `PUT /orgs/:orgId/me/push-devices/:installationId` (strict on
-  /// the server: only these keys). `events` is left out so the server keeps
-  /// what it has, or its defaults on create.
-  Map<String, Object?> body() => {
+  /// The body of `PUT /orgs/:orgId/me/push-devices/:installationId` (strict on the server: only these keys).
+  Map<String, Object?> body({PushEvents? events}) => {
         'provider': provider,
         'platform': platform,
         'appId': appId,
         'apnsEnvironment': ?apnsEnvironment,
         'token': token,
         'appVersion': ?appVersion,
+        if (events != null) 'events': events.toJson(),
       };
+}
+
+/// The kinds this device wants announced (design §6), for every account on it; also gates local notices.
+@immutable
+class PushEvents {
+  const PushEvents({this.replies = true, this.approvals = true, this.allApprovals = false});
+
+  /// My chats turning unread.
+  final bool replies;
+
+  /// Approvals and MCP write confirmations (push kinds `approval` and `confirm`).
+  final bool approvals;
+
+  /// Every awaiting session the member may answer, not only those routed to them (needs [approvals]).
+  final bool allApprovals;
+
+  PushEvents copyWith({bool? replies, bool? approvals, bool? allApprovals}) => PushEvents(
+        replies: replies ?? this.replies,
+        approvals: approvals ?? this.approvals,
+        allApprovals: allApprovals ?? this.allApprovals,
+      );
+
+  Map<String, bool> toJson() => {'replies': replies, 'approvals': approvals, 'allApprovals': allApprovals};
+
+  /// Missing or malformed keys take their defaults.
+  static PushEvents fromJson(Object? j) {
+    final m = j is Map ? j : const {};
+    bool b(String k, bool d) => m[k] is bool ? m[k] as bool : d;
+    return PushEvents(replies: b('replies', true), approvals: b('approvals', true), allApprovals: b('allApprovals', false));
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PushEvents && other.replies == replies && other.approvals == approvals && other.allApprovals == allApprovals;
+
+  @override
+  int get hashCode => Object.hash(replies, approvals, allApprovals);
 }
 
 /// `delivery` of a registration answer. `direct` is read as `on` too (the
@@ -283,8 +319,8 @@ class PushClient extends ChangeNotifier {
   /// [device]'s token. Every PUT is answered on its own; a failure leaves the
   /// others alone. [wanted] is asked again before and after each PUT:
   /// notifications blocked meanwhile stop the rest, and a registration that
-  /// completed after that is removed at once.
-  Future<void> register(Iterable<Account> accounts, PushDevice device, {bool Function()? wanted}) {
+  /// completed after that is removed at once. [events] goes along as the device's preferences.
+  Future<void> register(Iterable<Account> accounts, PushDevice device, {bool Function()? wanted, PushEvents? events}) {
     final list = accounts.toList();
     bool stillWanted() => wanted?.call() ?? true;
     return _serial(() async {
@@ -295,7 +331,7 @@ class PushClient extends ChangeNotifier {
         await _save(a.id, record);
         PushDelivery delivery;
         try {
-          final answer = await withClient(a, (c) => c.registerPushDevice(a.orgId, record.installationId, device.body()));
+          final answer = await withClient(a, (c) => c.registerPushDevice(a.orgId, record.installationId, device.body(events: events)));
           delivery = deliveryOf(answer);
         } catch (e) {
           delivery = deliveryAfterError(e, record.delivery);

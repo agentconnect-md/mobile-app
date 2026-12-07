@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../push/push.dart' show PushEvents;
 import 'account.dart';
 import 'native.dart';
 import 'token_store.dart';
@@ -22,6 +23,7 @@ class AccountStore {
   static const _devEnvKey = 'developer.environment';
   static const _devCustomKey = 'developer.customEnvironment';
   static const _qrServersKey = 'servers.qr.v1';
+  static const _pushEventsKey = 'push.events.v1';
 
   Future<List<Account>> load() async {
     // API key accounts of earlier builds are no longer supported: remove the keys.
@@ -55,6 +57,20 @@ class AccountStore {
     final p = await SharedPreferences.getInstance();
     if (p.containsKey(_legacyAlertsKey)) await p.remove(_legacyAlertsKey);
   }
+
+  /// The notification kinds wanted on this device (every account); defaults when never chosen.
+  Future<PushEvents> pushEvents() async {
+    final raw = (await SharedPreferences.getInstance()).getString(_pushEventsKey);
+    if (raw == null) return const PushEvents();
+    try {
+      return PushEvents.fromJson(jsonDecode(raw));
+    } catch (_) {
+      return const PushEvents();
+    }
+  }
+
+  Future<void> setPushEvents(PushEvents e) async =>
+      (await SharedPreferences.getInstance()).setString(_pushEventsKey, jsonEncode(e.toJson()));
 
   /// Home's Recent sessions scope (`mine` / `all`); null when never chosen.
   Future<String?> recentScope() async =>

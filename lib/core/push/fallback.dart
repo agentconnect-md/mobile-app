@@ -364,6 +364,10 @@ Future<void> postPollNotice(Notice n, String orgId, int badge) {
   return Native.notify(id: n.id, title: title, body: body, target: noticeTarget(n, orgId: orgId), group: n.id, badge: badge);
 }
 
+/// [post] for the kinds [events] wants; the rest is dropped (the ledger has still moved past it).
+PollPost wantedPollPost(PushEvents events, [PollPost post = postPollNotice]) =>
+    (n, orgId, badge) => wantsNotice(events, n.kind) ? post(n, orgId, badge) : Future<void>.value();
+
 /// The headless check (`backgroundPoll` in lib/main.dart, started by
 /// `BackgroundPoll.kt` when the app is not running): reads the accounts, the
 /// notification permission and the push registrations as the app left them,
@@ -375,6 +379,7 @@ Future<void> runHeadlessPoll({SecretStore? secrets}) async {
     final store = secrets ?? KeychainStore();
     final accountStore = AccountStore(store);
     final accounts = await accountStore.load();
+    final events = await accountStore.pushEvents();
     final permitted = await Native.notificationStatus() == 'granted';
     final pushSupported = await Native.pushSupported();
     final tokens = TokenStore(store);
@@ -410,7 +415,7 @@ Future<void> runHeadlessPoll({SecretStore? secrets}) async {
     await FallbackPoller(
       withClient: withClient,
       ledgers: PollLedgers(),
-      post: postPollNotice,
+      post: wantedPollPost(events),
       clear: Native.clearNotifications,
       stopped: () => Native.backgroundPollStopped,
     ).poll([for (final a in polled) if (sessions.containsKey(a.id)) a]);
