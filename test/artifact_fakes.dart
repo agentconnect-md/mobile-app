@@ -30,6 +30,9 @@ class FakeArtifactApi extends ApiClient {
   String entryType = 'text/html';
   int bytes = 2048;
 
+  /// The revision's other files, beside its entry.
+  List<String> extraFiles = const [];
+
   /// The artifact's revision summaries name [entry] and [entryType] too (the default keeps Markdown there).
   bool entryInSummary = false;
   final paths = <String>[];
@@ -58,6 +61,7 @@ class FakeArtifactApi extends ApiClient {
           'entry': entry,
           'files': [
             {'path': entry, 'sha256': 'x', 'bytes': bytes, 'mediaType': entryType},
+            for (final f in extraFiles) {'path': f, 'sha256': 'y', 'bytes': 100, 'mediaType': 'image/png'},
           ],
         },
       };
