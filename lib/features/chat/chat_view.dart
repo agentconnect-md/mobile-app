@@ -277,7 +277,7 @@ class _ChatViewState extends State<ChatView> {
   void _settle() {
     final c = _chat;
     final mark = _liveMark;
-    if (c == null || mark == null || c.busy || c.items.isEmpty) return;
+    if (c == null || mark == null || c.busy || c.streaming || c.items.isEmpty) return;
     final tail = widget.header.sublist(storedBefore(widget.header, mark));
     if (!liveTurnStored(tail, c.items, waited: _waited)) return;
     c.dropSettled();
@@ -326,7 +326,7 @@ class _ChatViewState extends State<ChatView> {
     // the turn was saved after the first refresh.
     _quiet?.cancel();
     _waited = false;
-    if (_liveMark != null && !c.busy && c.items.isNotEmpty) {
+    if (_liveMark != null && !c.busy && !c.streaming && c.items.isNotEmpty) {
       _quiet = Timer(_settleWait, () {
         if (!mounted) return;
         setState(() {
@@ -738,7 +738,8 @@ class _ChatViewState extends State<ChatView> {
         child: Padding(
           padding: readablePadding(context, const EdgeInsets.fromLTRB(12, 4, 12, 10), max: 868),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (c?.note != null) ComposerNoteView(chat: c!, agentName: widget.agentName),
+            if (c?.note != null) ComposerNoteView(
+                  chat: c!, agentName: widget.agentName, nameOf: (id) => app.orgData?.agent(id)?.label),
             if (c != null && !readOnly) QueuedMessages(chat: c),
             readOnly
               ? Container(
@@ -945,9 +946,12 @@ class QueuedMessages extends StatelessWidget {
 /// What became of a message that didn't go out ([ChatController.note]),
 /// above the box until dismissed or the next send.
 class ComposerNoteView extends StatelessWidget {
-  const ComposerNoteView({super.key, required this.chat, required this.agentName});
+  const ComposerNoteView({super.key, required this.chat, required this.agentName, this.nameOf});
   final ChatController chat;
   final String agentName;
+
+  /// An agent's name by id: a note about one agent of a multi-agent room names it.
+  final String? Function(String agentId)? nameOf;
 
   @override
   Widget build(BuildContext context) {
@@ -955,6 +959,8 @@ class ComposerNoteView extends StatelessWidget {
     if (note == null) return const SizedBox.shrink();
     final l = AppLocalizations.of(context);
     final p = context.pal;
+    final about = note.agentId;
+    final agentName = (about == null ? null : nameOf?.call(about)) ?? this.agentName;
     final text = switch (note.kind) {
       ComposerNoteKind.queueLost => l.queueDroppedLost(note.count),
       ComposerNoteKind.queueReadOnly => l.queueDroppedReadOnly(note.count),
@@ -963,6 +969,7 @@ class ComposerNoteView extends StatelessWidget {
       ComposerNoteKind.turnLost => l.turnLost(agentName),
       ComposerNoteKind.turnUnconfirmed => l.turnUnconfirmed(agentName),
       ComposerNoteKind.turnBusy => l.turnBusy(agentName),
+      ComposerNoteKind.notParticipant => l.notParticipant(agentName),
     };
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),

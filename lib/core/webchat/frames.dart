@@ -14,13 +14,23 @@ sealed class ChatFrame {
 const webchatThreadsFeature = 'webchat-threads-v1';
 const continuationThreadsFeature = 'continuation-threads-v1';
 
+/// One agent of a conversation's roster (`ready.participants`).
+class Participant {
+  const Participant(this.agentId, {this.primary = false});
+  final String agentId;
+
+  /// The agent the conversation was created with; never removed.
+  final bool primary;
+}
+
 class ReadyFrame extends ChatFrame {
-  const ReadyFrame(this.conversationId, {this.participants = 0, this.features = const {}});
+  const ReadyFrame(this.conversationId, {this.roster = const [], this.features = const {}});
   final String? conversationId;
 
-  /// Agents in the conversation (`ready.participants`); more than one is a
-  /// multi-agent room, where runtime commands aren't offered.
-  final int participants;
+  /// The verified roster, primary first; more than one is a multi-agent room,
+  /// where runtime commands aren't offered.
+  final List<Participant> roster;
+  int get participants => roster.length;
 
   /// What the relay forwards (`webchat-upload-previews-v1`, …).
   final Set<String> features;
@@ -33,9 +43,12 @@ class PromptSuggestionFrame extends ChatFrame {
 }
 
 class AckFrame extends ChatFrame {
-  const AckFrame({required this.accepted, this.turnId, this.reason, this.steered = false});
+  const AckFrame({required this.accepted, this.turnId, this.agentId, this.reason, this.steered = false});
   final bool accepted;
   final String? turnId;
+
+  /// The participant this verdict is from: a multi-target turn gets one per target.
+  final String? agentId;
 
   /// Why a turn was refused (`busy`, `paused`, …).
   final String? reason;
@@ -47,9 +60,10 @@ class AckFrame extends ChatFrame {
 /// The daemon's verdict on a `resume` (`resumed`): whether the turn's stream
 /// now follows this connection, replayed from the index asked for.
 class ResumedFrame extends ChatFrame {
-  const ResumedFrame({required this.accepted, this.turnId, this.reason});
+  const ResumedFrame({required this.accepted, this.turnId, this.agentId, this.reason});
   final bool accepted;
   final String? turnId;
+  final String? agentId;
 
   /// Why not: `stream_not_found`, `stream_gap`, `stream_stale`,
   /// `stream_cursor_invalid`, `no_agent`.
@@ -61,8 +75,15 @@ class ResumedFrame extends ChatFrame {
 const joinedTurnStopReasons = {'steered_into_turn', 'coalesced_into_turn'};
 
 class OutputFrame extends ChatFrame {
-  const OutputFrame({required this.turnId, required this.index, this.event, this.status, this.thread});
+  const OutputFrame(
+      {required this.turnId, required this.index, this.event, this.status, this.thread, this.agentId, this.byAgent = false});
   final String? turnId;
+
+  /// The participant whose stream this is; each streams its own indexes.
+  final String? agentId;
+
+  /// A turn an agent started (`initiator: 'agent'`), not one sent from here.
+  final bool byAgent;
 
   /// The thread (root `postId`) this turn answers in; null at the root.
   final String? thread;
@@ -160,8 +181,12 @@ class RunStatus {
 }
 
 class PostFrame extends ChatFrame {
-  const PostFrame({this.postId, required this.text, required this.fromAgent, this.thread, this.images = const []});
+  const PostFrame(
+      {this.postId, required this.text, required this.fromAgent, this.agentId, this.thread, this.images = const []});
   final String? postId;
+
+  /// The agent that wrote it (`author.agentId`).
+  final String? agentId;
 
   /// The thread this post is a reply in; null for a root.
   final String? thread;
@@ -173,8 +198,11 @@ class PostFrame extends ChatFrame {
 }
 
 class DoneFrame extends ChatFrame {
-  const DoneFrame({this.turnId, this.stopReason, this.error, this.thread});
+  const DoneFrame({this.turnId, this.agentId, this.stopReason, this.error, this.thread});
   final String? turnId;
+
+  /// The participant whose stream ended; the turn goes on for the others.
+  final String? agentId;
   final String? thread;
   final String? stopReason;
   final String? error;
@@ -444,19 +472,26 @@ ChatFrame? decodeFrame(String raw) {
   switch (type) {
     case 'ready':
       return ReadyFrame(asStr(m['conversationId']),
-          participants: asList(m['participants']).length,
+          roster: [
+            for (final p in asList(m['participants']))
+              if (asStr(asMap(p)['agentId']) case final id?) Participant(id, primary: asMap(p)['primary'] == true),
+          ],
           features: asList(m['features']).whereType<String>().toSet());
     case 'ack':
       final a = asMap(m['ack']);
       return AckFrame(
           accepted: a['accepted'] != false,
           turnId: asStr(a['turnId']),
+          agentId: asStr(a['agentId']),
           reason: asStr(a['reason']),
           steered: a['steered'] == true);
     case 'resumed':
       final a = asMap(m['ack']);
       return ResumedFrame(
-          accepted: a['accepted'] != false, turnId: asStr(a['turnId']), reason: asStr(a['reason']));
+          accepted: a['accepted'] != false,
+          turnId: asStr(a['turnId']),
+          agentId: asStr(a['agentId']),
+          reason: asStr(a['reason']));
     case 'output':
       final o = asMap(m['output']);
       final idx = o['index'];
@@ -467,6 +502,8 @@ ChatFrame? decodeFrame(String raw) {
         event: ev is Map ? _event(asMap(ev)) : null,
         status: RunStatus.fromJson(o['status']),
         thread: asStr(o['thread']),
+        agentId: asStr(o['agentId']),
+        byAgent: asStr(o['initiator']) == 'agent',
       );
     case 'post':
       final p = asMap(m['post']);
@@ -474,6 +511,7 @@ ChatFrame? decodeFrame(String raw) {
         postId: asStr(p['postId']),
         text: asStr(p['text']) ?? '',
         fromAgent: asStr(asMap(p['author'])['kind']) != 'user',
+        agentId: asStr(asMap(p['author'])['agentId']),
         thread: asStr(p['thread']),
         images: [
           ...ImageAttachment.listFrom(p['attachments']),
@@ -485,6 +523,7 @@ ChatFrame? decodeFrame(String raw) {
       final err = d['error'];
       return DoneFrame(
         turnId: asStr(d['turnId']),
+        agentId: asStr(d['agentId']),
         stopReason: asStr(d['stopReason']),
         error: err == null ? null : (err is String ? err : 'error'),
         thread: asStr(d['thread']),

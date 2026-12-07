@@ -99,6 +99,12 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   turn instead (`steer: true`; one agent, root conversation, nothing already queued) and is tagged "Steering…",
   then "Steered" once the daemon confirms; a `busy` refusal puts it back in the queue where it was sent. With an
   empty box the send button is Stop while a turn runs. Console commands are never queued.
+- **Several agents in one conversation**: a message names every agent of the roster `ready` sends (`mentions`, as
+  the console's standing mention), and each answers in a lane of its own, keyed by turn and agent: its own output
+  order, wait notice and `done`. The turn ends when every lane has ended; a target that refuses (`not_participant`
+  says it left the conversation, with a note above the box) ends only its own lane. Question, Fill and approval
+  answers go to the agent whose card it is. A turn an agent starts itself streams in its own lane and never ends
+  the person's.
 - **Reconnecting mid-turn**: when the chat's connection drops while a turn runs, the new connection picks the turn
   up again with the console's `resume` op (turn id, a `generation` that rises with each resume, and `afterIndex`,
   the last output applied): the daemon replays what was missed and the turn ends on its `done`. A turn nobody had

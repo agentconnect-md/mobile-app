@@ -219,6 +219,14 @@
       }
     }
   },
+  "notParticipant": "{agent} is no longer in this conversation, so it did not get your message.",
+  "@notParticipant": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
   "turnBusy": "{agent} is busy, so your message was not sent.",
   "@turnBusy": {
     "placeholders": {
