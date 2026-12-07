@@ -24,7 +24,10 @@ class _Tokens implements TokenProvider {
 
 /// `/sessions`: My chats when asked with the member's filter, else the org's recent conversations.
 class _Api extends ApiClient {
-  _Api() : super('https://example.test/v1', _Tokens());
+  _Api({this.accessIssues}) : super('https://example.test/v1', _Tokens());
+
+  /// When set, the org's recent list hides conversations it could not check, for these causes.
+  final List<Map<String, String>>? accessIssues;
 
   @override
   Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
@@ -34,6 +37,7 @@ class _Api extends ApiClient {
         ? [('Old question', false), ('Deploy plan', true), ('Lunch order', false)]
         : [('Slack thread', false), ('Review bot run', true), ('Hook', false)];
     return {
+      if (!mine && accessIssues != null) ...{'accessSyncDegraded': true, 'accessIssues': accessIssues},
       'conversations': [
         for (final (title, unread) in rows)
           {
@@ -119,6 +123,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel(RegExp(r'\bUnread\b')), findsNothing);
     semantics.dispose();
+  });
+
+  testWidgets('All says why some conversations are hidden; My chats, which has no access checks, does not',
+      (tester) async {
+    tester.view.physicalSize = const Size(375, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final app = _App(_Api(accessIssues: [
+      {'provider': 'msteams', 'reason': 'authorization'},
+    ]));
+    await app.orgData!.refresh();
+    await tester.pumpWidget(_wrap(app, HomeScreen(onTab: (_) {})));
+    await tester.pumpAndSettle();
+    final notice = find.textContaining('link your Microsoft account');
+    expect(notice, findsNothing);
+
+    await tester.tap(find.descendant(of: find.byType(Segmented<RecentScope>), matching: find.text('All')));
+    await tester.pumpAndSettle();
+    expect(notice, findsOneWidget);
+    expect(find.textContaining('Try again'), findsNothing);
   });
 
   testWidgets('the Sessions tab counts unread chats of mine', (tester) async {

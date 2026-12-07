@@ -11,6 +11,7 @@ import '../../ui/widgets.dart';
 import '../chat/agent_picker.dart';
 import '../desktop/desktop_nav.dart';
 import '../nav.dart';
+import 'access_notice.dart';
 import 'session_filters.dart';
 import 'session_tile.dart';
 import '../../ui/icons.dart';
@@ -29,6 +30,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
   List<Conversation> _items = [];
   String? _cursor;
   bool _degraded = false;
+  List<SessionAccessIssue> _accessIssues = const [];
   bool _loading = true;
   bool _loadingMore = false;
   Object? _error;
@@ -97,6 +99,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
         _cursor = null;
         _error = null;
         _degraded = false;
+        _accessIssues = const [];
       }
     });
     final asOf = app.reads?.tick ?? 0;
@@ -109,6 +112,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
         _items = page.conversations;
         _cursor = page.nextCursor;
         _degraded = page.degraded;
+        _accessIssues = page.accessIssues;
         _error = null;
         _loading = false;
       });
@@ -136,6 +140,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
         _items = [..._items, ...page.conversations.where((c) => !keys.contains(c.key))];
         _cursor = page.nextCursor;
         _degraded = _degraded || page.degraded;
+        _accessIssues = [..._accessIssues, ...page.accessIssues];
       });
     } catch (_) {
       // keep what we have
@@ -240,7 +245,10 @@ class _SessionsScreenState extends State<SessionsScreen> {
                   child: AppCard(
                     leftBar: p.paused,
                     padding: const EdgeInsets.all(12),
-                    child: Text(l.degradedBanner, style: TextStyle(color: p.paused, fontWeight: FontWeight.w500)),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                      for (final line in accessNoticeLines(l, _accessIssues))
+                        Text(line, style: TextStyle(color: p.paused, fontWeight: FontWeight.w500)),
+                    ]),
                   ),
                 ),
               list,
