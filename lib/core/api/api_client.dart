@@ -52,6 +52,25 @@ class _NoTokens implements TokenProvider {
 /// The server answered, but not with JSON (typically a web page).
 class BadResponseException implements Exception {}
 
+/// A failure that says nothing about the request itself: the connection dropped before an answer (a kept-alive
+/// connection the server or a proxy had closed), or a gateway could not reach the API (502, 503, 504).
+bool isTransientFailure(Object e) =>
+    e is NetworkException || (e is ApiException && (e.status == 502 || e.status == 503 || e.status == 504));
+
+/// Runs [call], and once more after [delay] when it fails transiently ([isTransientFailure]). Only for requests the
+/// server treats as idempotent: the first one may have reached it.
+Future<T> retryingTransient<T>(Future<T> Function() call,
+    {Duration delay = const Duration(milliseconds: 400), void Function()? onRetry}) async {
+  try {
+    return await call();
+  } catch (e) {
+    if (!isTransientFailure(e)) rethrow;
+    onRetry?.call();
+    await Future<void>.delayed(delay);
+    return call();
+  }
+}
+
 /// Thin HTTP client. It never logs URLs, headers or bodies.
 class ApiClient {
   ApiClient(this.apiBase, this.tokens, {this.onUnauthorized}) : anonymous = false {
@@ -828,19 +847,27 @@ class ApiClient {
 
   /// Turns on, or gets, the `latest` link (no [revision]) or a revision's own; a live link keeps its audience.
   /// 403 `ARTIFACT_SHARE_FORBIDDEN`, 409 `ARTIFACT_REVISION_NOT_READY`.
+  ///
+  /// The server gives the same link every time, so a request lost on the way (a dropped connection, a gateway's
+  /// 502/503/504) is sent once more. A link that answer finds on with the audience asked for counts as turned on
+  /// here: the lost request may well have been the one that did it.
   Future<CreatedArtifactShare> createArtifactShare(String org, String artifactId,
       {int? revision, required String audience}) async {
-    final m = asMap(await request('POST', _shares(org, artifactId),
-        body: {'revision': ?revision, 'audience': audience}));
+    var resent = false;
+    final m = asMap(await retryingTransient(
+        () => request('POST', _shares(org, artifactId), body: {'revision': ?revision, 'audience': audience}),
+        onRetry: () => resent = true));
     final s = ArtifactShare.fromJson(m);
     if (s == null) throw BadResponseException();
-    return CreatedArtifactShare(s, turnedOn: m['turnedOn'] == true);
+    return CreatedArtifactShare(s, turnedOn: m['turnedOn'] == true || (resent && s.audience == audience));
   }
 
-  /// Switches a live link between `public` and `org`; its address stays.
+  /// Switches a live link between `public` and `org`; its address stays. Sent once more after a transient failure,
+  /// as [createArtifactShare].
   Future<ArtifactShare> updateArtifactShare(String org, String artifactId, String shareId, String audience) async {
-    final s = ArtifactShare.fromJson(await request('PATCH', '${_shares(org, artifactId)}/${Uri.encodeComponent(shareId)}',
-        body: {'audience': audience}));
+    final s = ArtifactShare.fromJson(await retryingTransient(() => request(
+        'PATCH', '${_shares(org, artifactId)}/${Uri.encodeComponent(shareId)}',
+        body: {'audience': audience})));
     if (s == null) throw BadResponseException();
     return s;
   }

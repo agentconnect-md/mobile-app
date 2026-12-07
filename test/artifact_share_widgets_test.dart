@@ -22,6 +22,9 @@ class _ShareApi extends FakeArtifactApi {
   String role = 'member';
   final calls = <({String method, String path, Object? body})>[];
 
+  /// What the next POSTs throw before one gets through.
+  final postFailures = <Object>[];
+
   @override
   Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
     calls.add((method: method, path: path, body: body));
@@ -32,6 +35,7 @@ class _ShareApi extends FakeArtifactApi {
     }
     final base = '/orgs/org/artifacts/$id/shares';
     if (path == base && method == 'GET') return {'shares': shares};
+    if (path == base && method == 'POST' && postFailures.isNotEmpty) throw postFailures.removeAt(0);
     if (path == base && method == 'POST') {
       final m = body! as Map;
       final rev = m['revision'] as int?;
@@ -103,6 +107,31 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Share publicly'));
       await tester.pumpAndSettle();
       expect(api.calls.where((c) => c.method == 'POST').single.body, {'audience': 'public'});
+    });
+
+    testWidgets('a first Share publicly that loses its connection is sent again and turns the link on',
+        (tester) async {
+      final api = await sheet(tester, artifact: _artifact(owner: true));
+      api.postFailures.add(NetworkException());
+      await tester.tap(find.text('Anyone with the link'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Share publicly'));
+      await tester.pumpAndSettle();
+      expect(api.calls.where((c) => c.method == 'POST'), hasLength(2));
+      expect(find.text('https://console.example.test/share/tok-s-new'), findsOneWidget);
+      expect(find.textContaining('already on'), findsNothing);
+    });
+
+    testWidgets("a connection that stays down says so, not that something went wrong", (tester) async {
+      final api = await sheet(tester, artifact: _artifact(owner: true));
+      api.postFailures.addAll([NetworkException(), NetworkException()]);
+      await tester.tap(find.widgetWithText(FilledButton, 'Share'));
+      await tester.pumpAndSettle();
+      expect(find.text("Can't reach AgentConnect. Check your connection and try again."), findsOneWidget);
+      expect(find.text('Something went wrong. Try again.'), findsNothing);
+      await tester.tap(find.widgetWithText(FilledButton, 'Share'));
+      await tester.pumpAndSettle();
+      expect(find.text('https://console.example.test/share/tok-s-new'), findsOneWidget);
     });
 
     testWidgets("a revision's own link warns about copies only", (tester) async {

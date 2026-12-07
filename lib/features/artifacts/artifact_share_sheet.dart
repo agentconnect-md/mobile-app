@@ -100,13 +100,18 @@ class _ArtifactShareSheetState extends State<ArtifactShareSheet> {
     } catch (_) {
       if (mounted) setState(() => _listFailed = true);
     }
-    final r = await rights;
-    if (mounted) setState(() => _rights = r);
+    try {
+      final r = await rights;
+      if (mounted) setState(() => _rights = r);
+    } catch (_) {
+      // The rights stay unknown: only an `org` link is offered, and the server still decides.
+    }
   }
 
   bool get _publicAllowed => (_rights?.sharePublic ?? false) && !_publicRefused;
 
   String _refusal(AppLocalizations l, Object e) {
+    if (e is NetworkException) return l.errNetwork;
     if (e is ApiException) {
       if (e.readOnlyGrant) return l.readOnlyGrant;
       if (e.code == artifactShareForbidden) return l.shareForbidden;

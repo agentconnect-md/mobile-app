@@ -84,6 +84,13 @@ class _Server {
   int? readStatus;
   String? readCode;
 
+  /// How the next POSTs to the shares route fail before one gets through: a status, or `drop` to close the
+  /// connection before any answer.
+  final postFailures = <Object>[];
+
+  /// False: the link was on already (the lost request turned it on, or someone else did).
+  bool postTurnedOn = true;
+
   String get base => 'http://127.0.0.1:${server.port}/v1';
   ApiClient client([String token = 'member-token']) => ApiClient(base, _Tokens(token));
 
@@ -109,8 +116,16 @@ class _Server {
           'shares': [shareJson('s-1'), shareJson('s-2', kind: 'revision', revision: 2, audience: 'public')],
         });
       }
+      if (path == shares && req.method == 'POST' && postFailures.isNotEmpty) {
+        final f = postFailures.removeAt(0);
+        if (f == 'drop') return (await res.detachSocket(writeHeaders: false)).destroy();
+        return json({'statusCode': f, 'message': 'upstream connect error or disconnect/reset before headers'}, f as int);
+      }
       if (path == shares && req.method == 'POST') {
         final m = body as Map;
+        if (postTurnedOn == false) {
+          return json({...shareJson('s-new', audience: m['audience'] as String), 'turnedOn': false});
+        }
         final rev = m['revision'] as int?;
         return json({
           ...shareJson('s-new', kind: rev == null ? 'latest' : 'revision', revision: rev, audience: m['audience'] as String),
@@ -336,6 +351,36 @@ void main() {
       await c.revokeArtifactShare('o', id, 's-1');
       expect(s.requests.last.method, 'DELETE');
       expect(s.requests.every((r) => r.auth == 'Bearer member-token'), isTrue);
+    });
+
+    test('turning a link on is sent once more after a dropped connection or a gateway error', () async {
+      final c = s.client();
+      for (final failure in <Object>['drop', 502, 503, 504]) {
+        s.requests.clear();
+        s.postFailures.add(failure);
+        final created = await c.createArtifactShare('o', id, audience: 'public');
+        expect(created.share.audience, 'public', reason: '$failure');
+        expect(s.requests.where((r) => r.method == 'POST'), hasLength(2), reason: '$failure');
+      }
+      // The lost request found the link off and turned it on: the resent one finds it on with that audience.
+      s.postFailures.add(503);
+      s.postTurnedOn = false;
+      expect((await c.createArtifactShare('o', id, audience: 'public')).turnedOn, isTrue);
+      expect((await c.createArtifactShare('o', id, audience: 'public')).turnedOn, isFalse, reason: 'nothing was lost');
+    });
+
+    test('only once, and never for a refusal', () async {
+      final c = s.client();
+      s.postFailures.addAll([503, 503]);
+      await expectLater(c.createArtifactShare('o', id, audience: 'org'),
+          throwsA(isA<ApiException>().having((e) => e.status, 'status', 503)));
+      s.requests.clear();
+      s.postFailures.add(500);
+      await expectLater(c.createArtifactShare('o', id, audience: 'org'),
+          throwsA(isA<ApiException>().having((e) => e.status, 'status', 500)));
+      expect(s.requests, hasLength(1));
+      s.postFailures.addAll(['drop', 'drop']);
+      await expectLater(c.createArtifactShare('o', id, audience: 'org'), throwsA(isA<NetworkException>()));
     });
 
     test('a public link is read without credentials; the token travels in the body', () async {
