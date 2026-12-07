@@ -111,6 +111,14 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   says it left the conversation, with a note above the box) ends only its own lane. Question, Fill and approval
   answers go to the agent whose card it is. A turn an agent starts itself streams in its own lane and never ends
   the person's.
+- **One timeline for several agents**: a webchat conversation of several agents reads every member's current
+  session (`GET /sessions/:id/messages` each) and merges them on the device: a message copied into several
+  transcripts shows once (same `postId`, the author's own copy), each agent's commands and reasoning stay with it
+  ("Agent B ran 2 commands"), and rows sort on event time. Each member pages on its own; "Load earlier" pages the
+  members whose loaded rows end latest, so nothing is skipped. A member hidden from the person is left out; one
+  whose machine is offline is named. Read marks are kept per member session. The focus (participants sheet) only
+  picks whose workspace, tasks and details show; a link or push about one agent opens the whole conversation
+  focused on it.
 - **Starting a conversation with several agents**: Home's ask box has a "+" beside the agent choice, and the New
   chat picker (Sessions, the Mac's ⌘N) a "+" on each row: the agents gather as chips (the first is the primary,
   unmarked; a chip is removed by tapping it; up to 8). Agents that can't join are dimmed with the reason (offline,

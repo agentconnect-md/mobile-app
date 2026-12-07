@@ -6,10 +6,23 @@ import 'transcript.dart';
 /// [after] a page's `liveCursor`.
 typedef TranscriptFetch = Future<MessagePage> Function({String? cursor, String? after});
 
+/// What the conversation page reads its timeline from: one session's transcript, or several merged.
+abstract class TranscriptReader {
+  List<TranscriptItem> get items;
+  Map<String, ThreadSummary> get threads;
+  bool get roots;
+  bool get hasOlder;
+  List<TranscriptItem> get earlier;
+  List<TranscriptItem> get recent;
+  Future<void> loadNewest();
+  Future<void> refresh();
+  Future<bool> loadOlder();
+}
+
 /// A session's main transcript as far as it is loaded: the newest page, older
 /// pages added on demand until the start of the conversation, and what
 /// arrives later merged in by seq. Message content stays in memory only.
-class TranscriptPager {
+class TranscriptPager implements TranscriptReader {
   TranscriptPager(this._fetch, this.agentIds, {this.slack = false});
   final bool slack;
   final TranscriptFetch _fetch;
@@ -18,12 +31,15 @@ class TranscriptPager {
   final Set<String> agentIds;
 
   /// Loaded rows, oldest first, one per seq.
+  @override
   List<TranscriptItem> items = [];
 
   /// Thread footers by root id (`view=roots`).
+  @override
   Map<String, ThreadSummary> threads = {};
 
   /// The pages came from `view=roots`.
+  @override
   bool roots = false;
 
   /// The lowest seq of the page the conversation opened on: rows below it
@@ -40,21 +56,25 @@ class TranscriptPager {
   static const _forwardPagesMax = 20;
 
   /// Messages older than the loaded ones exist.
+  @override
   bool get hasOlder => _older != null;
 
   /// Rows from pages older than the one the conversation opened on.
+  @override
   List<TranscriptItem> get earlier {
     final a = anchorSeq;
     return a == null ? const [] : items.where((i) => i.seq < a).toList();
   }
 
   /// Rows of the page the conversation opened on, and everything newer.
+  @override
   List<TranscriptItem> get recent {
     final a = anchorSeq;
     return a == null ? items : items.where((i) => i.seq >= a).toList();
   }
 
   /// Reads the newest page, dropping what was loaded. Throws what the read does.
+  @override
   Future<void> loadNewest() async {
     final page = await _fetch();
     _reset(page);
@@ -73,6 +93,7 @@ class TranscriptPager {
   /// the last page's `liveCursor` where the daemon gives one, else the newest
   /// page again, merged in (see [mergeNewestPage]). Either way the older
   /// pages already loaded stay. Throws what the read does.
+  @override
   Future<void> refresh() async {
     final after = _live;
     if (after != null && items.isNotEmpty) {
@@ -122,6 +143,7 @@ class TranscriptPager {
 
   /// Adds the next older page. False when there is none, one is already
   /// loading, or the read failed (the cursor stays, so it can be retried).
+  @override
   Future<bool> loadOlder() async {
     final cursor = _older;
     if (cursor == null || _loadingOlder) return false;

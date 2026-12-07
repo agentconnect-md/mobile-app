@@ -37,6 +37,7 @@ import '../nav.dart';
 import 'participants_sheet.dart';
 import 'session_tile.dart';
 import 'transcript.dart';
+import 'merged_transcript.dart';
 import 'transcript_pager.dart';
 import '../../ui/icons.dart';
 import '../../ui/adaptive.dart';
@@ -47,8 +48,17 @@ import '../../ui/platform.dart';
 /// Several agents in one conversation: a switcher between their sessions.
 class SessionScreen extends StatefulWidget {
   const SessionScreen(
-      {super.key, required this.conversation, this.focusSeq, this.fillRequestId, this.threadRoot, this.firstMessage});
+      {super.key,
+      required this.conversation,
+      this.focusSeq,
+      this.fillRequestId,
+      this.threadRoot,
+      this.firstMessage,
+      this.focusSessionId});
   final Conversation conversation;
+
+  /// The member session to open focused on (a push or link about one agent of the conversation).
+  final String? focusSessionId;
 
   /// Sent once the chat is open (the Home ask box opening the member's
   /// coordinator conversation).
@@ -69,8 +79,11 @@ class SessionScreen extends StatefulWidget {
 }
 
 class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserver {
-  late SessionRow _session = widget.conversation.primary;
-  late TranscriptPager _pager = _newPager();
+  late SessionRow _session = widget.conversation.sessions
+          .where((x) => x.sessionId == widget.focusSessionId)
+          .firstOrNull ??
+      widget.conversation.primary;
+  late TranscriptReader _pager = _newPager();
   bool _loading = true;
   bool _offline = false;
   Object? _error;
@@ -87,20 +100,37 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// A multi-agent webchat conversation's primary agent, once a session detail names it.
   String? _primaryAgent;
 
-  /// The person picked an agent: the primary no longer takes the focus when it becomes known.
-  bool _picked = false;
+  /// The person picked an agent (or a link named one): the primary no longer takes the focus when it becomes known.
+  late bool _picked = widget.focusSessionId != null;
 
-  /// Shows [sessionId]'s agent: its transcript (until the merged view, design §5.6), workspace and details.
+  /// A webchat conversation of several agents reads one timeline merged from every member (design §5.13).
+  bool get _merged => _members0.length > 1 && widget.conversation.sessions.every((x) => x.isWebchat);
+
+  /// One current session per agent, the most recently active (merged-conversation-view.md §6).
+  List<SessionRow> get _members0 {
+    final by = <String, SessionRow>{};
+    for (final x in widget.conversation.sessions) {
+      final had = by[x.agentId];
+      final t = x.lastActivityAt, h = had?.lastActivityAt;
+      if (had == null || (t != null && (h == null || t.isAfter(h)))) by[x.agentId] = x;
+    }
+    return by.values.toList();
+  }
+
+  /// Makes [sessionId]'s agent the focus: whose workspace, tasks and details show. In a merged timeline the
+  /// transcript stays; otherwise it is that session's.
   void _focus(String sessionId, {bool picked = true}) {
     if (picked) _picked = true;
     if (sessionId == _session.sessionId) return;
     setState(() {
       _session = widget.conversation.sessions.firstWhere((x) => x.sessionId == sessionId);
       _info = null;
+      _tasks = [];
     });
-    _load();
+    if (!_merged) _load();
     _loadInfo();
     _newProbe();
+    _loadTasks();
     _publish();
   }
 
@@ -236,6 +266,14 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// above the first row after it. Null when it was never read here.
   int? _readMark;
 
+  /// The merged timeline's read marks, by member session.
+  Map<String, int?> _readMarks = const {};
+
+  /// What was read before this visit of each member, for a merged timeline.
+  Future<Map<String, int?>> _readMarksBefore() async => {
+        for (final x in _members0) x.sessionId: await LastReadStore.instance.read(x.sessionId),
+      };
+
   /// The view shows the latest row.
   bool _atLatest = false;
 
@@ -246,7 +284,16 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// is looking at the latest row. Only the session id and that seq are kept.
   void _markRead() {
     if (!_atLatest || !_looking || _items.isEmpty) return;
-    LastReadStore.instance.write(_session.sessionId, _items.last.seq);
+    if (!_merged) {
+      LastReadStore.instance.write(_session.sessionId, _items.last.seq);
+      return;
+    }
+    final last = <String, int>{};
+    for (final i in _items) {
+      final src = i.source;
+      if (src != null) last[src] = i.seq;
+    }
+    last.forEach(LastReadStore.instance.write);
   }
 
   @override
@@ -260,6 +307,14 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _looking = true;
     // Coming back is when the divider moves: to what was read before leaving.
     final pager = _pager;
+    if (_merged) {
+      _readMarksBefore().then((marks) {
+        if (!mounted || pager != _pager) return;
+        setState(() => _readMarks = marks);
+        _markRead();
+      });
+      return;
+    }
     LastReadStore.instance.read(_session.sessionId).then((mark) {
       if (!mounted || pager != _pager) return;
       setState(() => _readMark = mark);
@@ -268,9 +323,18 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   }
 
   /// A pager for the session shown now; a switch of session starts a new one.
-  TranscriptPager _newPager() {
+  TranscriptReader _newPager() {
     final session = _session;
     final app = AppScope.read(context);
+    if (_merged) {
+      return MergedPager([
+        for (final m in _members0)
+          MergeSource(
+              m,
+              TranscriptPager(({cursor, after}) => _page(app.client, app.current!.orgId, m, cursor: cursor, after: after),
+                  _agentIds)),
+      ]);
+    }
     return TranscriptPager(
         ({cursor, after}) => _page(app.client, app.current!.orgId, session, cursor: cursor, after: after),
         _agentIds, slack: session.platform == 'slack' && session.coordinator);
@@ -494,13 +558,16 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final pager = _pager;
     // What was read before this visit, taken before the visit marks it read.
     final readBefore = silent ? null : LastReadStore.instance.read(_session.sessionId);
+    final marksBefore = silent || !_merged ? null : _readMarksBefore();
     try {
       // A refresh keeps the older pages loaded so far.
       await (silent && pager.items.isNotEmpty ? pager.refresh() : pager.loadNewest());
       final mark = await readBefore;
+      final marks = await marksBefore;
       if (!mounted || pager != _pager) return;
       setState(() {
         if (!silent) _readMark = mark;
+        if (marks != null) _readMarks = marks;
         _offline = false;
         _error = null;
         _loading = false;
@@ -550,7 +617,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     if (seq == null) return;
     final pager = _pager;
     var guard = 0;
-    while (mounted && pager == _pager && pager.hasOlder && !_items.any((i) => i.seq <= seq) && guard++ < 100) {
+    while (mounted && pager == _pager && pager.hasOlder && !_items.any((i) => i.seq <= seq && (i.source == null || i.source == (widget.focusSessionId ?? _session.sessionId))) && guard++ < 100) {
       if (!await _loadOlder()) break; // that page failed
     }
   }
@@ -640,9 +707,12 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       final placed = <AgentTask>{};
       // "New" goes above the first row that arrived since this was last read here.
       final newSeq = newDividerSeq(_items, _readMark);
+      final newRow = _merged
+          ? mergedNewDivider(_items, _readMarks)
+          : (newSeq == null ? null : _items.where((i) => i.seq == newSeq).firstOrNull);
       List<Entry> part(List<TranscriptItem> items, {required bool rest}) {
         final first = startOf(items);
-        final cut = newSeq == null ? -1 : items.indexWhere((i) => i.seq == newSeq);
+        final cut = newRow == null ? -1 : items.indexWhere((i) => identical(i, newRow));
         final entries = cut < 0
             ? _entries(items, agent)
             : [
@@ -660,15 +730,24 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
       final older = part(earlier, rest: false);
       final header = part(recent, rest: true);
-      // Until the merged view, the focus picks whose record is read: say so when it isn't the primary's.
-      if (_primaryAgent != null && s.agentId != _primaryAgent) {
+      // One member's record: say so when it isn't the primary's (a merged timeline is everyone's).
+      if (!_merged && _primaryAgent != null && s.agentId != _primaryAgent) {
         final note = NoticeEntry(l.viewingRecordOf(agent?.label ?? s.agentName));
         (older.isEmpty ? header : older).insert(0, note);
+      }
+      // A member whose record can't be read now (its machine is offline) is named; one hidden from this
+      // person (403/404) is left out quietly.
+      final pager = _pager;
+      if (pager is MergedPager) {
+        for (final m in pager.sources.where((m) => pager.offline.contains(m.session.sessionId))) {
+          header.insert(0, NoticeEntry(l.recordUnavailable(app.orgData?.agent(m.session.agentId)?.label ?? m.session.agentName)));
+        }
       }
       body = ListenableBuilder(
         listenable: approvals ?? ValueNotifier(0),
         builder: (context, _) => ChatView(
-          key: ValueKey(s.sessionId),
+          // A merged timeline keeps one chat whichever agent is the focus.
+          key: ValueKey(_merged ? 'conversation:${conv.key}' : s.sessionId),
           handle: _chatHandle,
           agent: agent,
           agentId: s.agentId,
@@ -676,8 +755,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           sessionId: s.sessionId,
           firstMessage: widget.firstMessage,
           focusSeq: _mainFocus,
+          focusSource: _merged ? (widget.focusSessionId ?? _session.sessionId) : null,
           // Only the session the link names: not another agent's in the switcher.
-          fillRequestId: s.sessionId == widget.conversation.primary.sessionId ? widget.fillRequestId : null,
+          fillRequestId: s.sessionId == (widget.focusSessionId ?? widget.conversation.primary.sessionId)
+              ? widget.fillRequestId
+              : null,
           conversationId: s.webchatConversationId,
           // A webchat conversation's members are its roster until the chat connects and `ready` says.
           roster: s.isWebchat ? _agentIds.toList() : const [],
