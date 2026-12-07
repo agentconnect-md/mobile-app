@@ -31,6 +31,11 @@ class PendingAttachment {
   ImageAttachment? inline;
   UploadedFile? uploaded;
 
+  /// Already prepared (given back after a send that never went out): no bytes left.
+  PendingAttachment._prepared(this.id, this.name, this.mimeType, this.size)
+      : isImage = mimeType.startsWith('image/'),
+        _bytes = null;
+
   bool get canRetry => state == PendingState.failed && error != PendingError.tooLarge && _bytes != null;
 }
 
@@ -107,6 +112,24 @@ class AttachTray extends ChangeNotifier {
     items.clear();
     _notify();
     return (images, files);
+  }
+
+  /// Puts back attachments a send took that never went out, ready as they were, ahead of any picked since.
+  void restore(List<ImageAttachment> images, List<UploadedFile> files) {
+    if (images.isEmpty && files.isEmpty) return;
+    items.insertAll(0, [
+      for (final i in images)
+        PendingAttachment._prepared(_ids++, i.name, i.mimeType, i.byteLength)
+          ..state = PendingState.ready
+          ..inline = i
+          ..thumb = i.bytes,
+      for (final f in files)
+        PendingAttachment._prepared(_ids++, f.name, f.mimeType, f.size)
+          ..state = PendingState.ready
+          ..uploaded = f
+          ..thumb = f.preview?.bytes,
+    ]);
+    _notify();
   }
 
   void _start(PendingAttachment p) {

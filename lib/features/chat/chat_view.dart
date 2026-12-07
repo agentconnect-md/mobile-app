@@ -332,8 +332,11 @@ class _ChatViewState extends State<ChatView> {
 
   void _onChat() {
     final c = _chat!;
-    // A refused multi-agent creation sent nothing: its text goes back into an empty box.
-    if (c.takeUnsent() case final back?) _text.text = _text.text.trim().isEmpty ? back : '$back\n\n${_text.text}';
+    // A refused multi-agent creation sent nothing: its text and attachments go back into the box.
+    if (c.takeUnsent() case final back?) {
+      if (back.text.isNotEmpty) _text.text = _text.text.trim().isEmpty ? back.text : '${back.text}\n\n${_text.text}';
+      _tray?.restore(back.images, back.files);
+    }
     // A chat started here has no session yet: it is read through its
     // conversation, whose session the lists hold once the agent has it.
     final conversation = c.conversationId;

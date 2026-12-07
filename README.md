@@ -110,7 +110,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   unmarked; a chip is removed by tapping it; up to 8). Agents that can't join are dimmed with the reason (offline,
   or a daemon without `webchat_multi_agent_v1`), and Home's send waits while a chip has one. Two or more agents
   mint `POST /webchat/conversations/token {agentIds, protocol: 'legacy'}`, never the coordinator; a 409 shows the
-  server's reason (agent ids written as names) above the box, nothing is sent, the text goes back into the box and
+  server's reason (agent ids written as names) above the box, nothing is sent, the text and attachments go back into the box and
   the next send asks again. One agent opens as before.
 - **Reconnecting mid-turn**: when the chat's connection drops while a turn runs, the new connection picks the turn
   up again with the console's `resume` op (turn id, a `generation` that rises with each resume, and `afterIndex`,

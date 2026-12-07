@@ -5,6 +5,8 @@ import 'package:agentconnect/core/auth/app_state.dart';
 import 'package:agentconnect/core/auth/oauth_session.dart';
 import 'package:agentconnect/core/coordinator.dart';
 import 'package:agentconnect/core/org_data.dart';
+import 'package:agentconnect/core/webchat/attach_tray.dart';
+import 'package:agentconnect/core/webchat/attachments.dart';
 import 'package:agentconnect/core/webchat/chat_controller.dart';
 import 'package:agentconnect/features/chat/agent_picker.dart';
 import 'package:agentconnect/features/chat/chat_view.dart';
@@ -146,7 +148,7 @@ void main() {
     expect(chat.roomRefusal, contains(_b));
     expect(chat.items, isEmpty);
     expect(chat.busy, isFalse);
-    expect(chat.takeUnsent(), 'hello both');
+    expect(chat.takeUnsent()?.text, 'hello both');
     expect(chat.takeUnsent(), isNull);
 
     // The next message asks again.
@@ -156,6 +158,30 @@ void main() {
     expect(api.mints.length, 2);
     expect(api.mints.last.$2['agentIds'], [_a, _b]);
     chat.dispose();
+  });
+
+  test("a refused creation gives back the message's attachments, and the tray takes them back ready", () async {
+    final api = _Api();
+    const image = ImageAttachment(name: 'shot.png', mimeType: 'image/png', data: 'iVBORw0KGgo=');
+    const file = UploadedFile(uploadId: 'u-1', name: 'notes.txt', mimeType: 'text/plain', size: 12, sha256: 'x');
+    final chat = ChatController(client: api, orgId: 'org', agentId: _a, newRoster: [_a, _b]);
+    final connecting = chat.connect();
+    chat.send('', images: [image], files: [file]);
+    await connecting;
+    final back = chat.takeUnsent()!;
+    expect(back.text, isEmpty);
+    expect(back.images.single.name, 'shot.png');
+    expect(back.files.single.uploadId, 'u-1');
+    chat.dispose();
+
+    final tray = AttachTray(client: api, orgId: 'org', agentId: _a, uploads: true);
+    tray.restore(back.images, back.files);
+    expect(tray.ready, isTrue);
+    expect(tray.items.map((p) => p.name), ['shot.png', 'notes.txt']);
+    final (images, files) = tray.take();
+    expect(images.single.data, image.data);
+    expect(files.single.uploadId, 'u-1');
+    tray.dispose();
   });
 
   test('a new chat with one agent keeps the per-agent mint', () async {

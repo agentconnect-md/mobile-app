@@ -136,6 +136,14 @@ enum ComposerNoteKind {
   roomRefused,
 }
 
+/// A message that never went out, given back to the message box whole.
+class UnsentMessage {
+  const UnsentMessage(this.text, this.images, this.files);
+  final String text;
+  final List<ImageAttachment> images;
+  final List<UploadedFile> files;
+}
+
 /// Something that happened to a message the person sent, shown above the box.
 class ComposerNote {
   const ComposerNote(this.kind, [this.count = 1, this.agentId]);
@@ -237,14 +245,17 @@ class ChatController extends ChangeNotifier {
   /// The server's reason for refusing to create the multi-agent conversation (409); nothing was sent.
   String? roomRefusal;
 
-  /// What a refused creation didn't send, for the message box to take back once.
-  String? takeUnsent() {
+  /// What a refused creation didn't send (text and attachments), for the message box to take back once.
+  UnsentMessage? takeUnsent() {
     final t = _unsent;
     _unsent = null;
     return t;
   }
 
-  String? _unsent;
+  UnsentMessage? _unsent;
+
+  /// The attachments of the turn waiting for the connection, kept to give back if creation is refused.
+  (List<ImageAttachment>, List<UploadedFile>) _pendingParts = (const [], const []);
 
   /// The relay did not advertise support for this chat's thread IDs.
   bool threadsMissing = false;
@@ -425,11 +436,18 @@ class ChatController extends ChangeNotifier {
 
   /// Nothing went out: the turn and the queue come off the chat, their text goes back to the message box.
   void _refuseRoom(String? message) {
+    final pending = _pendingSend;
     final texts = [
-      if (_pendingSend?['text'] case final String t when t.isNotEmpty) t,
-      for (final q in _queue) q.text,
+      if (pending?['text'] case final String t when t.isNotEmpty) t,
+      for (final q in _queue)
+        if (q.text.isNotEmpty) q.text,
     ];
-    _unsent = texts.isEmpty ? null : texts.join('\n\n');
+    final images = [if (pending != null) ..._pendingParts.$1, for (final q in _queue) ...q.images];
+    final files = [if (pending != null) ..._pendingParts.$2, for (final q in _queue) ...q.files];
+    _unsent = texts.isEmpty && images.isEmpty && files.isEmpty
+        ? null
+        : UnsentMessage(texts.join('\n\n'), images, files);
+    _pendingParts = (const [], const []);
     _pendingSend = null;
     _queue.clear();
     items.clear();
@@ -1249,6 +1267,7 @@ class ChatController extends ChangeNotifier {
       _writeTurn(payload);
     } else {
       _pendingSend = payload;
+      _pendingParts = (images, files);
     }
   }
 
