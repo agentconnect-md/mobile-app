@@ -2438,5 +2438,16 @@
   "computerErrorUnavailable": "Watching isn’t available right now.",
   "computerErrorSignedOut": "This device was signed out.",
   "computerErrorNetwork": "Couldn’t reach the computer.",
-  "computerErrorOther": "Couldn’t start watching."
+  "computerErrorOther": "Couldn’t start watching.",
+  "computerSurfaceDesktop": "Desktop",
+  "computerSurfaceBrowser": "Browser",
+  "computerBrowserNotRunning": "The browser is not running.",
+  "computerBrowserNoTabs": "No open tabs",
+  "computerBrowserDialog": "The page opened a dialog: {message}",
+  "@computerBrowserDialog": {"placeholders": {"message": {"type": "String"}}},
+  "computerBrowserRateLine": "Browser · every {seconds} s",
+  "@computerBrowserRateLine": {"placeholders": {"seconds": {"type": "int"}}},
+  "computerBrowserTabs": "Open tabs",
+  "computerBrowserAddress": "Address",
+  "computerTabViewOnly": "View only: tabs can’t be switched from here."
 }

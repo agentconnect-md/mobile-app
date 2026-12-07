@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/computers.dart';
@@ -21,6 +21,10 @@ import '../files/workspace_files.dart';
 const desktopFrameWifi = Duration(seconds: 2);
 const desktopFrameCellular = Duration(seconds: 5);
 const desktopFrameFaster = Duration(seconds: 1);
+
+/// The Browser view's JPEGs are smaller (§6.4): every second on Wi-Fi or when "Faster", every 3 s on a mobile network.
+const browserFrameWifi = Duration(seconds: 1);
+const browserFrameCellular = Duration(seconds: 3);
 
 /// Watching pauses after this long without a touch, so a phone left on a desk does not stream for hours.
 const watchIdleLimit = Duration(minutes: 10);
@@ -67,6 +71,9 @@ class _ComputerPaneState extends State<ComputerPane> with WidgetsBindingObserver
   bool _cellular = false;
   bool _faster = false;
   bool _covered = false;
+
+  /// The surface the member picked; null follows the browser while it runs, as the console's dock does.
+  ViewerSurface? _chosenSurface;
   Timer? _idleTimer;
   Timer? _inactiveTimer;
 
@@ -178,7 +185,32 @@ class _ComputerPaneState extends State<ComputerPane> with WidgetsBindingObserver
 
   // ---- watching ----
 
-  Duration get _rate => _faster ? desktopFrameFaster : (_cellular ? desktopFrameCellular : desktopFrameWifi);
+  Duration _rateFor(ViewerSurface surface) => surface == ViewerSurface.browser
+      ? (_faster || !_cellular ? browserFrameWifi : browserFrameCellular)
+      : (_faster ? desktopFrameFaster : (_cellular ? desktopFrameCellular : desktopFrameWifi));
+
+  /// The browser while it runs unless the member chose the desktop; the desktop when it is not running.
+  ViewerSurface _surfaceFor(ViewerState st) {
+    final usable = !st.browserMissing && (st.browser?.usable ?? false);
+    if (!usable) return ViewerSurface.desktop;
+    return _chosenSurface ?? ViewerSurface.browser;
+  }
+
+  void _followSurface() {
+    final s = _session;
+    if (s == null || s.stopped) return;
+    final want = _surfaceFor(s.state.value);
+    if (want == s.surface) return;
+    s.surface = want;
+    s.frameInterval = _rateFor(want);
+    if (mounted) setState(() {});
+  }
+
+  void _pickSurface(ViewerSurface surface) {
+    _chosenSurface = surface;
+    _followSurface();
+    _touch();
+  }
 
   Future<void> _watch() async {
     final c = _computer;
@@ -192,10 +224,11 @@ class _ComputerPaneState extends State<ComputerPane> with WidgetsBindingObserver
       grant: () => _client.computerViewer(org, c.id, desktop: desktop == 'main' ? null : desktop),
       computerId: c.id,
       desktop: desktop,
-      frameInterval: _rate,
+      frameInterval: _rateFor(ViewerSurface.desktop),
       transport: widget.transport,
     );
     session.framesPaused = !widget.active || _covered;
+    session.state.addListener(_followSurface);
     setState(() {
       _session = session;
       _paused = null;
@@ -209,6 +242,7 @@ class _ComputerPaneState extends State<ComputerPane> with WidgetsBindingObserver
     final s = _session;
     if (s == null) return;
     _session = null;
+    s.state.removeListener(_followSurface);
     s.dispose();
     if (mounted) setState(() => _paused = paused);
   }
@@ -228,7 +262,8 @@ class _ComputerPaneState extends State<ComputerPane> with WidgetsBindingObserver
       if (ok != true || !mounted) return;
     }
     setState(() => _faster = !_faster);
-    _session?.frameInterval = _rate;
+    final s = _session;
+    if (s != null) s.frameInterval = _rateFor(s.surface);
     _touch();
   }
 
@@ -399,6 +434,7 @@ class _ComputerPaneState extends State<ComputerPane> with WidgetsBindingObserver
               cellular: _cellular,
               faster: _faster,
               onFaster: _toggleFaster,
+              onSurface: _pickSurface,
               onStop: () => _stopWatching(),
               onRetry: _watch,
               onFullScreen: () {
@@ -469,7 +505,9 @@ String viewerStatusLine(AppLocalizations l, ViewerState st, Duration rate) {
   if (st.status?.unavailable != null) return st.status!.unavailable!;
   if (st.phase == ViewerPhase.connecting || st.frame == null) return l.computerConnecting;
   if (st.relayError) return l.computerReconnecting;
-  final parts = [l.computerRateLine(rate.inSeconds)];
+  final parts = [
+    st.frameSurface == ViewerSurface.browser ? l.computerBrowserRateLine(rate.inSeconds) : l.computerRateLine(rate.inSeconds)
+  ];
   final bytes = st.stats.frameBytes, ms = st.stats.frameMs;
   if (bytes != null && ms != null) parts.add(l.computerFrameStats(_size(bytes), ms));
   return parts.join(' · ');
@@ -482,6 +520,7 @@ class _Watching extends StatelessWidget {
     required this.cellular,
     required this.faster,
     required this.onFaster,
+    required this.onSurface,
     required this.onStop,
     required this.onRetry,
     required this.onFullScreen,
@@ -491,6 +530,7 @@ class _Watching extends StatelessWidget {
   final bool cellular;
   final bool faster;
   final VoidCallback onFaster;
+  final ValueChanged<ViewerSurface> onSurface;
   final VoidCallback onStop;
   final VoidCallback onRetry;
   final VoidCallback onFullScreen;
@@ -503,7 +543,34 @@ class _Watching extends StatelessWidget {
       valueListenable: session.state,
       builder: (context, st, _) {
         final ended = st.phase == ViewerPhase.ended;
+        final browser = st.browser;
+        final showSwitch = !ended && !st.browserMissing && browser != null && browser.available;
+        final onBrowser = session.surface == ViewerSurface.browser;
+        final noTab = onBrowser && browser?.front == null;
+        // "Faster" only where it changes something: the Browser view on Wi-Fi is already at a frame a second.
+        final canFaster = faster || session.frameInterval > desktopFrameFaster;
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (showSwitch) ...[
+            Segmented<ViewerSurface>(
+              items: [
+                (ViewerSurface.desktop, l.computerSurfaceDesktop),
+                (ViewerSurface.browser, l.computerSurfaceBrowser),
+              ],
+              value: session.surface,
+              disabled: browser.usable ? const {} : const {ViewerSurface.browser},
+              onChanged: onSurface,
+            ),
+            if (!browser.usable)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(l.computerBrowserNotRunning, style: TextStyle(fontSize: 12, color: p.tertiary)),
+              ),
+            const SizedBox(height: 8),
+          ],
+          if (onBrowser && browser != null) ...[
+            BrowserChrome(browser: browser),
+            const SizedBox(height: 8),
+          ],
           GestureDetector(
             onTap: ended || st.frame == null ? null : onFullScreen,
             child: AspectRatio(
@@ -512,9 +579,11 @@ class _Watching extends StatelessWidget {
                 clipBehavior: Clip.antiAlias,
                 decoration: BoxDecoration(color: Colors.black, borderRadius: BorderRadius.circular(10)),
                 alignment: Alignment.center,
-                child: covered || st.frame == null
-                    ? (ended || covered ? const SizedBox.shrink() : const Spinner())
-                    : FrameImage(bytes: st.frame!),
+                child: noTab && !ended && !covered
+                    ? Text(l.computerBrowserNoTabs, style: const TextStyle(color: Colors.white70, fontSize: 14))
+                    : covered || st.frame == null
+                        ? (ended || covered ? const SizedBox.shrink() : const Spinner())
+                        : FrameImage(bytes: st.frame!),
               ),
             ),
           ),
@@ -539,10 +608,11 @@ class _Watching extends StatelessWidget {
                   onPressed: st.frame == null ? null : onFullScreen,
                   icon: Icon(AppIcons.openInFull, size: 16),
                   label: Text(l.computerFullScreen)),
-              TextButton(
-                onPressed: onFaster,
-                child: Text(faster ? l.computerDataSaver : l.computerFaster),
-              ),
+              if (canFaster)
+                TextButton(
+                  onPressed: onFaster,
+                  child: Text(faster ? l.computerDataSaver : l.computerFaster),
+                ),
             ],
             TextButton(onPressed: onStop, child: Text(l.computerStopWatching)),
           ]),
@@ -551,6 +621,98 @@ class _Watching extends StatelessWidget {
         ]);
       },
     );
+  }
+}
+
+/// The Browser view's read-only chrome (§6.4): the tabs, the front tab's address, and a waiting page dialog.
+class BrowserChrome extends StatelessWidget {
+  const BrowserChrome({super.key, required this.browser});
+  final BrowserStatus browser;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    final front = browser.front;
+    final uri = front == null ? null : Uri.tryParse(front.url);
+    final secure = uri?.scheme == 'https';
+    final address = uri == null || uri.host.isEmpty ? (front?.url ?? '') : '${uri.host}${uri.path == '/' ? '' : uri.path}';
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (browser.pages.isNotEmpty)
+        Semantics(
+          label: l.computerBrowserTabs,
+          // 44 pt rows of touch for 34 pt chips (AGENTS.md: every tappable thing is at least 44 × 44).
+          child: SizedBox(
+            height: 44,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: browser.pages.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 6),
+              itemBuilder: (context, i) {
+                final page = browser.pages[i];
+                final sel = page.id == browser.frontPageId;
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: sel
+                      ? null
+                      : () => ScaffoldMessenger.maybeOf(context)
+                          ?.showSnackBar(SnackBar(content: Text(l.computerTabViewOnly), duration: const Duration(seconds: 2))),
+                  child: Container(
+                    constraints: const BoxConstraints(maxWidth: 180, minWidth: 44),
+                    margin: const EdgeInsets.symmetric(vertical: 5),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: sel ? p.surface : p.sunken,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: sel ? p.borderStrong : p.hairline),
+                    ),
+                    child: Text(page.title.isEmpty ? page.url : page.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: sel ? FontWeight.w600 : FontWeight.w500, color: sel ? p.ink : p.secondary)),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      if (front != null) ...[
+        const SizedBox(height: 6),
+        Semantics(
+          label: l.computerBrowserAddress,
+          child: GestureDetector(
+            onLongPress: () async {
+              await Clipboard.setData(ClipboardData(text: front.url));
+              if (context.mounted) {
+                ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(l.copied)));
+              }
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(color: p.sunken, borderRadius: BorderRadius.circular(8)),
+              child: Row(children: [
+                Icon(secure ? AppIcons.lockOutline : AppIcons.language, size: 14, color: p.tertiary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(address,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: p.secondary)),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ],
+      if (browser.dialogMessage != null) ...[
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(color: p.pausedSoft, borderRadius: BorderRadius.circular(8)),
+          child: Text(l.computerBrowserDialog(browser.dialogMessage!), style: TextStyle(fontSize: 13, color: p.ink)),
+        ),
+      ],
+    ]);
   }
 }
 
@@ -607,7 +769,10 @@ class _FrameImageState extends State<FrameImage> {
 
   @override
   Widget build(BuildContext context) =>
-      _image == null ? const SizedBox.expand() : RawImage(image: _image, fit: widget.fit, filterQuality: FilterQuality.medium);
+      // Fills the space it is given and fits the frame inside, centred; a bare RawImage would size itself to the frame.
+      SizedBox.expand(
+        child: _image == null ? null : RawImage(image: _image, fit: widget.fit, filterQuality: FilterQuality.medium),
+      );
 }
 
 /// Opens the full-screen viewer over the whole window (on the Mac too, not only the side panel's column).
@@ -704,7 +869,8 @@ class _ComputerFullScreenState extends State<ComputerFullScreen> with WidgetsBin
           if (_chrome) _scheduleHide();
         },
         onDoubleTap: () => _zoom.value = Matrix4.identity(),
-        child: Stack(children: [
+        // Expanded: a Stack sized by its loose constraints would shrink to the bar and squeeze the picture into it.
+        child: Stack(fit: StackFit.expand, children: [
           Positioned.fill(
             child: InteractiveViewer(
               transformationController: _zoom,
@@ -722,7 +888,11 @@ class _ComputerFullScreenState extends State<ComputerFullScreen> with WidgetsBin
               ),
             ),
           ),
-          AnimatedOpacity(
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: AnimatedOpacity(
             opacity: _chrome ? 1 : 0,
             duration: const Duration(milliseconds: 200),
             child: IgnorePointer(
@@ -757,6 +927,7 @@ class _ComputerFullScreenState extends State<ComputerFullScreen> with WidgetsBin
                 ),
               ),
             ),
+          ),
           ),
         ]),
         ),

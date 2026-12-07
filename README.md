@@ -212,6 +212,11 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   (pinch to zoom, double-tap to reset, the bar hides after 3 s). Frames stop while the tab is not on screen; watching
   stops when the app goes to the background (inactive covers the picture first, and stops after 5 s) and after 10
   minutes without a touch, offering "Paused · Tap to resume". Frames are decoded off the image cache and never stored.
+  **Browser view** (read only, §6.4): while the desktop's Chrome runs, a Desktop / Browser switch defaults to Browser
+  and shows the front tab (`browser/frame`, JPEG) every second on Wi-Fi or every 3 s on a mobile network, with the tabs
+  as a strip (tapping one only says it can't be switched), the address (lock + host + path; long-press copies) and a
+  banner for a page dialog. "No open tabs" without a front page; "The browser is not running." keeps the desktop. A
+  desktop that predates the Browser view (404) shows no switch.
 - **Artifacts** (agentconnect design `docs/designs/mobile-artifacts.md`, phase 1 "view"; shown only where
   `GET /runtime-config` says `artifacts.enabled`). An agent message ending in `[artifact: <id> r<n> "<title>"]` (parsed
   exactly as the console's `parseArtifactMarker`; the title is a JSON string) shows the text before it and a card: type
