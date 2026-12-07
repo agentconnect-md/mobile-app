@@ -31,6 +31,7 @@ import 'session_details.dart';
 import 'session_header_bar.dart';
 import 'share_sheet.dart';
 import '../nav.dart';
+import 'participants_sheet.dart';
 import 'session_tile.dart';
 import 'transcript.dart';
 import 'transcript_pager.dart';
@@ -79,6 +80,51 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   /// The session's detail: the conversation it is a task of.
   SessionInfo? _info;
+
+  /// A multi-agent webchat conversation's primary agent, once a session detail names it.
+  String? _primaryAgent;
+
+  /// The person picked an agent: the primary no longer takes the focus when it becomes known.
+  bool _picked = false;
+
+  /// Shows [sessionId]'s agent: its transcript (until the merged view, design §5.6), workspace and details.
+  void _focus(String sessionId, {bool picked = true}) {
+    if (picked) _picked = true;
+    if (sessionId == _session.sessionId) return;
+    setState(() {
+      _session = widget.conversation.sessions.firstWhere((x) => x.sessionId == sessionId);
+      _info = null;
+    });
+    _load();
+    _loadInfo();
+    _publish();
+  }
+
+  /// The conversation's agents for its header and participants sheet, the primary first once known.
+  List<RoomMember> _members(AppState app) => [
+        for (final x in widget.conversation.sessions)
+          RoomMember(session: x, agent: app.orgData?.agent(x.agentId), focused: x.sessionId == _session.sessionId),
+      ]..sort((a, b) => (b.session.agentId == _primaryAgent ? 1 : 0) - (a.session.agentId == _primaryAgent ? 1 : 0));
+
+  /// The people who wrote in the loaded transcript, by sender id.
+  Map<String, String> _humans() {
+    final humans = <String, String>{};
+    final agentIds = _agentIds;
+    for (final i in _items) {
+      final id = i.sender;
+      if (i.kind != ItemKind.user || id == null || agentIds.contains(id) || id.startsWith('hook:') || id == 'cron') {
+        continue;
+      }
+      humans.putIfAbsent(id, () => (i.senderName?.trim().isNotEmpty ?? false) ? i.senderName!.trim() : id);
+    }
+    return humans;
+  }
+
+  void _openParticipants() {
+    final app = AppScope.read(context);
+    showParticipants(context,
+        agents: _members(app), people: _humans().values.toList(), onFocus: (id) => _focus(id));
+  }
 
   /// The member's read state, synced with the console: told what this
   /// screen shows (the conversation's sessions and the tasks shown in it).
@@ -209,6 +255,17 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       if (mounted && id == _session.sessionId) {
         setState(() => _info = info);
         _publish();
+        // A multi-agent conversation opens on its primary: its transcript is the most complete (design §5.6).
+        final primary = info.primaryAgentId;
+        if (primary != null && _primaryAgent == null) {
+          _primaryAgent = primary;
+          final at = widget.conversation.sessions.where((x) => x.agentId == primary).firstOrNull;
+          if (!_picked && at != null && at.sessionId != _session.sessionId) {
+            _focus(at.sessionId, picked: false);
+          } else if (mounted) {
+            setState(() {});
+          }
+        }
       }
     } catch (_) {}
   }
@@ -498,6 +555,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
       final older = part(earlier, rest: false);
       final header = part(recent, rest: true);
+      // Until the merged view, the focus picks whose record is read: say so when it isn't the primary's.
+      if (_primaryAgent != null && s.agentId != _primaryAgent) {
+        final note = NoticeEntry(l.viewingRecordOf(agent?.label ?? s.agentName));
+        (older.isEmpty ? header : older).insert(0, note);
+      }
       body = ListenableBuilder(
         listenable: approvals ?? ValueNotifier(0),
         builder: (context, _) => ChatView(
@@ -514,6 +576,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           // A webchat conversation's members are its roster until the chat connects and `ready` says.
           roster: s.isWebchat ? _agentIds.toList() : const [],
           byAuthor: _agentIds.length > 1,
+          onRoster: conv.sessions.length > 1 ? _openParticipants : null,
           usage: s.usage,
           model: agent?.model ?? s.model,
           onTurnDone: () {
@@ -564,15 +627,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
     // The Mac: one row as on the web console's session page.
     if (isMacOS) {
-      final humans = <String, String>{};
-      final agentIds = _agentIds;
-      for (final i in _items) {
-        final id = i.sender;
-        if (i.kind != ItemKind.user || id == null || agentIds.contains(id) || id.startsWith('hook:') || id == 'cron') {
-          continue;
-        }
-        humans.putIfAbsent(id, () => (i.senderName?.trim().isNotEmpty ?? false) ? i.senderName!.trim() : id);
-      }
+      final humans = _humans();
       return Scaffold(
         appBar: PreferredSize(
           preferredSize: const Size.fromHeight(SessionHeaderBar.height + 1),
@@ -592,15 +647,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                   HeaderAgent(session: x, agent: app.orgData?.agent(x.agentId), focused: x.sessionId == s.sessionId),
               ],
               people: [for (final e in humans.entries) (e.key, e.value)],
-              onFocus: (id) {
-                setState(() {
-                  _session = conv.sessions.firstWhere((x) => x.sessionId == id);
-                  _info = null;
-                });
-                _load();
-                _loadInfo();
-                _publish();
-              },
+              onFocus: (id) => _focus(id),
               approvals: _pendingHere(approvals),
               controller: approvals,
               onDetails: _details,
@@ -644,6 +691,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           ]),
         ]),
         actions: [
+          // Several agents: their faces open the participants sheet, where one is picked as the focus.
+          if (conv.sessions.length > 1) RoomFaces(agents: _members(app), onTap: _openParticipants),
           // A task's page: back to the conversation it belongs to, as the console's header does.
           if (_info?.parentId case final parent?)
             IconButton(
@@ -686,27 +735,6 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             ),
           const SizedBox(width: 4),
         ],
-        bottom: conv.sessions.length > 1
-            ? PreferredSize(
-                preferredSize: const Size.fromHeight(52),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                  child: Segmented<String>(
-                    items: [for (final x in conv.sessions) (x.sessionId, x.agentName)],
-                    value: s.sessionId,
-                    onChanged: (id) {
-                      setState(() {
-                        _session = conv.sessions.firstWhere((x) => x.sessionId == id);
-                        _info = null;
-                      });
-                      _load();
-                      _loadInfo();
-                      _publish();
-                    },
-                  ),
-                ),
-              )
-            : null,
       ),
       body: body,
     );
