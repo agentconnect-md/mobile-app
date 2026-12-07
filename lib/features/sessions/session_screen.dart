@@ -697,7 +697,14 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final conv = widget.conversation;
     final s = _session;
     final agent = app.orgData?.agent(s.agentId);
-    final title = s.title?.trim().isNotEmpty == true ? s.title!.trim() : (conv.title ?? l.untitled);
+    // A multi-agent conversation has one title, the server's (its primary participant's), whichever agent is in
+    // focus; otherwise the focused session's own.
+    final own = conv.serverTitle?.trim();
+    final title = own != null && own.isNotEmpty
+        ? own
+        : s.title?.trim().isNotEmpty == true
+            ? s.title!.trim()
+            : (conv.title ?? l.untitled);
     final url = s.threadUrl ?? conv.threadUrl;
     final state = s.state;
     final stateText = switch (state) {
