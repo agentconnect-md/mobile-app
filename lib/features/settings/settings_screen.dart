@@ -239,7 +239,7 @@ class NotificationStatus extends StatelessWidget {
   }
 }
 
-/// Settings > Notifications: the kinds wanted on this device (every account); "Every approval" only where server push is.
+/// Settings > Notifications: the kinds wanted on this device (every account); "Every approval" and "Requests" only where server push is.
 class NotificationKinds extends StatelessWidget {
   const NotificationKinds({super.key});
 
@@ -267,6 +267,13 @@ class NotificationKinds extends StatelessWidget {
           hint: l.notifyAllApprovalsHint,
           value: e.approvals && e.allApprovals,
           onChanged: e.approvals ? (v) => app.setPushEvents(e.copyWith(allApprovals: v)) : null,
+        ),
+      if (app.pushSupported)
+        _KindSwitch(
+          title: l.notifyRequests,
+          hint: l.notifyRequestsHint,
+          value: e.requests,
+          onChanged: (v) => app.setPushEvents(e.copyWith(requests: v)),
         ),
     ]);
   }

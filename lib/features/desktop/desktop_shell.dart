@@ -132,6 +132,8 @@ class _DesktopShellState extends State<DesktopShell> {
         a == null ? nav.go(DesktopNav.agents) : nav.showAgent(a);
       case 'agents':
         nav.go(DesktopNav.agents);
+      case 'capabilityRequest':
+        openCapabilityRequest(context, t.id);
       default:
         nav.go(DesktopNav.home);
     }

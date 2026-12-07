@@ -97,7 +97,7 @@ typedef Authenticator = Future<String> Function(Uri url, AppEnv env);
 
 /// Something chosen outside the app's screens: a notification (every
 /// platform) or a row of the Mac's menu bar item's menu. [kind] is `conversation` (id: a session
-/// id), `agent` (id: an agent id), `agents` or `home`.
+/// id), `agent` (id: an agent id), `capabilityRequest` (id: a request id), `agents` or `home`.
 class OpenTarget {
   const OpenTarget(this.kind, this.id, {this.orgId});
   final String kind;

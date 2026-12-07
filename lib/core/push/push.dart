@@ -97,7 +97,7 @@ class PushDevice {
 /// The kinds this device wants announced (design §6), for every account on it; also gates local notices.
 @immutable
 class PushEvents {
-  const PushEvents({this.replies = true, this.approvals = true, this.allApprovals = false});
+  const PushEvents({this.replies = true, this.approvals = true, this.allApprovals = false, this.requests = true});
 
   /// My chats turning unread.
   final bool replies;
@@ -108,27 +108,41 @@ class PushEvents {
   /// Every awaiting session the member may answer, not only those routed to them (needs [approvals]).
   final bool allApprovals;
 
-  PushEvents copyWith({bool? replies, bool? approvals, bool? allApprovals}) => PushEvents(
+  /// Capability requests sent to me (push kind `request`); server push only.
+  final bool requests;
+
+  PushEvents copyWith({bool? replies, bool? approvals, bool? allApprovals, bool? requests}) => PushEvents(
         replies: replies ?? this.replies,
         approvals: approvals ?? this.approvals,
         allApprovals: allApprovals ?? this.allApprovals,
+        requests: requests ?? this.requests,
       );
 
-  Map<String, bool> toJson() => {'replies': replies, 'approvals': approvals, 'allApprovals': allApprovals};
+  Map<String, bool> toJson() =>
+      {'replies': replies, 'approvals': approvals, 'allApprovals': allApprovals, 'requests': requests};
 
   /// Missing or malformed keys take their defaults.
   static PushEvents fromJson(Object? j) {
     final m = j is Map ? j : const {};
     bool b(String k, bool d) => m[k] is bool ? m[k] as bool : d;
-    return PushEvents(replies: b('replies', true), approvals: b('approvals', true), allApprovals: b('allApprovals', false));
+    return PushEvents(
+      replies: b('replies', true),
+      approvals: b('approvals', true),
+      allApprovals: b('allApprovals', false),
+      requests: b('requests', true),
+    );
   }
 
   @override
   bool operator ==(Object other) =>
-      other is PushEvents && other.replies == replies && other.approvals == approvals && other.allApprovals == allApprovals;
+      other is PushEvents &&
+      other.replies == replies &&
+      other.approvals == approvals &&
+      other.allApprovals == allApprovals &&
+      other.requests == requests;
 
   @override
-  int get hashCode => Object.hash(replies, approvals, allApprovals);
+  int get hashCode => Object.hash(replies, approvals, allApprovals, requests);
 }
 
 /// `delivery` of a registration answer. `direct` is read as `on` too (the
@@ -209,6 +223,9 @@ List<String> conversationTags(String sessionId) {
   final digest = base64Url.encode(sha256.convert(utf8.encode(sessionId)).bytes);
   return [tag, 'conv~${digest.substring(0, 22)}'];
 }
+
+/// The identifier of a `request` push (design §2.1): removed by the server's clear, or here once the request is settled.
+String requestTag(String requestId) => 'req:$requestId';
 
 /// `GET /orgs/:orgId/me/attention`: what waits on the member in that
 /// organization, over all of their sessions (the app's own lists hold only

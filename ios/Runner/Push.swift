@@ -10,7 +10,8 @@ import UserNotifications
 /// - An alert is an ordinary APNs alert. In the back iOS shows it from the
 ///   localization keys in `Localizable.strings` (`PUSH_*`); its collapse id and
 ///   thread id are `conv:<sessionId>`, the identifier of the app's local notices,
-///   so it replaces one about the same conversation. In front it reaches
+///   so it replaces one about the same conversation (`req:<requestId>` for a
+///   capability request). In front it reaches
 ///   [shouldPresent], which drops it when that conversation is open, notifications
 ///   are off here, or its organization did not register.
 /// - A clear is a background push (`content-available`) whose `ac.clear` lists

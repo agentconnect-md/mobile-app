@@ -300,6 +300,16 @@
     "description": "Settings > Notifications: switch to be notified of every approval the member may answer, not only those routed to them. Only available while Approvals and changes is on."
   },
   "notifyAllApprovalsHint": "By default only the person an approval is routed to is notified.",
+  "notifyRequests": "Requests",
+  "@notifyRequests": {
+    "description": "Settings > Notifications: switch to be notified when an agent sends the member a capability (access) request."
+  },
+  "notifyRequestsHint": "Access requests agents send you",
+  "capRequestTitle": "Access request",
+  "@capRequestTitle": {
+    "description": "Title of the screen a capability request notification opens."
+  },
+  "capRequestGone": "This request is gone, or it isn't yours to see.",
   "openSettings": "Open Settings",
   "about": "About",
   "version": "Version",

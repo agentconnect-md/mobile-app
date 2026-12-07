@@ -5,6 +5,7 @@ import '../core/auth/app_state.dart';
 import '../core/coordinator.dart';
 import 'agents/agent_detail_screen.dart';
 import 'approvals/approvals_screen.dart';
+import 'chat/capability_request_screen.dart';
 import 'chat/new_chat_screen.dart';
 import 'desktop/desktop_nav.dart';
 import 'desktop/desktop_pane.dart';
@@ -107,6 +108,10 @@ void openNewWebChat(BuildContext context, Agent a, {required String draft}) {
 }
 
 void openApprovals(BuildContext context) => push(context, const ApprovalsScreen());
+
+/// A capability request by its id (a `request` push), of the open account.
+void openCapabilityRequest(BuildContext context, String requestId) =>
+    push(context, CapabilityRequestScreen(requestId: requestId));
 
 /// On the Mac, Settings is a panel over the window (⌘,); a phone pushes it.
 void openSettings(BuildContext context) {

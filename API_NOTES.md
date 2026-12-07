@@ -222,9 +222,9 @@ The decided design is agentconnect `docs/designs/mobile-push.md`; it replaces th
 side is agentconnect #4610 (`packages/control-plane/src/push/fcm-transport.ts`, `http/routes/push-devices.ts`).
 What the app relies on:
 - **Register**: `PUT /orgs/{org}/me/push-devices/{installationId}` with `{ provider: 'fcm', platform: 'android',
-  appId: <package>, token, appVersion, events: { replies, approvals, allApprovals } }` (no `apnsEnvironment` on
+  appId: <package>, token, appVersion, events: { replies, approvals, allApprovals, requests } }` (no `apnsEnvironment` on
   Android). `events` is the device's Settings → Notifications choice, the same for every account; a change re-PUTs
-  each account answering `on`. `requests` (Phase 3) is not sent yet, so the server keeps its value. The answer's `delivery: 'on'` means the server pushes; anything else, a 4xx other than 401, or a 404 /
+  each account answering `on`. The answer's `delivery: 'on'` means the server pushes; anything else, a 4xx other than 401, or a 404 /
   405 (a server without the route) means local notifications. `delivery: 'direct'` is also read as on (the
   task brief used the push mode's name; the design says `on`). A network error or 5xx keeps the last answer.
 - **Remove**: `DELETE` the same path → 204; 404 counts as gone. Sent when the system no longer allows the app's
@@ -241,9 +241,12 @@ What the app relies on:
   `android.notification` uses `title_loc_key` / `title_loc_args`, `body_loc_key` / `body_loc_args` (the subtitle;
   left out when the organization hides titles), `tag: conv:<sessionId>`, `channel_id: approvals | replies`,
   `notification_count`. `kind` is `reply`, `approval` or `confirm` (an MCP write confirmation: `PUSH_CONFIRM`,
-  channel `approvals`, a conversation target); nothing in the app switches on it. If the server settles on other field names, `OpenTarget.fromPush` and `Push.kt` are the
+  channel `approvals`, a conversation target) or `request` (a capability request: `PUSH_REQUEST` with the agent's name
+  and no subtitle, `tag: req:<requestId>`, channel `requests`, target `{"kind":"capabilityRequest","id":"<requestId>"}`,
+  which opens `CapabilityRequestScreen`); nothing in the app switches on it. If the server settles on other field names, `OpenTarget.fromPush` and `Push.kt` are the
   two places to change.
-- Tags: `conv:<sessionId>`. Session ids are UUIDs, so the design's short `conv~…` form (for APNs's 64-byte collapse
+- Tags: `conv:<sessionId>`, and `req:<requestId>` for a capability request (removed only by a clear naming it, or
+  when the app finds the request settled; nothing removes a tag just because it is not a conversation). Session ids are UUIDs, so the design's short `conv~…` form (for APNs's 64-byte collapse
   id) does not come up; the app computes it (`conversationTags`) only to drop a push for the conversation in front.
 
 ### iOS (APNs client built 2026-12-04; the Control Plane has no APNs transport yet, so not run live)

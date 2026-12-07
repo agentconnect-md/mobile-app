@@ -222,11 +222,11 @@ void main() {
     status = 'granted';
     final secrets = await signedIn();
     final s = await start(secrets);
-    expect(server.putBodies.single['events'], {'replies': true, 'approvals': true, 'allApprovals': false});
+    expect(server.putBodies.single['events'], {'replies': true, 'approvals': true, 'allApprovals': false, 'requests': true});
 
     await s.setPushEvents(const PushEvents(replies: false, allApprovals: true));
     expect(server.seen, ['PUT push-device', 'PUT push-device']);
-    expect(server.putBodies.last['events'], {'replies': false, 'approvals': true, 'allApprovals': true});
+    expect(server.putBodies.last['events'], {'replies': false, 'approvals': true, 'allApprovals': true, 'requests': true});
     expect(server.putBodies.last['token'], 'tok');
 
     // The same again asks nothing.
@@ -238,7 +238,16 @@ void main() {
     app = null;
     final again = await start(secrets);
     expect(again.pushEvents, const PushEvents(replies: false, allApprovals: true));
-    expect(server.putBodies.last['events'], {'replies': false, 'approvals': true, 'allApprovals': true});
+    expect(server.putBodies.last['events'], {'replies': false, 'approvals': true, 'allApprovals': true, 'requests': true});
+  });
+
+  test('Requests switched off: the on-account is told with events.requests false', () async {
+    SharedPreferences.setMockInitialValues({});
+    status = 'granted';
+    final s = await start(await signedIn());
+    await s.setPushEvents(s.pushEvents.copyWith(requests: false));
+    expect(server.seen, ['PUT push-device', 'PUT push-device']);
+    expect(server.putBodies.last['events'], {'replies': true, 'approvals': true, 'allApprovals': false, 'requests': false});
   });
 
   test('a kind switched while notifications are blocked: kept, nothing sent', () async {
@@ -299,6 +308,22 @@ void main() {
       expect(find.text('Replies'), findsOneWidget);
       expect(find.text('Approvals and changes'), findsOneWidget);
       expect(find.text('Every approval I can answer'), findsNothing);
+      expect(find.text('Requests'), findsNothing);
+    });
+
+    testWidgets('Requests: on by default where server push is, and toggles', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final s = await show(tester, push: true);
+      expect(find.text('Access requests agents send you'), findsOneWidget);
+      expect(switchOf(tester, 'Requests').value, isTrue);
+      await tester.tap(find.text('Requests'));
+      await tester.pump();
+      expect(s.pushEvents.requests, isFalse);
+      expect(switchOf(tester, 'Requests').value, isFalse);
+      // Independent of approvals.
+      await tester.tap(find.text('Approvals and changes'));
+      await tester.pump();
+      expect(switchOf(tester, 'Requests').onChanged, isNotNull);
     });
   });
 }

@@ -48,7 +48,7 @@ class _HomeShellState extends State<HomeShell> {
     if (share != null) openShareLink(context, share);
   }
 
-  /// A tapped notification: open that conversation (or agent). A server push
+  /// A tapped notification: open that conversation (or agent, or request). A server push
   /// names its organization: that account becomes the open one first.
   Future<void> _onOpen(OpenTarget t) async {
     if (!mounted) return;
@@ -66,6 +66,8 @@ class _HomeShellState extends State<HomeShell> {
       case 'agent':
         final a = data?.agent(t.id);
         a == null ? _go(1) : openAgent(context, a);
+      case 'capabilityRequest':
+        openCapabilityRequest(context, t.id);
       default:
         _go(0);
     }

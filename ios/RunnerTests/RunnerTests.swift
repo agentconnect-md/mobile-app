@@ -24,4 +24,11 @@ class RunnerTests: XCTestCase {
     XCTAssertFalse(accepts(true, "https", "", 0))
   }
 
+  // A clear names capability requests (`req:`) as it names conversations; each tag is kept as sent.
+  func testClearTags() {
+    XCTAssertEqual(Push.tags(["req:r-1", "conv:s-1"]), ["req:r-1", "conv:s-1"])
+    XCTAssertEqual(Push.tags("[\"req:r-1\"]"), ["req:r-1"])
+    XCTAssertEqual(Push.tags("req:r-1, conv:s-1"), ["req:r-1", "conv:s-1"])
+  }
+
 }

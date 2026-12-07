@@ -25,8 +25,11 @@ Uri? capabilityLink(String link) {
 /// takes both only from an interactive console sign-in, which this app's
 /// sign-in is not. So the card reads the request and offers Open in console.
 class CapabilityCardView extends StatefulWidget {
-  const CapabilityCardView({super.key, required this.item, this.load, this.open});
+  const CapabilityCardView({super.key, required this.item, this.load, this.open, this.initial});
   final LiveItem item;
+
+  /// The request as already read (the request screen): shown at once, read again only on resume.
+  final CapabilityRequest? initial;
 
   /// Reads the request (default: the signed-in account's client).
   final Future<CapabilityRequest> Function(String requestId)? load;
@@ -50,8 +53,9 @@ class _CapabilityCardViewState extends State<CapabilityCardView> with WidgetsBin
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _request = widget.initial;
     // After the first frame: the default reader needs the account in scope.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    if (_request == null) WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
   @override
