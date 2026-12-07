@@ -78,7 +78,7 @@ void main() {
       final fetch = _Fetch(bytes);
       final file = ArtifactFile(path: path, bytes: bytes.length, mediaType: type);
       final files = ArtifactFiles.signedBy(
-        (p) async => ArtifactFileUrl(file: file, url: Uri.parse('https://store.example.test/$p')),
+        RevisionSigner((p) async => ArtifactFileUrl(file: file, url: Uri.parse('https://store.example.test/$p'))),
         artifactId: 'a',
         revision: 1,
         fetch: fetch,

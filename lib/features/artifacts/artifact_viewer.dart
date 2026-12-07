@@ -141,8 +141,11 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     final org = app.current!.orgId;
     _shown = n;
     _files?.dispose();
-    _files = ArtifactFiles(client: app.client, orgId: org, artifactId: widget.artifactId, revision: n);
-    _revision = app.client.artifactRevision(org, widget.artifactId, n);
+    final files = _files = ArtifactFiles(client: app.client, orgId: org, artifactId: widget.artifactId, revision: n);
+    _revision = app.client.artifactRevision(org, widget.artifactId, n).then((r) {
+      files.manifest(r.files);
+      return r;
+    });
   }
 
   void _pick(int n, Artifact a) {

@@ -119,10 +119,13 @@ class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
         if (a != null && reader != null) {
           final n = a.revision.summary.number;
           _files = ArtifactFiles.signedBy(
-            (path) => _sign(reader, path, n),
+            RevisionSigner(
+              (path) => _sign(reader, path, n),
+              batch: (paths) => reader.client.signSharedArtifactFiles(widget.link.token, paths, revision: n),
+            ),
             artifactId: a.artifactId,
             revision: n,
-          );
+          )..manifest(a.revision.files);
           // Only a page or an Office file asks the console for its host page.
           if (a.revision.summary.render == ArtifactRender.web) _plan ??= webHostPlanFor(widget.link.origin, _anonymous);
         }

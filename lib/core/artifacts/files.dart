@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
+
 import '../api/api_client.dart';
 import '../api/artifacts.dart';
 
@@ -120,8 +122,104 @@ class DownloadCancelled implements Exception {
   const DownloadCancelled();
 }
 
-/// The files of one revision, signed on demand. A signature is reused until it is about to expire, and a read
-/// that meets a 403 signs again once and retries (signed URLs last 30 minutes).
+/// The CP's batch signing limit (mobile-artifacts.md S2).
+const artifactSignBatchMax = 200;
+
+/// Signs one manifest path of a revision.
+typedef ArtifactSigner = Future<ArtifactFileUrl> Function(String path);
+
+/// Signs 1–[artifactSignBatchMax] distinct manifest paths of a revision in one request.
+typedef ArtifactBatchSigner = Future<List<ArtifactFileUrl>> Function(List<String> paths);
+
+/// One revision's signed URLs (the console's `batchSignedFileUrl`): once the manifest is known, the first read signs
+/// its chunk of up to 200 paths in one request, each URL is reused until a minute before it expires, an expired or
+/// [fresh] one signs singly, and a CP without the batch route (404 or 405) signs singly from then on.
+class RevisionSigner {
+  RevisionSigner(this._single, {this._batch, DateTime Function()? now}) : _now = now ?? DateTime.now;
+  final ArtifactSigner _single;
+  final ArtifactBatchSigner? _batch;
+  final DateTime Function() _now;
+  final Map<String, ArtifactFileUrl> _signed = {};
+  final Map<int, Future<void>> _chunks = {};
+  List<String> _paths = const [];
+  Map<String, int> _chunkOf = const {};
+  bool _batching = false;
+
+  /// The revision's manifest paths; the first call with two or more turns batching on.
+  void manifest(Iterable<String> paths) {
+    if (_batch == null || _paths.isNotEmpty) return;
+    final distinct = paths.toSet().toList();
+    if (distinct.length < 2) return;
+    _paths = distinct;
+    _chunkOf = {for (var i = 0; i < distinct.length; i++) distinct[i]: i ~/ artifactSignBatchMax};
+    _batching = true;
+  }
+
+  /// A signed URL for [path]; [fresh] signs it again singly.
+  Future<ArtifactFileUrl> sign(String path, {bool fresh = false}) async {
+    if (!fresh) {
+      final index = _chunkOf[path];
+      // Each chunk is batch-signed once; a URL that expires after that re-signs singly below.
+      if (index != null) await (_batching ? _signChunk(index) : _chunks[index]);
+      final have = _signed[path];
+      if (have != null && !have.stale(_now())) return have;
+    }
+    final f = await _single(path);
+    _remember(path, f);
+    return f;
+  }
+
+  void _remember(String path, ArtifactFileUrl f) {
+    if (f.expiresAt != null) _signed[path] = f;
+  }
+
+  Future<void> _signChunk(int index) => _chunks.putIfAbsent(index, () async {
+    final from = index * artifactSignBatchMax;
+    final chunk = _paths.sublist(from, (from + artifactSignBatchMax).clamp(0, _paths.length));
+    try {
+      final files = await _batch!(chunk);
+      for (final f in files) {
+        _remember(f.file.path, f);
+      }
+    } on ApiException catch (e) {
+      // An older CP has no batch route, so every read signs singly from then on.
+      if (e.status == 404 || e.status == 405) {
+        _batching = false;
+      } else {
+        _chunks.remove(index);
+      }
+    } catch (_) {
+      // The reads waiting on it sign singly; a later read asks for the chunk again.
+      _chunks.remove(index);
+    }
+  });
+
+  static final Map<String, RevisionSigner> _members = {};
+  static const _kept = 16;
+
+  /// A member's signer for one revision, shared by every reader of it (the viewer, a download) while it is among
+  /// the few used last.
+  static RevisionSigner member(ApiClient client, String orgId, String artifactId, int revision) {
+    final key = '${identityHashCode(client)}|$orgId|$artifactId|$revision';
+    final have = _members.remove(key);
+    final signer = have ??
+        RevisionSigner(
+          (path) => client.artifactFileUrl(orgId, artifactId, revision, path),
+          batch: (paths) => client.signArtifactFiles(orgId, artifactId, revision, paths),
+        );
+    _members[key] = signer;
+    while (_members.length > _kept) {
+      _members.remove(_members.keys.first);
+    }
+    return signer;
+  }
+
+  @visibleForTesting
+  static void debugReset() => _members.clear();
+}
+
+/// The files of one revision, signed through a [RevisionSigner]. A read that meets a 403 signs again once and retries
+/// (signed URLs last 30 minutes).
 class ArtifactFiles {
   ArtifactFiles({
     required ApiClient client,
@@ -129,41 +227,32 @@ class ArtifactFiles {
     required this.artifactId,
     required this.revision,
     SignedFetch? fetch,
-    DateTime Function()? now,
-  }) : _signer = ((path) => client.artifactFileUrl(orgId, artifactId, revision, path)),
-       fetch = fetch ?? SignedFetch(),
-       _now = now ?? DateTime.now;
+    RevisionSigner? signer,
+  }) : signer = signer ?? RevisionSigner.member(client, orgId, artifactId, revision),
+       fetch = fetch ?? SignedFetch();
 
-  /// A revision signed some other way: a share link's files go through `/artifact-shares/file`.
+  /// A revision signed some other way: a share link's files go through `/artifact-shares/file(s)`.
   ArtifactFiles.signedBy(
-    Future<ArtifactFileUrl> Function(String path) signer, {
+    this.signer, {
     required this.artifactId,
     required this.revision,
     SignedFetch? fetch,
-    DateTime Function()? now,
   }) : orgId = null,
-       _signer = signer,
-       fetch = fetch ?? SignedFetch(),
-       _now = now ?? DateTime.now;
+       fetch = fetch ?? SignedFetch();
 
   /// The organization whose artifact routes sign these files; null for a share link's.
   final String? orgId;
   final String artifactId;
   final int revision;
   final SignedFetch fetch;
-  final Future<ArtifactFileUrl> Function(String path) _signer;
-  final DateTime Function() _now;
-  final Map<String, ArtifactFileUrl> _signed = {};
+  final RevisionSigner signer;
   final List<Directory> _temps = [];
 
+  /// The revision's manifest, once read: reads from then on are batch-signed.
+  void manifest(Iterable<ArtifactFile> files) => signer.manifest(files.map((f) => f.path));
+
   /// A signed URL for [path] (a manifest path); [fresh] signs again.
-  Future<ArtifactFileUrl> sign(String path, {bool fresh = false}) async {
-    final have = _signed[path];
-    if (!fresh && have != null && !have.stale(_now())) return have;
-    final f = await _signer(path);
-    _signed[path] = f;
-    return f;
-  }
+  Future<ArtifactFileUrl> sign(String path, {bool fresh = false}) => signer.sign(path, fresh: fresh);
 
   /// Runs [use] with [path]'s URL, signing again and retrying once when the store answers 403.
   Future<T> withUrl<T>(String path, Future<T> Function(Uri url) use) async {

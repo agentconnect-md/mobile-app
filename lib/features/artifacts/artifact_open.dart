@@ -166,7 +166,8 @@ Future<void> downloadArtifact(BuildContext context, String artifactId, int revis
   if (!context.mounted) return;
   final entry = rev.entryFile;
   if (rev.files.length <= 1 && entry == null) return;
-  final files = ArtifactFiles(client: app.client, orgId: org, artifactId: artifactId, revision: revision);
+  final files = ArtifactFiles(client: app.client, orgId: org, artifactId: artifactId, revision: revision)
+    ..manifest(rev.files);
   try {
     if (rev.files.length > 1) {
       await downloadArtifactZip(context, files, rev.files,
