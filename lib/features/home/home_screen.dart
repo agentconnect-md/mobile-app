@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/auth/native.dart';
+import '../../core/coordinator.dart' show RoomBlock, roomCap;
 import '../../core/org_data.dart';
 import '../../core/read_state.dart';
 import '../../l10n/app_localizations.dart';
@@ -13,6 +14,7 @@ import '../../ui/widgets.dart';
 import '../approvals/approval_card.dart';
 import '../artifacts/artifacts_page.dart';
 import '../chat/agent_picker.dart';
+import '../chat/new_room.dart';
 import '../nav.dart';
 import '../schedules/schedule_detail_screen.dart';
 import '../schedules/schedule_row.dart';
@@ -38,6 +40,9 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final _ask = TextEditingController();
   String? _agentId;
+
+  /// Agents added beside the agent choice, in pick order (design §5.11).
+  final List<String> _members = [];
 
   @override
   void initState() {
@@ -94,12 +99,33 @@ class _HomeScreenState extends State<HomeScreen> {
     ]);
   }
 
-  void _send(Agent? agent) {
+  /// The agent choice, then the agents added beside it.
+  List<Agent> _roster(List<Agent> agents, Agent? agent) => [
+        ?agent,
+        for (final id in _members)
+          if (id != agent?.id) ?agents.where((a) => a.id == id).firstOrNull,
+      ];
+
+  /// Removing the first chip makes the next one the primary.
+  void _remove(Agent a, Agent? primary) => setState(() {
+        if (a.id == primary?.id && _members.isNotEmpty) {
+          _agentId = _members.removeAt(0);
+        } else {
+          _members.remove(a.id);
+        }
+      });
+
+  void _send(List<Agent> roster) {
     final t = _ask.text.trim();
-    if (agent == null || t.isEmpty) return;
+    if (roster.isEmpty || t.isEmpty) return;
     _ask.clear();
     FocusScope.of(context).unfocus();
-    openNewChat(context, agent, firstMessage: t);
+    if (roster.length > 1) {
+      setState(_members.clear);
+      openNewRoom(context, roster, firstMessage: t);
+    } else {
+      openNewChat(context, roster.first, firstMessage: t);
+    }
   }
 
   String _greeting(AppLocalizations l, String name) {
@@ -218,6 +244,8 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (context, _) {
           final agents = chatAgents(data?.agents);
           final agent = _agent(agents);
+          final roster = _roster(agents, agent);
+          final blocks = rosterBlocks(roster, data?.machines);
           final pending = (approvals?.pending ?? const [])
               .where((a) => !(approvals?.dismissedOnHome.contains(a.id) ?? false))
               .toList();
@@ -264,12 +292,20 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(height: 16),
                 _AskBox(
                   controller: _ask,
-                  agent: agent,
+                  roster: roster,
+                  blocks: blocks,
                   onPick: () async {
                     final a = await pickAgent(context, selectedId: agent?.id);
                     if (a != null) setState(() => _agentId = a.id);
                   },
-                  onSend: () => _send(agent),
+                  onAdd: agent == null || roster.length >= roomCap
+                      ? null
+                      : () async {
+                          final a = await pickAgent(context, roster: [for (final r in roster) r.id]);
+                          if (a != null && mounted) setState(() => _members.add(a.id));
+                        },
+                  onRemove: (a) => _remove(a, agent),
+                  onSend: () => _send(roster),
                 ),
                 const SizedBox(height: 12),
                 _Stats(data: data),
@@ -367,16 +403,30 @@ String initials(String name) {
 }
 
 class _AskBox extends StatelessWidget {
-  const _AskBox({required this.controller, required this.agent, required this.onPick, required this.onSend});
+  const _AskBox({
+    required this.controller,
+    required this.roster,
+    required this.blocks,
+    required this.onPick,
+    required this.onAdd,
+    required this.onRemove,
+    required this.onSend,
+  });
   final TextEditingController controller;
-  final Agent? agent;
+  final List<Agent> roster;
+
+  /// Agents of a multi-agent roster that can't join, by id: sending waits until they can or are removed.
+  final Map<String, RoomBlock> blocks;
   final VoidCallback onPick;
+  final VoidCallback? onAdd;
+  final ValueChanged<Agent> onRemove;
   final VoidCallback onSend;
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
-    final canSend = agent != null && controller.text.trim().isNotEmpty;
+    final agent = roster.firstOrNull;
+    final canSend = agent != null && blocks.isEmpty && controller.text.trim().isNotEmpty;
     return Container(
       decoration: BoxDecoration(
         color: p.surface,
@@ -396,7 +446,11 @@ class _AskBox extends StatelessWidget {
             maxLines: 6,
             textCapitalization: TextCapitalization.sentences,
             decoration: InputDecoration(
-              hintText: agent == null ? l.askAnyAgent : l.askAgent(agent!.label),
+              hintText: agent == null
+                  ? l.askAnyAgent
+                  : roster.length > 1
+                      ? l.askAgents(roster.length)
+                      : l.askAgent(agent.label),
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
@@ -405,37 +459,19 @@ class _AskBox extends StatelessWidget {
             ),
           ),
         ),
-        Row(children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
           const SizedBox(width: 6),
-          InkWell(
-            onTap: onPick,
-            borderRadius: BorderRadius.circular(999),
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 34),
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: p.border),
-              ),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                if (agent != null)
-                  AgentAvatar(
-                      iconUrl: agent!.iconUrl,
-                      runtime: agent!.runtime,
-                      name: agent!.label,
-                      size: 16,
-                      showDot: false),
-                const SizedBox(width: 6),
-                Text(agent?.label ?? l.chooseAgent,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-                const SizedBox(width: 4),
-                Icon(AppIcons.unfoldMore, size: 16, color: p.tertiary),
-              ]),
-            ),
+          Expanded(
+            child: RosterChips(
+                roster: roster, onPick: onPick, onAdd: onAdd, onRemove: onRemove, flagged: {...blocks.keys}),
           ),
-          const Spacer(),
-          SendButton(enabled: canSend, onPressed: onSend),
+          Padding(padding: const EdgeInsets.only(bottom: 2), child: SendButton(enabled: canSend, onPressed: onSend)),
         ]),
+        if (blocks.isNotEmpty)
+          RosterProblems(lines: [
+            for (final a in roster)
+              if (blocks[a.id] case final b?) roomBlockText(l, b, a.label),
+          ]),
       ]),
     );
   }

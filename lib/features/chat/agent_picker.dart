@@ -2,30 +2,61 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
+import '../../core/coordinator.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../../ui/icons.dart';
 import '../../ui/adaptive.dart';
+import 'new_room.dart';
 
 /// Agents you can chat with from the app (active, web chat on).
 List<Agent> chatAgents(List<Agent>? all) =>
     (all ?? const <Agent>[]).where((a) => a.active && a.webchat).toList();
 
-/// Bottom sheet to choose an agent. Returns null when dismissed.
-Future<Agent?> pickAgent(BuildContext context, {String? selectedId}) {
+/// Bottom sheet to choose an agent (null when dismissed); with [roster], one to add to those agents.
+Future<Agent?> pickAgent(BuildContext context, {String? selectedId, List<String>? roster}) {
   final app = AppScope.read(context);
   return showAppSheet<Agent>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (c) => AppScope(state: app, child: _Picker(selectedId: selectedId)),
+    builder: (c) => AppScope(state: app, child: _Picker(selectedId: selectedId, roster: roster)),
   );
 }
 
-class _Picker extends StatelessWidget {
-  const _Picker({this.selectedId});
+/// The agents a new chat starts with (Mac New Chat): tapping a row starts with it, "+" gathers several.
+Future<List<Agent>?> pickAgents(BuildContext context) {
+  final app = AppScope.read(context);
+  return showAppSheet<List<Agent>>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (c) => AppScope(state: app, child: const _Picker(several: true)),
+  );
+}
+
+class _Picker extends StatefulWidget {
+  const _Picker({this.selectedId, this.roster, this.several = false});
   final String? selectedId;
+  final List<String>? roster;
+  final bool several;
+  @override
+  State<_Picker> createState() => _PickerState();
+}
+
+class _PickerState extends State<_Picker> {
+  /// [_Picker.several]: the agents gathered so far, primary first.
+  final List<Agent> _chosen = [];
+
+  void _toggle(Agent a) => setState(() {
+        if (!_chosen.any((c) => c.id == a.id)) {
+          _chosen.add(a);
+        } else {
+          _chosen.removeWhere((c) => c.id == a.id);
+        }
+      });
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -35,6 +66,11 @@ class _Picker extends StatelessWidget {
       listenable: data ?? ValueNotifier(0),
       builder: (context, _) {
         final agents = chatAgents(data?.agents);
+        final machines = data?.machines;
+        final roster = widget.roster;
+        final adding = roster != null;
+        final gathering = widget.several && _chosen.isNotEmpty;
+        final full = (adding ? roster.length : _chosen.length) >= roomCap;
         final h = MediaQuery.sizeOf(context).height * 0.6;
         Widget body;
         if (data?.agents == null && data?.agentsError == null) {
@@ -48,29 +84,69 @@ class _Picker extends StatelessWidget {
         } else if (agents.isEmpty) {
           body = StateView(icon: AppIcons.smartToyOutlined, title: l.noAgentsTitle, body: l.noAgentsBody);
         } else {
+          Widget tile(Agent a) {
+            final member = adding && roster.contains(a.id);
+            final chosen = _chosen.any((c) => c.id == a.id);
+            final block = adding || widget.several ? roomBlock(a, machines) : null;
+            final details = [a.model, a.daemonName].whereType<String>().where((s) => s.isNotEmpty).join(' · ');
+            // Why it can't join shows where joining is the point: adding, or once several are being gathered.
+            final why = member
+                ? l.inRoom
+                : block != null && (adding || gathering)
+                    ? roomBlockShort(l, block)
+                    : details;
+            final VoidCallback? onTap = member || (adding && (block != null || full))
+                ? null
+                : gathering
+                    ? (block != null || (full && !chosen) ? null : () => _toggle(a))
+                    : () => Navigator.pop(context, widget.several ? [a] : a);
+            return ListTile(
+              key: ValueKey('agent:${a.id}'),
+              minTileHeight: 56,
+              enabled: onTap != null || member,
+              leading: Opacity(
+                opacity: onTap == null && !member ? 0.5 : 1,
+                child: AgentAvatar(
+                    iconUrl: a.iconUrl, runtime: a.runtime, name: a.label, size: 30, dot: healthColor(p, a.health)),
+              ),
+              title: Text(a.label, style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(why,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: why == details ? mono(context, size: 12) : TextStyle(fontSize: 12, color: p.secondary)),
+              trailing: member || chosen || (!widget.several && a.id == widget.selectedId)
+                  ? (widget.several
+                      ? IconButton(
+                          tooltip: l.removeAgentNamed(a.label),
+                          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                          onPressed: () => _toggle(a),
+                          icon: Icon(AppIcons.check, color: p.accent))
+                      : Icon(AppIcons.check, color: p.accent))
+                  : widget.several
+                      ? IconButton(
+                          tooltip: block != null ? roomBlockShort(l, block) : l.addAgentToRoom,
+                          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                          onPressed: block != null || full ? null : () => _toggle(a),
+                          icon: Icon(AppIcons.add, color: p.secondary))
+                      : null,
+              onTap: onTap,
+            );
+          }
+
           body = ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
-            GroupCard(children: [
-              for (final a in agents)
-                ListTile(
-                  minTileHeight: 56,
-                  leading: AgentAvatar(
-                      iconUrl: a.iconUrl,
-                      runtime: a.runtime,
-                      name: a.label,
-                      size: 30,
-                      dot: healthColor(p, a.health)),
-                  title: Text(a.label, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text(
-                      [a.model, a.daemonName].whereType<String>().where((s) => s.isNotEmpty).join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: mono(context, size: 12)),
-                  trailing: a.id == selectedId ? Icon(AppIcons.check, color: p.accent) : null,
-                  onTap: () => Navigator.pop(context, a),
-                ),
-            ]),
+            GroupCard(children: [for (final a in agents) tile(a)]),
+            if (adding || gathering)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(l.roomCapNote(roomCap),
+                    textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: p.tertiary)),
+              ),
           ]);
         }
+        final problems = [
+          for (final MapEntry(key: id, value: b) in rosterBlocks(_chosen, machines).entries)
+            roomBlockText(l, b, _chosen.firstWhere((a) => a.id == id).label),
+        ];
         return SizedBox(
           height: h,
           child: Column(children: [
@@ -78,11 +154,27 @@ class _Picker extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text(l.chooseAgent,
+                child: Text(adding ? l.addAgentToRoom : l.chooseAgent,
                     style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
               ),
             ),
             Expanded(child: body),
+            if (gathering)
+              SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    RosterChips(roster: _chosen, onRemove: _toggle, flagged: {...rosterBlocks(_chosen, machines).keys}),
+                    if (problems.isNotEmpty) RosterProblems(lines: problems),
+                    const SizedBox(height: 8),
+                    FilledButton(
+                      onPressed: problems.isEmpty ? () => Navigator.pop(context, List<Agent>.of(_chosen)) : null,
+                      child: Text(l.startRoom(_chosen.length)),
+                    ),
+                  ]),
+                ),
+              ),
           ]),
         );
       },

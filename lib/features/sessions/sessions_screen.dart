@@ -145,8 +145,8 @@ class _SessionsScreenState extends State<SessionsScreen> {
   }
 
   Future<void> _newChat() async {
-    final a = await pickAgent(context);
-    if (a != null && mounted) openNewChat(context, a);
+    final agents = await pickAgents(context);
+    if (agents != null && agents.isNotEmpty && mounted) openNewRoom(context, agents);
   }
 
   @override
