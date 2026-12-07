@@ -5,6 +5,7 @@
     <!-- Server push channels (the server picks one per message). -->
     <string name="ac_channel_approvals">Approvals</string>
     <string name="ac_channel_replies">Replies</string>
+    <string name="ac_channel_requests">Access requests</string>
     <!-- Server push text: the server sends these keys and their arguments
          (agentconnect docs/designs/mobile-push.md §5.1), the phone renders them. -->
     <string name="PUSH_REPLY">%1$s replied</string>

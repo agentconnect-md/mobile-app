@@ -148,7 +148,9 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   server names and why you can't), or how it ended (completed / declined by whom, with the note or what changed;
   expired; withdrawn). **Open in console** goes to the request's page. Making the change and declining are not
   offered here: the server takes both only from an interactive console sign-in and answers this app's OAuth token
-  403.
+  403. A `request` push opens the same card on a screen of its own (`CapabilityRequestScreen`, by its id, in the
+  push's organization), with the agent's name in the title; a request found settled there removes its notification
+  (`req:<requestId>`).
 - **Attachments** (the box's + button; new chat, session and task thread): photo library, camera or files. Where
   the deployment has file transfer and the agent's daemon fetches uploads (`file-transfer-v2`,
   `webchat-upload-previews-v1`), up to 10 images and files per message, each uploaded first (one presigned PUT;
@@ -294,7 +296,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   push / background-check explanation. Under the status line, switches for this device (every organization on it,
   `push.events.v1` in shared preferences): **Replies** (on), **Approvals and changes** (on: approvals and waiting
   conversations, and the MCP write confirmations the server pushes as `confirm`), and, where server push is
-  supported (not the Mac), **Every approval I can answer** (off; greyed out while approvals are off). They are sent
+  supported (not the Mac), **Every approval I can answer** (off; greyed out while approvals are off) and
+  **Requests** (on: capability requests agents send you, which only the server pushes). They are sent
   as `events` with each push registration and gate the app's own notices and Android's background checks the same
   way; an agent going offline and the badge are not affected. The `approvalAlerts` preference of earlier builds is removed on launch. One set of
   rules (`AttentionWatcher`, `lib/core/desktop/attention.dart`, tested in `test/attention_test.dart`): one of the
@@ -328,7 +331,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   `conv:<sessionId>` like the local ones (so a push replaces a local notice and one removal clears both), on the
   channels "Approvals" and "Replies". A data message with `clear` removes them when the chat is read anywhere. A
   push for the conversation open in front is dropped. Tapping one switches to its organization if needed and opens
-  the conversation. While the app runs the badge is the sum of `GET /orgs/:orgId/me/attention` over the
+  the conversation. A capability request (`kind: request`) is tagged `req:<requestId>` on the channel "Access
+  requests", opens that request, and is removed by the server's clear when the request leaves `open`. While the app runs the badge is the sum of `GET /orgs/:orgId/me/attention` over the
   organizations (the server counts all of the member's chats, not only the newest 50). Code: `lib/core/push/push.dart`
   (`PushClient`, tested in `test/push_test.dart`), `AppState` (when to register), `Push.kt` (`PushService`) and
   `ios/Runner/Push.swift`. No token is created until notifications are allowed (iOS registers for remote

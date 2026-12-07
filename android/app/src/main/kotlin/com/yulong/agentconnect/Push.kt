@@ -23,9 +23,10 @@ import org.json.JSONArray
  *
  * - An alert is an FCM notification message. With the app in the back the
  *   system shows it from the localization keys in `strings.xml` (`PUSH_*`),
- *   with the conversation's tag, so it replaces a local notice about the same
- *   conversation. With the app in front it reaches [received], which drops it
- *   when that conversation is open, and otherwise posts it the same way.
+ *   with its tag (`conv:<sessionId>`, or `req:<requestId>` for a capability
+ *   request), so it replaces a local notice about the same conversation. With
+ *   the app in front it reaches [received], which drops it when that
+ *   conversation is open, and otherwise posts it the same way.
  * - A clear is a data-only message (`clear`): the notifications with those
  *   tags are removed.
  *
@@ -37,6 +38,8 @@ import org.json.JSONArray
 object Push {
     const val CHANNEL_APPROVALS = "approvals"
     const val CHANNEL_REPLIES = "replies"
+    const val CHANNEL_REQUESTS = "requests"
+    private val CHANNELS = setOf(CHANNEL_APPROVALS, CHANNEL_REPLIES, CHANNEL_REQUESTS)
 
     /** The id every conversation notification is posted with; the tag tells them apart (FCM uses 0). */
     const val NOTIFICATION_ID = 0
@@ -106,6 +109,11 @@ object Push {
                 CHANNEL_REPLIES, context.getString(R.string.ac_channel_replies), NotificationManager.IMPORTANCE_HIGH
             )
         )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_REQUESTS, context.getString(R.string.ac_channel_requests), NotificationManager.IMPORTANCE_DEFAULT
+            )
+        )
     }
 
     /** Removes delivered notifications by tag (pushed or local: both use the tag). */
@@ -153,7 +161,7 @@ object Push {
         if (org != null && org == readingOrg && readingTags.contains(tag)) return
         val title = text(context, n.titleLocalizationKey, n.titleLocalizationArgs) ?: n.title ?: return
         val body = text(context, n.bodyLocalizationKey, n.bodyLocalizationArgs) ?: n.body ?: ""
-        val channel = n.channelId?.takeIf { it == CHANNEL_APPROVALS || it == CHANNEL_REPLIES } ?: CHANNEL_REPLIES
+        val channel = n.channelId?.takeIf { it in CHANNELS } ?: CHANNEL_REPLIES
         val open = Intent(context, MainActivity::class.java).apply {
             putExtra(EXTRA_PUSH, true)
             for (k in DATA_KEYS) data[k]?.let { putExtra(k, it) }

@@ -142,15 +142,17 @@ void main() {
     });
 
     test('the device\'s preferences go along as events; defaults when never chosen', () {
-      const e = PushEvents(replies: false, approvals: true, allApprovals: true);
-      expect(_device.body(events: e)['events'], {'replies': false, 'approvals': true, 'allApprovals': true});
+      const e = PushEvents(replies: false, approvals: true, allApprovals: true, requests: false);
+      expect(_device.body(events: e)['events'],
+          {'replies': false, 'approvals': true, 'allApprovals': true, 'requests': false});
       expect(_device.body().containsKey('events'), isFalse);
-      // No `requests` yet (Phase 3): the server keeps its own.
-      expect(e.toJson().containsKey('requests'), isFalse);
       expect(PushEvents.fromJson(null), const PushEvents());
-      expect(const PushEvents().toJson(), {'replies': true, 'approvals': true, 'allApprovals': false});
+      expect(const PushEvents().toJson(), {'replies': true, 'approvals': true, 'allApprovals': false, 'requests': true});
       expect(PushEvents.fromJson({'replies': false, 'approvals': 'x'}), const PushEvents(replies: false));
+      // A choice stored before Requests existed keeps it on.
+      expect(PushEvents.fromJson({'replies': true, 'approvals': true, 'allApprovals': false}).requests, isTrue);
       expect(PushEvents.fromJson(e.toJson()), e);
+      expect(e == e.copyWith(requests: true), isFalse);
     });
 
     test('delivery: on (or the mode name direct) pushes; anything else does not', () {
@@ -238,6 +240,27 @@ void main() {
         'push': {'v': '1', 'kind': 'confirm', 'orgId': 'org-2', 'target': '{"kind":"conversation","id":"s-7"}'}
       })!;
       expect((t.kind, t.id, t.orgId), ('conversation', 's-7', 'org-2'));
+    });
+
+    test('a request opens that capability request in its organization (FCM data and APNs `ac`)', () {
+      final fcm = OpenTarget.from({
+        'push': {'v': '1', 'kind': 'request', 'orgId': 'org-2', 'target': '{"kind":"capabilityRequest","id":"r-1"}'}
+      })!;
+      expect((fcm.kind, fcm.id, fcm.orgId), ('capabilityRequest', 'r-1', 'org-2'));
+      final apns = OpenTarget.from({
+        'push': {
+          'v': 1,
+          'kind': 'request',
+          'orgId': 'org-3',
+          'target': {'kind': 'capabilityRequest', 'id': 'r-2'},
+        }
+      })!;
+      expect((apns.kind, apns.id, apns.orgId), ('capabilityRequest', 'r-2', 'org-3'));
+    });
+
+    test('a request\'s identifier is req:<id>, apart from the conversation tags', () {
+      expect(requestTag('r-1'), 'req:r-1');
+      expect(conversationTags('r-1'), isNot(contains(requestTag('r-1'))));
     });
 
     test('an APNs push: the `ac` object as sent, target as an object and v a number', () {
@@ -338,7 +361,8 @@ void main() {
       const e = PushEvents(approvals: false);
       await push.register([a1, a2], _device, events: e);
       final puts = server.requests.where((r) => r.method == 'PUT').toList();
-      expect(puts.map((r) => r.body!['events']), everyElement({'replies': true, 'approvals': false, 'allApprovals': false}));
+      expect(puts.map((r) => r.body!['events']),
+          everyElement({'replies': true, 'approvals': false, 'allApprovals': false, 'requests': true}));
     });
 
     test('delivery off, or a server without the routes: local notifications stay', () async {
