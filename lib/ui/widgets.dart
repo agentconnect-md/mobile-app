@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../core/api/models.dart';
@@ -374,54 +376,108 @@ class Segmented<T> extends StatelessWidget {
 
   /// Segments shown dimmed and not offered; the caller says why beside the control.
   final Set<T> disabled;
+
+  /// Each segment's padding beside its label.
+  static const double _pad = 4;
+
+  static const _label = TextStyle(fontSize: 14);
+
+  /// The width each label needs on one line, in its selected (heavier) weight.
+  List<double> _natural(BuildContext context) {
+    final base = DefaultTextStyle.of(context).style.merge(_label.copyWith(fontWeight: FontWeight.w600));
+    return [
+      for (final (_, label) in items)
+        () {
+          final tp = TextPainter(
+            text: TextSpan(text: label, style: base),
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+            maxLines: 1,
+          )..layout();
+          final w = tp.width.ceilToDouble() + 2 * _pad;
+          tp.dispose();
+          return w;
+        }(),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    Widget segment(T v, String label) => Semantics(
+          selected: v == value,
+          button: true,
+          enabled: !disabled.contains(v),
+          child: GestureDetector(
+            onTap: disabled.contains(v)
+                ? null
+                : () {
+                    if (v != value) Haptics.selection();
+                    onChanged(v);
+                  },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: v == value ? p.surface : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+                boxShadow:
+                    v == value ? [BoxShadow(color: p.shadow, blurRadius: 3, offset: const Offset(0, 1))] : null,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: _pad),
+              child: Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: _label.copyWith(
+                      fontWeight: v == value ? FontWeight.w600 : FontWeight.w500,
+                      color: v == value ? p.ink : (disabled.contains(v) ? p.tertiary : p.secondary))),
+            ),
+          ),
+        );
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-          color: p.sunken,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: p.hairline)),
-      child: Row(children: [
-        for (final (v, label) in items)
-          Expanded(
-            child: Semantics(
-              selected: v == value,
-              button: true,
-              enabled: !disabled.contains(v),
-              child: GestureDetector(
-                onTap: disabled.contains(v)
-                    ? null
-                    : () {
-                        if (v != value) Haptics.selection();
-                        onChanged(v);
-                      },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  height: 36,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: v == value ? p.surface : Colors.transparent,
-                    borderRadius: BorderRadius.circular(8),
-                    boxShadow: v == value
-                        ? [BoxShadow(color: p.shadow, blurRadius: 3, offset: const Offset(0, 1))]
-                        : null,
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  // Five segments on the narrowest phone, or larger text: a label ellipsizes, never wraps.
-                  child: Text(label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: v == value ? FontWeight.w600 : FontWeight.w500,
-                          color: v == value ? p.ink : (disabled.contains(v) ? p.tertiary : p.secondary))),
-                ),
+          color: p.sunken, borderRadius: BorderRadius.circular(10), border: Border.all(color: p.hairline)),
+      child: LayoutBuilder(builder: (context, box) {
+        final room = box.maxWidth;
+        final natural = _natural(context);
+        final widest = natural.fold<double>(0, math.max);
+        // Equal segments while every label fits one, as UISegmentedControl by default.
+        if (!room.isFinite || widest * items.length <= room) {
+          return Row(children: [
+            for (final (v, label) in items) Expanded(child: segment(v, label)),
+          ]);
+        }
+        // Then each as wide as its label plus an equal share of what is left (UIKit's
+        // apportionsSegmentWidthsByContent): five workspace segments on a 375 pt phone.
+        final total = natural.fold<double>(0, (a, b) => a + b);
+        if (total <= room) {
+          final extra = (room - total) / items.length;
+          return Row(children: [
+            for (final (i, (v, label)) in items.indexed) SizedBox(width: natural[i] + extra, child: segment(v, label)),
+          ]);
+        }
+        // Larger text or more segments than fit: they keep their labels whole and scroll sideways.
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            for (final (i, (v, label)) in items.indexed)
+              SizedBox(
+                width: natural[i],
+                child: v != value
+                    ? segment(v, label)
+                    // The chosen segment is scrolled into view.
+                    : Builder(builder: (context) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (context.mounted) Scrollable.ensureVisible(context, alignment: 0.5);
+                        });
+                        return segment(v, label);
+                      }),
               ),
-            ),
-          ),
-      ]),
+          ]),
+        );
+      }),
     );
   }
 }
