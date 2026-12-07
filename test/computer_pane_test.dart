@@ -89,6 +89,9 @@ ViewerResponse _json(Object body, [int status = 200]) =>
 class _Desktop {
   final urls = <Uri>[];
   Map<String, dynamic>? paused;
+
+  /// The desktop's Chrome; null for a desktop that predates the Browser view.
+  Map<String, dynamic>? browser;
   Future<ViewerResponse> call(Uri url, String token) async {
     urls.add(url);
     if (url.path.endsWith('/status')) {
@@ -100,7 +103,8 @@ class _Desktop {
         'lease': paused == null ? {'holder': 'a1/s1'} : null
       });
     }
-    if (url.path.endsWith('/browser')) return _json({'error': 'not found'}, 404);
+    if (url.path.endsWith('/browser/frame')) return ViewerResponse(200, Uint8List.fromList(List.filled(1024, 2)));
+    if (url.path.endsWith('/browser')) return browser == null ? _json({'error': 'not found'}, 404) : _json(browser!);
     if (url.path.endsWith('/frame')) return ViewerResponse(200, Uint8List.fromList(List.filled(2048, 1)));
     return _json({'error': 'not found'}, 404);
   }
@@ -318,6 +322,64 @@ void main() {
     final n = desk.urls.length;
     await tester.pump(const Duration(seconds: 4));
     expect(desk.urls.length, greaterThan(n));
+    await _close(tester);
+  });
+
+  testWidgets('follows the browser while it runs, read only: tabs, address and a page dialog', (tester) async {
+    CellularAsk.onCellular = () async => false;
+    final desk = _Desktop()
+      ..browser = {
+        'available': true,
+        'running': true,
+        'pages': [
+          {'id': 'p1', 'title': 'Pricing', 'url': 'https://shop.example.test/pricing'},
+          {'id': 'p2', 'title': 'Mail', 'url': 'https://mail.example.test/'},
+        ],
+        'frontPageId': 'p1',
+        'dialog': {'type': 'confirm', 'message': 'Leave this page?', 'defaultPrompt': ''},
+      };
+    await _pump(tester, _App(_Api()), desk);
+    await tester.tap(find.text('Watch'));
+    await _settle(tester);
+    await tester.pump(const Duration(seconds: 1));
+    await _settle(tester);
+    expect(find.text('Browser'), findsOneWidget);
+    expect(find.text('Pricing'), findsOneWidget);
+    expect(find.text('Mail'), findsOneWidget);
+    expect(find.text('shop.example.test/pricing'), findsOneWidget);
+    expect(find.text('The page opened a dialog: Leave this page?'), findsOneWidget);
+    expect(desk.urls.where((u) => u.path.endsWith('/browser/frame')), isNotEmpty);
+    expect(find.textContaining('Browser · every 1 s'), findsOneWidget);
+
+    // A tab can't be switched from here.
+    await tester.tap(find.text('Mail'));
+    await tester.pump();
+    expect(find.text('View only: tabs can’t be switched from here.'), findsOneWidget);
+
+    // The member picks the desktop: it stays there.
+    await tester.tap(find.text('Desktop'));
+    await _settle(tester);
+    await tester.pump(const Duration(seconds: 2));
+    await _settle(tester);
+    expect(find.text('shop.example.test/pricing'), findsNothing);
+    expect(find.textContaining('Screenshots · every 2 s'), findsOneWidget);
+    await _close(tester);
+  });
+
+  testWidgets('a browser that is not running keeps the desktop and says so; no tab shows a note', (tester) async {
+    CellularAsk.onCellular = () async => false;
+    final desk = _Desktop()
+      ..browser = {'available': true, 'running': false, 'pages': [], 'frontPageId': null, 'dialog': null};
+    await _pump(tester, _App(_Api()), desk);
+    await tester.tap(find.text('Watch'));
+    await _settle(tester);
+    expect(find.text('The browser is not running.'), findsOneWidget);
+    expect(desk.urls.where((u) => u.path.endsWith('/browser/frame')), isEmpty);
+    desk.browser = {'available': true, 'running': true, 'pages': [], 'frontPageId': null, 'dialog': null};
+    await tester.pump(const Duration(seconds: 2));
+    await _settle(tester);
+    expect(find.text('No open tabs'), findsOneWidget);
+    expect(desk.urls.where((u) => u.path.endsWith('/browser/frame')), isEmpty);
     await _close(tester);
   });
 }
