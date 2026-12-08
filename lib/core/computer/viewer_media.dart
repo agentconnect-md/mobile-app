@@ -90,10 +90,13 @@ class BrowserFrameAssembler {
 
 /// The numbers the status line shows for live media.
 class ViewerMediaStats {
-  const ViewerMediaStats({this.fps, this.kbps, this.rttMs});
+  const ViewerMediaStats({this.fps, this.kbps, this.rttMs, this.bytesReceived});
   final double? fps;
   final double? kbps;
   final int? rttMs;
+
+  /// The video's received bytes so far, to tell a stalled stream from a live one.
+  final int? bytesReceived;
 }
 
 /// A message on the viewer DataChannel: text (`pong`, replies) or a binary Browser frame chunk.
@@ -108,6 +111,8 @@ class ViewerChannelMessage {
 abstract class ViewerChannel {
   bool get open;
   void send(String text);
+
+  /// Its messages; the stream ends when the channel closes, the desktop's close included.
   Stream<ViewerChannelMessage> get messages;
   Future<void> close();
 }
@@ -207,12 +212,13 @@ class _WebRtcPeer implements ViewerPeer {
   Future<ViewerMediaStats?> stats() async {
     final reports = await _pc.getStats();
     double? fps, kbps;
-    int? rtt;
+    int? rtt, received;
     for (final r in reports) {
       final v = r.values;
       if (r.type == 'inbound-rtp' && (v['kind'] == 'video' || v['mediaType'] == 'video')) {
         fps = (v['framesPerSecond'] as num?)?.toDouble();
         final bytes = (v['bytesReceived'] as num?)?.toInt();
+        received = bytes;
         if (bytes != null) {
           final now = DateTime.now();
           final last = _lastBytes[r.id];
@@ -228,7 +234,7 @@ class _WebRtcPeer implements ViewerPeer {
         if (t != null) rtt = (t * 1000).round();
       }
     }
-    return ViewerMediaStats(fps: fps, kbps: kbps, rttMs: rtt);
+    return ViewerMediaStats(fps: fps, kbps: kbps, rttMs: rtt, bytesReceived: received);
   }
 
   @override
@@ -260,7 +266,11 @@ class _WebRtcChannel implements ViewerChannel {
   _WebRtcChannel(this._c) {
     _c.onMessage = (m) => _messages
         .add(m.isBinary ? ViewerChannelMessage.binary(m.binary) : ViewerChannelMessage.text(m.text));
-    _c.onDataChannelState = (s) => _state = s;
+    _c.onDataChannelState = (s) {
+      _state = s;
+      // The desktop closed the channel: the messages end, which the session reads as the session ending.
+      if (s == RTCDataChannelState.RTCDataChannelClosed && !_messages.isClosed) unawaited(_messages.close());
+    };
     _state = _c.state;
   }
   final RTCDataChannel _c;
@@ -275,6 +285,6 @@ class _WebRtcChannel implements ViewerChannel {
   @override
   Future<void> close() async {
     await _c.close();
-    await _messages.close();
+    if (!_messages.isClosed) await _messages.close();
   }
 }

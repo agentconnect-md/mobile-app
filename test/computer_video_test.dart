@@ -477,6 +477,63 @@ void main() {
       });
     });
 
+    // agentconnect #4730: a session the desktop closed must not leave the picture frozen.
+    test('a closed notice from the desktop replaces the live peer', () {
+      fakeAsync((async) {
+        final rig = _Rig();
+        final s = rig.session();
+        s.start();
+        async.elapse(const Duration(milliseconds: 50));
+        final channel = FakeChannel();
+        rig.peers.single.channels_.add(channel);
+        async.elapse(Duration.zero);
+        channel.push(const ViewerChannelMessage.text('{"type":"closed","reason":"token"}'));
+        async.elapse(const Duration(milliseconds: 50));
+        expect(rig.peers.first.closed, isTrue);
+        expect(rig.peers, hasLength(2));
+        expect(s.state.value.media, MediaPath.direct);
+        s.dispose();
+      });
+    });
+
+    test('the desktop closing the DataChannel replaces the live peer', () {
+      fakeAsync((async) {
+        final rig = _Rig();
+        final s = rig.session();
+        s.start();
+        async.elapse(const Duration(milliseconds: 50));
+        final channel = FakeChannel();
+        rig.peers.single.channels_.add(channel);
+        async.elapse(Duration.zero);
+        channel.remoteClose();
+        async.elapse(const Duration(milliseconds: 50));
+        expect(rig.peers.first.closed, isTrue);
+        expect(rig.peers, hasLength(2));
+        s.dispose();
+      });
+    });
+
+    test('desktop video that stops arriving is replaced, though an older desktop still answers pings', () {
+      fakeAsync((async) {
+        final rig = _Rig();
+        final t0 = DateTime(2026, 12, 8);
+        final s = rig.session(now: () => t0.add(async.elapsed));
+        s.start();
+        async.elapse(const Duration(milliseconds: 50));
+        final channel = FakeChannel();
+        rig.peers.single.channels_.add(channel);
+        async.elapse(const Duration(seconds: 20));
+        expect(rig.peers, hasLength(1));
+        rig.peers.single.stalled = true;
+        async.elapse(const Duration(seconds: 8));
+        expect(rig.peers, hasLength(1));
+        async.elapse(const Duration(seconds: 4));
+        expect(rig.peers.first.closed, isTrue);
+        expect(rig.peers, hasLength(2));
+        s.dispose();
+      });
+    });
+
     test('without video, or without peers, it never signals', () {
       fakeAsync((async) {
         final rig = _Rig();
