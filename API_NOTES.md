@@ -365,6 +365,10 @@ no new server route.
   viewable, revision not ready or kept), 404 `ARTIFACT_FORK_SOURCE_GONE`; 409 `ARTIFACT_FORK_AGENT_REQUIRED` with
   `details.reason`, `ARTIFACT_ORG_LIMIT`, `ARTIFACT_IDEMPOTENCY_CONFLICT`, `ARTIFACTS_NOT_ENABLED`; 503
   `ARTIFACT_FORK_COPY_FAILED` (retry with the same key). Error bodies' `details` reach `ApiException.details`.
+- Since the sharing model (agentconnect#4757, live on test from rc.97): `edit.action` is `edit` for the owner and
+  editors and `fork` only for viewers, whatever the producing agent's state; `agentId` is null with `reason` when the
+  person must pick (for Edit and Fork alike). Before it, a deleted or unavailable producer made an editor's verdict
+  `fork` with that reason.
 
 ## Artifact batch signing (2026-12-07; agentconnect S2, #4703, live on test since rc.68)
 - `POST /orgs/{org}/artifacts/{id}/revisions/{n}/files/sign` `{paths}` (1–200 distinct manifest paths; a read-only
