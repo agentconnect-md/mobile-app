@@ -2100,6 +2100,7 @@
   "qrErrMismatch": "This code does not match its server",
   "qrErrExpired": "This code has expired. Show a new code on your computer",
   "qrErrUsed": "This code was already used. If that wasn't you, check Devices in your profile",
+  "qrErrInvalid": "This code isn't valid. Show a new code on your computer",
   "qrErrDenied": "Sign-in was cancelled on your computer",
   "qrErrNotMember": "You are no longer a member of that organization",
   "qrErrRateLimited": "Too many sign-in attempts. Wait a minute and try again",

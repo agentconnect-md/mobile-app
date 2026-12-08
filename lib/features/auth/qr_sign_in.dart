@@ -457,6 +457,7 @@ String qrSignInErrorText(AppLocalizations l, QrSignInError e, String host) => sw
   QrSignInError.mismatch => l.qrErrMismatch,
   QrSignInError.expired => l.qrErrExpired,
   QrSignInError.used => l.qrErrUsed,
+  QrSignInError.invalid => l.qrErrInvalid,
   QrSignInError.denied => l.qrErrDenied,
   QrSignInError.notMember => l.qrErrNotMember,
   QrSignInError.rateLimited => l.qrErrRateLimited,

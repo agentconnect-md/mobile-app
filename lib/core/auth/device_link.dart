@@ -112,6 +112,9 @@ enum QrSignInError {
   /// Claimed or redeemed already.
   used,
 
+  /// Not a code the server issued (or one it can't place): said neutrally.
+  invalid,
+
   /// Cancelled on the console.
   denied,
 
@@ -211,7 +214,9 @@ class QrSignInFlow {
     'expired_token' => QrSignInError.expired,
     'access_denied' => QrSignInError.denied,
     'invalid_grant' when (e.description ?? '').contains('member') => QrSignInError.notMember,
-    'invalid_grant' => QrSignInError.used,
+    // The server tells "unknown code" from "the code was already used" by description alone.
+    'invalid_grant' when (e.description ?? '').contains('already used') => QrSignInError.used,
+    'invalid_grant' => QrSignInError.invalid,
     'rate_limited' => QrSignInError.rateLimited,
     _ => QrSignInError.failed,
   };
