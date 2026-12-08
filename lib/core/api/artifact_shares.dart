@@ -214,6 +214,8 @@ class ArtifactRights {
     required this.sharePublic,
     required this.manageLinks,
     required this.userId,
+    required this.delete,
+    this.share = false,
   });
   final bool rename;
   final bool changeAudience;
@@ -221,8 +223,14 @@ class ArtifactRights {
   /// Turn a link on as `public`, and switch a link's audience.
   final bool sharePublic;
 
-  /// Turn off or reset any link, and delete the artifact.
+  /// Turn off or reset any link.
   final bool manageLinks;
+
+  /// Change People with access and general access (the sharing model; false from an older CP).
+  final bool share;
+
+  /// Delete the artifact.
+  final bool delete;
 
   /// The caller's user id, which may turn off a link it last turned on.
   final String? userId;
@@ -231,16 +239,19 @@ class ArtifactRights {
     final p = a.permissions;
     final owns = a.viewerIsOwner || role == 'owner';
     final movable = a.visibility == 'private' || a.visibility == 'org';
+    final manageLinks = p?.moderateLinks ?? p?.revokeShares ?? owns;
     return ArtifactRights(
       rename: p?.rename ?? owns,
       changeAudience: p?.changeAudience ?? (owns && movable),
       sharePublic: p?.sharePublic ?? owns,
-      manageLinks: p?.revokeShares ?? owns,
+      manageLinks: manageLinks,
+      // Before the sharing model, whoever managed links could delete; now only the owner (and organization owners as
+      // moderation), as the CP's `delete` says.
+      delete: p?.delete ?? manageLinks,
+      share: p?.share ?? false,
       userId: userId,
     );
   }
-
-  bool get delete => manageLinks;
 
   /// The member who last turned a link on may turn it off too; the server confirms with their linked identities.
   bool canTurnOff(ArtifactShare s) => manageLinks || (userId != null && userId!.isNotEmpty && s.enabledBy.userId == userId);

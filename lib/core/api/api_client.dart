@@ -11,6 +11,7 @@ import '../push/push.dart';
 import '../webchat/attachments.dart';
 import 'approvals.dart';
 import 'artifact_shares.dart';
+import 'artifact_sharing.dart';
 import 'artifacts.dart';
 import 'assistant_drafts.dart';
 import 'capability_requests.dart';
@@ -834,6 +835,40 @@ class ApiClient {
   /// Deletes an artifact, every revision and every link, for good. 403 `ARTIFACT_DELETE_FORBIDDEN`.
   Future<void> deleteArtifact(String org, String artifactId) =>
       request('DELETE', '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}');
+
+  String _artifact(String org, String artifactId) => '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}';
+
+  /// A sharing write's answer: `getArtifact`'s body, or null on 204 when the caller can no longer view the artifact.
+  Artifact? _sharingAnswer(dynamic body) {
+    if (body == null) return null;
+    final a = Artifact.fromJson(body);
+    if (a == null) throw BadResponseException();
+    return a;
+  }
+
+  /// Adds a person or group to People with access with [role], or changes their role (`setArtifactAccess`). 400
+  /// `ARTIFACT_ACCESS_PRINCIPAL_INVALID` with `details.reason`, 403 `ARTIFACT_SHARE_FORBIDDEN`.
+  Future<Artifact?> setArtifactAccess(String org, String artifactId, ArtifactPrincipal principal, ArtifactGrantRole role) async =>
+      _sharingAnswer(await request('PUT', '${_artifact(org, artifactId)}/access',
+          body: {'principal': principal.toJson(), 'role': role.name}));
+
+  /// Removes the entry named [key] (`removeArtifactAccess`); one already gone succeeds.
+  Future<Artifact?> removeArtifactAccess(String org, String artifactId, String key) async =>
+      _sharingAnswer(await request('DELETE', '${_artifact(org, artifactId)}/access', query: {'key': key}));
+
+  /// Sets general access (`setArtifactGeneralAccess`): Anyone with the link turns the `latest` public link on at its
+  /// previous address, leaving it turns that link off. 409 `ARTIFACT_NO_CONVERSATION`.
+  Future<Artifact?> setArtifactGeneralAccess(String org, String artifactId, GeneralAccess access) async =>
+      _sharingAnswer(await request('PUT', '${_artifact(org, artifactId)}/general-access', body: access.toJson()));
+
+  /// Switches "Editors can change permissions and share" (`setArtifactEditorsCanShare`); the owner only.
+  Future<Artifact?> setArtifactEditorsCanShare(String org, String artifactId, bool enabled) async =>
+      _sharingAnswer(await request('PUT', '${_artifact(org, artifactId)}/editors-can-share', body: {'enabled': enabled}));
+
+  /// Makes [userId], a member already on the list, the owner (`transferArtifactOwnership`). 403
+  /// `ARTIFACT_TRANSFER_FORBIDDEN`, 409 `ARTIFACT_TRANSFER_TARGET_INVALID` or `ARTIFACT_CHANGED`.
+  Future<Artifact?> transferArtifactOwnership(String org, String artifactId, String userId) async =>
+      _sharingAnswer(await request('POST', '${_artifact(org, artifactId)}/transfer', body: {'userId': userId}));
 
   String _shares(String org, String artifactId) => '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}/shares';
 
