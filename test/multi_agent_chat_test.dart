@@ -308,6 +308,40 @@ void main() {
       expect(c.busy, isFalse);
     });
 
+    test('back in front after a while: the socket is rebuilt and a turn that ended meanwhile is found over', () async {
+      final sent = <Map<String, dynamic>>[];
+      final c = _chat(sent)..debugFrame(_ready([_a, _b]));
+      c.conversationId = 'c';
+      var reopened = 0;
+      c.debugReopen = () async {
+        reopened++;
+        c.debugConnect((s) => sent.add(jsonDecode(s) as Map<String, dynamic>));
+      };
+      c.send('@A go');
+      final id = _turn(sent)['turnId'] as String;
+      c
+        ..debugFrame(_ack(id, _a))
+        ..debugFrame(_ack(id, _b))
+        ..debugFrame(_done(id, _b));
+      expect(c.busy, isTrue, reason: 'A is thinking');
+
+      // A short trip away changes nothing.
+      c.foreground(const Duration(seconds: 5));
+      expect(reopened, 0);
+
+      // Suspended long enough for the socket to have died silently, with A's done never arriving on it.
+      c.foreground(const Duration(minutes: 3));
+      expect(reopened, 1);
+      await Future<void>.delayed(Duration.zero);
+      c.debugFrame(_ready([_a, _b]));
+      expect(resumes(sent).map((m) => m['agentId']), [_a]);
+      // The daemon replays A's done, or holds no stream any more: either way the lane ends.
+      c.debugFrame(resumed(id, _a, accepted: false, reason: 'stream_not_found'));
+      expect(c.busy, isFalse);
+      expect(c.lanes.every((l) => l.done), isTrue);
+      expect(c.note, isNull, reason: 'an answered turn that is over needs no note');
+    });
+
     test("one lane that can't resume ends alone, with a note naming its agent", () {
       final sent = <Map<String, dynamic>>[];
       final c = _chat(sent)..debugFrame(_ready([_a, _b]));
