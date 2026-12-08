@@ -139,6 +139,30 @@ void main() {
     });
   });
 
+  group('device name', () {
+    test('the plugin\'s model name when it knows the hardware', () {
+      expect(appleModelName(modelName: 'iPhone 17e', identifier: 'iPhone18,5', family: 'iPhone'), 'iPhone 17e');
+      expect(appleModelName(modelName: 'MacBook Air (M4, 2025)', identifier: 'Mac16,12', family: 'Mac'),
+          'MacBook Air (M4, 2025)');
+    });
+
+    test('hardware newer than the plugin: ours, else the family and identifier, never "Unknown device"', () {
+      // device_info_plus 12.4 on an iPhone 18 Pro (and its simulator, whose identifier is the simulated model's).
+      expect(appleModelName(modelName: 'Unknown device', identifier: 'iPhone19,2', family: 'iPhone'), 'iPhone 18 Pro');
+      expect(appleModelName(modelName: 'Unknown device', identifier: 'iPhone19,3', family: 'iPhone'),
+          'iPhone 18 Pro Max');
+      expect(appleModelName(modelName: 'Unknown device', identifier: 'iPhone20,1', family: 'iPhone'),
+          'iPhone (iPhone20,1)');
+      expect(appleModelName(modelName: 'Unknown device', identifier: 'iPad18,1', family: 'iPad'), 'iPad (iPad18,1)');
+      expect(appleModelName(modelName: 'Unknown Model', identifier: 'Mac17,3', family: 'Mac'), 'Mac (Mac17,3)');
+      expect(appleModelName(modelName: '', identifier: 'iPhone20,1', family: 'iPhone'), 'iPhone (iPhone20,1)');
+      // Nothing to tell it by.
+      expect(appleModelName(modelName: 'Unknown device', identifier: '', family: 'iPhone'), 'iPhone');
+      expect(appleModelName(modelName: 'Unknown device', identifier: 'arm64', family: 'iPhone'), 'iPhone');
+      expect(appleModelName(), 'Apple device');
+    });
+  });
+
   group('bound organization', () {
     late ApiClient c;
     setUp(() {
