@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -68,6 +69,7 @@ void main() {
   late String status;
   late String answer;
   late int prompts;
+  Completer<String>? statusAnswer;
   final pushState = <bool>[];
   AppState? app;
 
@@ -77,10 +79,12 @@ void main() {
     status = 'undetermined';
     answer = 'granted';
     prompts = 0;
+    statusAnswer = null;
     pushState.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (c) async {
       switch (c.method) {
         case 'notifyStatus':
+          if (statusAnswer != null) return statusAnswer!.future;
           return status;
         case 'notifyRequest':
           if (status == 'undetermined') {
@@ -174,6 +178,33 @@ void main() {
     expect(prompts, 1);
     expect(again.notificationStatus, 'denied');
     expect(server.seen, isEmpty);
+  });
+
+  test('a system slow to answer: launch goes on as never asked, and takes the answer once it comes', () async {
+    SharedPreferences.setMockInitialValues({});
+    final wait = AppState.notificationStatusWait;
+    AppState.notificationStatusWait = const Duration(milliseconds: 50);
+    addTearDown(() => AppState.notificationStatusWait = wait);
+    final answer = statusAnswer = Completer<String>();
+    final s = app = AppState(
+        secrets: await signedIn(), build: const BuildConfig(env: AppEnv.placeholder), deviceInfo: () async => _phone);
+    final init = s.init();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    // Ready (no white screen), nothing registered or withdrawn yet.
+    expect(s.ready, isTrue);
+    expect(s.notificationStatus, 'undetermined');
+    expect(server.seen, isEmpty);
+
+    status = 'granted';
+    statusAnswer = null;
+    answer.complete('granted');
+    await init;
+    for (var i = 0; i < 20; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(s.notificationsAllowed, isTrue);
+    expect(prompts, 0);
+    expect(server.seen, ['PUT push-device']);
   });
 
   test('nobody signed in: no prompt', () async {

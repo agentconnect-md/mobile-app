@@ -207,12 +207,19 @@ final class Push {
     let registered = orgs
     let total = b.filter { registered.contains($0.key) }.values.reduce(0, +)
     let center = UNUserNotificationCenter.current()
-    center.getDeliveredNotifications { delivered in
+    removeDelivered(of: org, also: tags) {
+      center.setBadgeCount(total) { _ in done(.newData) }
+    }
+  }
+
+  /// Removes the delivered pushes of [org] (and the notifications [also]
+  /// names): on a farewell, or when the app finds that sign-in has ended
+  /// (the farewell may never come, or come late).
+  func removeDelivered(of org: String, also tags: [String] = [], done: (() -> Void)? = nil) {
+    UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
       let ofOrg = delivered.filter { (Self.ac($0.request.content.userInfo)?["orgId"] as? String) == org }
         .map { $0.request.identifier }
-      Notifier.shared.clear(tags + ofOrg) {
-        center.setBadgeCount(total) { _ in done(.newData) }
-      }
+      Notifier.shared.clear(tags + ofOrg) { done?() }
     }
   }
 

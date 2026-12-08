@@ -401,6 +401,10 @@ class Native {
   /// Removes delivered notifications by id.
   static Future<void> clearNotifications(List<String> ids) => _try<void>('notifyClear', ids);
 
+  /// Removes the delivered server pushes of [orgId]: its sign-in ended
+  /// (phones; the Mac gets no server push and does nothing).
+  static Future<void> clearOrgNotifications(String orgId) => _try<void>('notifyClearOrg', orgId);
+
   /// The number on the app icon (0 removes it). iOS and the Mac set it at once;
   /// Android has no such call: the count rides on the next notification.
   static Future<void> setBadge(int count) => _try<void>('notifyBadge', count);

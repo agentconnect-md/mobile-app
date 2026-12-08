@@ -68,6 +68,8 @@ object Notices {
             .setNumber(badge)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            // Its organization, so an ended sign-in or a farewell takes it too (Push.removeOrg).
+            .apply { if (!org.isNullOrEmpty()) addExtras(android.os.Bundle().apply { putString(Push.EXTRA_ORG, org) }) }
             .build()
         try {
             // One per conversation (the tag): a later one, local or pushed, replaces it.

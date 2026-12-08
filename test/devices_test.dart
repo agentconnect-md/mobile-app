@@ -11,6 +11,7 @@ import 'package:agentconnect/core/auth/native.dart';
 import 'package:agentconnect/core/auth/oauth.dart';
 import 'package:agentconnect/core/auth/oauth_session.dart';
 import 'package:agentconnect/core/auth/token_store.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -330,7 +331,17 @@ void main() {
       server.bodies['POST /oauth/token'] = {'error': 'invalid_grant'};
       final a = _account('a', 'o1', server.base, server.auth());
       final b = _account('b', 'o2', server.base, server.auth());
+      final cleared = <Object?>[];
+      const channel = MethodChannel('agentconnect/native');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (c) async {
+        if (c.method == 'notifyClearOrg') cleared.add(c.arguments);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await start([(a, _tokens('a')), (b, _tokens('b', expired: true))]);
+      // b's delivered notifications go with its sign-in, a's stay.
+      expect(cleared, ['o2']);
 
       // An older server: the PUT answers 404, which changes nothing.
       expect(server.to('PUT', '/v1/me/devices/current').map((r) => r.bearer), ['at-a']);
