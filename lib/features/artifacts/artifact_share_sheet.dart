@@ -16,6 +16,7 @@ import '../../ui/icons.dart';
 import '../../ui/platform.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
+import 'artifact_share_panel.dart';
 
 /// The rights the open account has on [a]: the CP's `permissions` when it sent them, else the artifact's owner or
 /// an organization owner (the role is read only then).
@@ -25,17 +26,19 @@ Future<ArtifactRights> artifactRightsOf(AppState app, Artifact a) async {
   return ArtifactRights.of(a, role: await currentOrgRole(app), userId: userId);
 }
 
-/// The Share sheet (artifacts.md §6.3, §8.3; `mobile-artifacts.md` §5.1): the link it gives (the artifact's `latest`
-/// link, or the shown revision's own), who can open it, copy and the system share sheet, turning it off and resetting
-/// it, then the artifact's other open links and older links. Needs write access; callers offer it only then.
-Future<void> showArtifactShareSheet(
+/// Share: the share panel on the sharing model (the CP sends `sharing`, `artifact_share_panel.dart`), else this
+/// sheet; true once the person can no longer view the artifact (the panel's write answered 204).
+Future<bool> showArtifactShareSheet(
   BuildContext context, {
   required Artifact artifact,
   required int revision,
   required bool newest,
-}) {
+}) async {
+  if (artifact.sharing != null) {
+    return showArtifactSharePanel(context, artifact: artifact, revision: revision, newest: newest);
+  }
   final app = AppScope.read(context);
-  return showAppSheet<void>(
+  await showAppSheet<void>(
     context: context,
     showDragHandle: true,
     useSafeArea: true,
@@ -45,8 +48,16 @@ Future<void> showArtifactShareSheet(
       child: ArtifactShareSheet(artifact: artifact, revision: revision, newest: newest),
     ),
   );
+  return false;
 }
 
+/// Whether Share is offered on [a]: on the sharing model to anyone who can view it (read-only without the right to
+/// share, as the console does); before it, only with write access.
+bool artifactShareOffered(AppState app, Artifact a) => app.canWrite || a.sharing != null;
+
+/// The Share sheet before the sharing model (artifacts.md §6.3, §8.3; `mobile-artifacts.md` §5.1): the link it gives
+/// (the artifact's `latest` link, or the shown revision's own), who can open it, copy and the system share sheet,
+/// turning it off and resetting it, then the artifact's other open links and older links. Needs write access.
 class ArtifactShareSheet extends StatefulWidget {
   const ArtifactShareSheet({super.key, required this.artifact, required this.revision, required this.newest});
   final Artifact artifact;

@@ -15,12 +15,14 @@ import '../../ui/platform.dart';
   final r = ArtifactRights.of(a, userId: app.current?.userId);
   final w = app.canWrite;
   final fixed = a.visibility == 'external' || a.visibility == 'editors';
+  // On the sharing model the share panel replaces the private / organization switch (artifacts.md §6.4).
+  final roles = a.sharing != null;
   return (
-    share: w,
+    share: w || roles,
     rename: w && r.rename,
-    audience: w && r.changeAudience,
+    audience: w && r.changeAudience && !roles,
     // The rename right is the audience right minus the audience's kind, so a renamer of a fixed artifact is told why.
-    audienceFixed: w && !r.changeAudience && r.rename && fixed,
+    audienceFixed: w && !r.changeAudience && r.rename && fixed && !roles,
     delete: w && r.delete,
   );
 }

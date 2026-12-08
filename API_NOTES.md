@@ -392,3 +392,18 @@ no new server route.
   (`ChatController.sendStandalone`), never queued or steered. Create's base comes from
   `GET /orgs/{org}/agents/{id}/workspace/gitlog?sessionId=` `base` (the workspace's configured branch), not from `tracking`.
   Whether the caller may send at all is session detail's `canContinue`.
+
+## Artifact sharing model (2026-12-08; agentconnect#4747 phases 1–2: #4752, #4756, #4757; live on test from rc.97)
+- `getArtifact` and list rows carry `role` (`owner|editor|viewer`) and `sharing: {owner: person|null, generalAccess:
+  {tier: restricted|conversation|organization|link, role: viewer|editor, listed}, editorsCanShare, conversation:
+  {provider, scopeId}|null, entries: [{key, role, principal}]}`; a principal is `identity` (`user:<id>` or
+  `<platform>:<workspace>:<uid>`, with `person`), `organization`, `conversation {provider, scopeId}` or `agentEditors
+  {agentId, agentName}`. `permissions` adds `share`, `transferOwnership`, `setEditorsCanShare`, `delete`,
+  `moderateLinks`. No channel name is sent for the conversation.
+- Writes under `/orgs/{org}/artifacts/{id}`: `PUT /access {principal, role}` (400 `ARTIFACT_ACCESS_PRINCIPAL_INVALID`
+  with `details.reason`: owner, not-a-member, identity-shape, unknown-conversation, agent-editors-fixed), `DELETE
+  /access?key=`, `PUT /general-access {tier, role, listed}` (link turns the public `latest` link on at its old address,
+  leaving it turns it off; 409 `ARTIFACT_NO_CONVERSATION`), `PUT /editors-can-share {enabled}`, `POST /transfer
+  {userId}` (409 `ARTIFACT_TRANSFER_TARGET_INVALID` or `ARTIFACT_CHANGED`; 403 `ARTIFACT_TRANSFER_FORBIDDEN`). Each
+  answers `getArtifact`'s body, or 204 when the caller can no longer view it; 403 `ARTIFACT_SHARE_FORBIDDEN` to a
+  viewer without the right, 404 to one who can't view.
