@@ -23,7 +23,15 @@ class FakeChannel implements ViewerChannel {
   /// A message from the desktop.
   void push(ViewerChannelMessage m) => _messages.add(m);
   @override
-  Future<void> close() async => closed = true;
+  Future<void> close() async {
+    closed = true;
+    if (!_messages.isClosed) await _messages.close();
+  }
+
+  /// The desktop closes the channel: its messages end.
+  Future<void> remoteClose() async {
+    if (!_messages.isClosed) await _messages.close();
+  }
 }
 
 /// A peer scripted by the test: it connects, fails or stays silent as told.
@@ -59,7 +67,14 @@ class FakePeer implements ViewerPeer {
   @override
   Stream<Object> get videoStreams => videos.stream;
   @override
-  Future<ViewerMediaStats?> stats() async => stats_;
+  Future<ViewerMediaStats?> stats() async {
+    if (!stalled) bytes += 1000;
+    return ViewerMediaStats(fps: stats_.fps, kbps: stats_.kbps, rttMs: stats_.rttMs, bytesReceived: bytes);
+  }
+
+  /// The video's received bytes, growing with each stats read unless the stream [stalled].
+  int bytes = 0;
+  bool stalled = false;
   @override
   Future<(String, String)?> selectedRoute() async => route;
   @override

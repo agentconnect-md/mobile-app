@@ -783,11 +783,27 @@ class ComputerViewerSession {
         return;
       }
       if (m.text == 'pong') _lastPong = _now();
+      // The desktop closed this session (agentconnect #4730): replace the peer rather than sit on a frozen picture.
+      if (m.text != null && m.text!.startsWith('{') && asMap(_tryJson(m.text!))['type'] == 'closed') {
+        _mediaDropped();
+        return;
+      }
       if (m.text == 'pong' && _pingAt != null && _mediaSurface == ViewerSurface.browser) {
         final rtt = _now().difference(_pingAt!).inMilliseconds;
         state.value = state.value.copyWith(mediaStats: ViewerMediaStats(rttMs: rtt));
       }
+    }, onDone: () {
+      // The desktop closed the channel while the peer still looked up.
+      if (_channel == channel) _mediaDropped();
     });
+  }
+
+  static Object? _tryJson(String text) {
+    try {
+      return jsonDecode(text);
+    } catch (_) {
+      return null;
+    }
   }
 
   void _showPushedFrame(Uint8List jpeg) {
@@ -812,6 +828,16 @@ class ComputerViewerSession {
       // The Browser view's RTT comes from its pings; its frames carry the rest.
       if (st != null && _peer == peer && !_stopped && _mediaSurface == ViewerSurface.desktop) {
         state.value = state.value.copyWith(mediaStats: st);
+        // Desktop video never pauses; no byte for 10 s means an older desktop dropped the session but still pongs.
+        final now = _now();
+        final bytes = st.bytesReceived;
+        if (bytes != null && bytes > _videoBytes) {
+          _videoBytes = bytes;
+          _videoAt = now;
+        } else {
+          _videoAt ??= now;
+          if (state.value.media != null && now.difference(_videoAt!) > stalledVideo) _mediaDropped();
+        }
       }
     } catch (_) {
       // Stats are a nicety.
@@ -820,6 +846,11 @@ class ComputerViewerSession {
 
   /// How long a live peer may go without a pong before it counts as dropped.
   static const pongTimeout = Duration(seconds: 10);
+
+  /// How long live desktop video may go without a received byte before it counts as dropped.
+  static const stalledVideo = Duration(seconds: 10);
+  int _videoBytes = -1;
+  DateTime? _videoAt;
   DateTime _lastPong = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// A live peer stopped: screenshots carry on and the ladder is walked again.
@@ -838,6 +869,8 @@ class ComputerViewerSession {
   }
 
   void _closePeer() {
+    _videoBytes = -1;
+    _videoAt = null;
     _pingTimer?.cancel();
     _statsTimer?.cancel();
     final peer = _peer;
