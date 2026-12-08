@@ -457,7 +457,7 @@ Future<File?> _withProgress(BuildContext context, Future<File> Function(Future<v
 Future<void> showArtifactCardMenu(BuildContext context, ArtifactMarker marker,
     {required bool canDownload, Artifact? artifact}) async {
   final l = AppLocalizations.of(context);
-  final canShare = canDownload && artifact != null && AppScope.read(context).canWrite;
+  final canShare = canDownload && artifact != null && artifactShareOffered(AppScope.read(context), artifact);
   Haptics.medium();
   final pick = await showActionMenu<String>(context, cancel: l.cancel, actions: [
     if (canShare) MenuAction('share', AppIcons.iosShare, l.artifactShare),

@@ -61,6 +61,7 @@ abstract final class AppIcons {
   static IconData get mergeType => _sf ? CupertinoIcons.arrow_merge : Icons.merge_type;
   static IconData get forumOutlined => _sf ? CupertinoIcons.bubble_left_bubble_right : Icons.forum_outlined;
   static IconData get gppMaybeOutlined => _sf ? CupertinoIcons.exclamationmark_shield : Icons.gpp_maybe_outlined;
+  static IconData get businessOutlined => _sf ? CupertinoIcons.building_2_fill : Icons.business_outlined;
   static IconData get groupOutlined => _sf ? CupertinoIcons.person_2 : Icons.group_outlined;
   static IconData get headsetMic => _sf ? CupertinoIcons.headphones : Icons.headset_mic;
   static IconData get history => _sf ? CupertinoIcons.clock : Icons.history;
@@ -94,6 +95,8 @@ abstract final class AppIcons {
   static IconData get photoLibraryOutlined => _sf ? CupertinoIcons.photo_on_rectangle : Icons.photo_library_outlined;
   static IconData get pictureAsPdfOutlined => _sf ? CupertinoIcons.doc_richtext : Icons.picture_as_pdf_outlined;
   static IconData get slideshowOutlined => _sf ? CupertinoIcons.rectangle_on_rectangle_angled : Icons.slideshow_outlined;
+  static IconData get personOutline => _sf ? CupertinoIcons.person : Icons.person_outline;
+  static IconData get personAddAlt1Outlined => _sf ? CupertinoIcons.person_add : Icons.person_add_alt_1_outlined;
   static IconData get playArrow => _sf ? CupertinoIcons.play_fill : Icons.play_arrow;
   static IconData get public => _sf ? CupertinoIcons.globe : Icons.public;
   static IconData get qrCodeScanner => _sf ? CupertinoIcons.qrcode_viewfinder : Icons.qr_code_scanner;

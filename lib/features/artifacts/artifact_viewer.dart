@@ -289,7 +289,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     final pick = await showActionMenu<Object>(context, cancel: l.cancel, note: note, actions: [
       ?edit,
       // Sharing writes: a view-only sign-in doesn't offer it, and the menu says why.
-      if (a != null && rev != null && app.canWrite) MenuAction('share', AppIcons.iosShare, l.artifactShare),
+      if (a != null && rev != null && artifactShareOffered(app, a)) MenuAction('share', AppIcons.iosShare, l.artifactShare),
       if (n != null && rev != null) MenuAction('download', AppIcons.download, l.artifactDownload),
       // A multi-file revision zips here; the console's zip stays a second way (mobile-artifacts.md Q6).
       if (n != null && rev != null && multi) MenuAction('downloadInBrowser', AppIcons.openInNew, l.artifactDownloadInBrowser),
@@ -306,7 +306,10 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       case 'edit' when a != null && n != null:
         await beginArtifactEdit(context, a, n);
       case 'share' when a != null && n != null:
-        await showArtifactShareSheet(context, artifact: a, revision: n, newest: n == (a.newest?.number ?? a.latestRevision));
+        final lost =
+            await showArtifactShareSheet(context, artifact: a, revision: n, newest: n == (a.newest?.number ?? a.latestRevision));
+        // A change that took the person's own access away leaves the viewer (the CP answered 204).
+        if (lost && mounted) _close();
       case 'download':
         await downloadArtifact(context, widget.artifactId, n!, title: a?.title ?? widget.title ?? '');
       case 'downloadInBrowser' || 'browser':
