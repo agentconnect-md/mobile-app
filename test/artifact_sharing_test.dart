@@ -1,0 +1,254 @@
+import 'package:agentconnect/core/api/api_client.dart';
+import 'package:agentconnect/core/api/artifact_shares.dart';
+import 'package:agentconnect/core/api/artifact_sharing.dart';
+import 'package:agentconnect/core/api/artifacts.dart';
+import 'package:agentconnect/core/auth/oauth_session.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'artifact_share_test.dart' show shareJson;
+import 'artifacts_test.dart' show artifactJson, id;
+
+// The sharing model as `getArtifact` sends it (agentconnect#4752) and the console's rules for it (#4756).
+
+/// `getArtifact`'s sharing fields: [role] for the caller, the owner Dana, and the given list and general access.
+Map<String, Object?> sharingFields({
+  String role = 'owner',
+  String tier = 'restricted',
+  String tierRole = 'viewer',
+  bool listed = false,
+  bool editorsCanShare = true,
+  bool conversation = false,
+  List<Map<String, Object?>> entries = const [],
+  bool share = true,
+  bool transfer = true,
+  bool setEditorsCanShare = true,
+  bool delete = true,
+}) =>
+    {
+      'role': role,
+      'viewerIsOwner': role == 'owner',
+      'sharing': {
+        'owner': {'userId': 'u-1', 'displayName': 'Dana', 'email': 'dana@example.test', 'platform': null},
+        'generalAccess': {'tier': tier, 'role': tierRole, 'listed': listed},
+        'editorsCanShare': editorsCanShare,
+        'conversation': conversation ? {'provider': 'slack', 'scopeId': 'scope-1'} : null,
+        'entries': entries,
+      },
+      'permissions': {
+        'rename': role != 'viewer',
+        'changeAudience': share,
+        'sharePublic': share,
+        'revokeShares': share,
+        'share': share,
+        'transferOwnership': transfer,
+        'setEditorsCanShare': setEditorsCanShare,
+        'delete': delete,
+        'moderateLinks': share,
+      },
+    };
+
+Map<String, Object?> memberEntry(String userId, String name, {String role = 'viewer'}) => {
+      'key': 'identity:user:$userId',
+      'role': role,
+      'principal': {
+        'kind': 'identity',
+        'identity': 'user:$userId',
+        'person': {'userId': userId, 'displayName': name, 'email': '$userId@example.test', 'platform': null},
+      },
+    };
+
+Map<String, Object?> sharedArtifactJson({Map<String, Object?> fields = const {}}) =>
+    {...artifactJson(), ...sharingFields(), ...fields};
+
+class _Tokens implements TokenProvider {
+  @override
+  bool get canWrite => true;
+  @override
+  Future<String> accessToken() async => 't';
+  @override
+  Future<bool> refreshAfter401(String rejected) async => false;
+}
+
+class _Api extends ApiClient {
+  _Api() : super('https://example.test/v1', _Tokens());
+  final calls = <List<Object?>>[];
+  Object? answer;
+
+  @override
+  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+    calls.add([method, path, query, body]);
+    return answer;
+  }
+}
+
+void main() {
+  group('reads the sharing model', () {
+    test("role, sharing and the new permissions", () {
+      final a = Artifact.fromJson(sharedArtifactJson(fields: sharingFields(
+        role: 'editor',
+        tier: 'conversation',
+        tierRole: 'editor',
+        conversation: true,
+        editorsCanShare: false,
+        transfer: false,
+        setEditorsCanShare: false,
+        delete: false,
+        entries: [
+          memberEntry('u-2', 'Ben', role: 'editor'),
+          {'key': 'identity:slack:T1:U9', 'role': 'viewer', 'principal': {'kind': 'identity', 'identity': 'slack:T1:U9', 'person': {'userId': null, 'displayName': null, 'email': null, 'platform': 'slack'}}},
+          {'key': 'organization', 'role': 'viewer', 'principal': {'kind': 'organization'}},
+          {'key': 'agent-editors:ag-1', 'role': 'editor', 'principal': {'kind': 'agentEditors', 'agentId': 'ag-1', 'agentName': null}},
+          {'key': 'x', 'role': 'viewer', 'principal': {'kind': 'folder'}},
+        ],
+      )))!;
+      expect(a.role, 'editor');
+      final s = a.sharing!;
+      expect(s.owner!.displayName, 'Dana');
+      expect(s.generalAccess, const GeneralAccess(tier: GeneralAccessTier.conversation, role: ArtifactGrantRole.editor));
+      expect(s.editorsCanShare, isFalse);
+      expect(s.conversation!.principal.key, 'conversation:slack:scope-1');
+      // A principal this build doesn't know is left out, not shown wrong.
+      expect(s.entries.map((e) => e.key), ['identity:user:u-2', 'identity:slack:T1:U9', 'organization', 'agent-editors:ag-1']);
+      final ben = s.entries.first.principal as IdentityPrincipal;
+      expect((ben.userId, ben.person!.displayName, s.entries.first.role), ('u-2', 'Ben', ArtifactGrantRole.editor));
+      expect((s.entries[1].principal as IdentityPrincipal).isMember, isFalse);
+      expect((s.entries[3].principal as AgentEditorsPrincipal).agentName, isNull);
+      expect(s.listedKeys, containsAll(['identity:user:u-1', 'identity:user:u-2', 'organization']));
+      final p = a.permissions!;
+      expect((p.share, p.transferOwnership, p.setEditorsCanShare, p.delete, p.moderateLinks), (true, false, false, false, true));
+    });
+
+    test('a CP before the sharing model sends neither, and the old rights still apply', () {
+      final a = Artifact.fromJson({
+        ...artifactJson(),
+        'permissions': {'rename': true, 'changeAudience': true, 'sharePublic': true, 'revokeShares': true},
+      })!;
+      expect((a.role, a.sharing), (null, null));
+      expect(a.permissions!.share, isNull);
+      final r = ArtifactRights.of(a);
+      expect((r.share, r.delete, r.manageLinks), (false, true, true));
+    });
+
+    test('only the owner deletes on the sharing model, whatever the link rights', () {
+      final a = Artifact.fromJson(sharedArtifactJson(fields: sharingFields(role: 'editor', delete: false)))!;
+      final r = ArtifactRights.of(a);
+      expect((r.share, r.manageLinks, r.delete), (true, true, false));
+    });
+
+    test('a change keeps the sharing it does not carry', () {
+      final full = Artifact.fromJson(sharedArtifactJson())!;
+      final bare = Artifact.fromJson(artifactJson())!;
+      expect(bare.keeping(full).sharing, same(full.sharing));
+      expect(bare.keeping(full).role, 'owner');
+    });
+  });
+
+  group("the console's rules", () {
+    test('tiers: Anyone in the conversation only where there is one', () {
+      final none = ArtifactSharing.fromJson(sharingFields()['sharing'])!;
+      final chat = ArtifactSharing.fromJson(sharingFields(conversation: true)['sharing'])!;
+      expect(none.tiers, [GeneralAccessTier.restricted, GeneralAccessTier.organization, GeneralAccessTier.link]);
+      expect(chat.tiers, GeneralAccessTier.values);
+    });
+
+    test('narrowing, and who loses access', () {
+      expect(narrowsAccess(GeneralAccessTier.link, GeneralAccessTier.organization), isTrue);
+      expect(narrowsAccess(GeneralAccessTier.restricted, GeneralAccessTier.link), isFalse);
+      expect(accessLoss(GeneralAccessTier.organization, GeneralAccessTier.conversation), AccessLoss.organizationToConversation);
+      expect(accessLoss(GeneralAccessTier.link, GeneralAccessTier.restricted), AccessLoss.linkToRestricted);
+      expect(accessLoss(GeneralAccessTier.restricted, GeneralAccessTier.organization), isNull);
+    });
+
+    test('a picked tier: viewer from Restricted, the role kept between wider tiers, organization starts listed', () {
+      const restricted = GeneralAccess(tier: GeneralAccessTier.restricted);
+      const orgEditor = GeneralAccess(tier: GeneralAccessTier.organization, role: ArtifactGrantRole.editor, listed: false);
+      expect(nextGeneralAccess(restricted, GeneralAccessTier.organization),
+          const GeneralAccess(tier: GeneralAccessTier.organization, listed: true));
+      expect(nextGeneralAccess(orgEditor, GeneralAccessTier.link),
+          const GeneralAccess(tier: GeneralAccessTier.link, role: ArtifactGrantRole.editor));
+      expect(nextGeneralAccess(const GeneralAccess(tier: GeneralAccessTier.link, role: ArtifactGrantRole.editor), GeneralAccessTier.organization),
+          const GeneralAccess(tier: GeneralAccessTier.organization, role: ArtifactGrantRole.editor, listed: true));
+      expect(nextGeneralAccess(orgEditor, GeneralAccessTier.restricted), restricted);
+    });
+
+    test("a typed chat identity, as the CP's shape", () {
+      expect(chatIdentityOf(' slack:T01:U9 '), 'slack:T01:U9');
+      expect(chatIdentityOf('slack:U9'), isNull);
+      expect(chatIdentityOf('user:abc:def'), isNull);
+      expect(chatIdentityOf('Slack:T:U'), isNull);
+      expect(chatIdentityOf('dana@example.test'), isNull);
+    });
+
+    test('ownership goes only to a member on the list', () {
+      final entries = ArtifactSharing.fromJson(sharingFields(entries: [
+        memberEntry('u-2', 'Ben'),
+        {'key': 'organization', 'role': 'viewer', 'principal': {'kind': 'organization'}},
+        {'key': 'identity:slack:T:U', 'role': 'viewer', 'principal': {'kind': 'identity', 'identity': 'slack:T:U', 'person': {}}},
+      ])['sharing'])!.entries;
+      expect(transferTargetOf(entries[0], {'u-2'}), 'u-2');
+      expect(transferTargetOf(entries[0], {'u-3'}), isNull);
+      expect(transferTargetOf(entries[0], null), 'u-2');
+      expect(transferTargetOf(entries[1], {'u-2'}), isNull);
+      expect(transferTargetOf(entries[2], {'u-2'}), isNull);
+    });
+
+    test('Copy link: the console address, or the public latest link under Anyone with the link', () {
+      final console = Uri.parse('https://console.example.test/orgs/o/artifacts/$id');
+      final origin = Uri.parse('https://console.example.test');
+      final shares = [
+        ArtifactShare.fromJson(shareJson('r2', kind: 'revision', revision: 2, audience: 'public'))!,
+        ArtifactShare.fromJson(shareJson('lt', audience: 'public'))!,
+      ];
+      expect(copyLinkAddress(GeneralAccessTier.organization, null, console, origin), console);
+      expect(copyLinkAddress(GeneralAccessTier.link, null, console, origin), isNull);
+      expect(copyLinkAddress(GeneralAccessTier.link, shares, console, origin).toString(), 'https://console.example.test/share/tok-lt');
+      expect(copyLinkAddress(GeneralAccessTier.link, [shares.first], console, origin), isNull);
+    });
+
+    test('links apart: fixed-revision ones and an old members latest link, not the public latest', () {
+      final shares = [
+        ArtifactShare.fromJson(shareJson('lt', audience: 'public'))!,
+        ArtifactShare.fromJson(shareJson('lo', audience: 'org', live: true))!,
+        ArtifactShare.fromJson(shareJson('r2', kind: 'revision', revision: 2))!,
+        ArtifactShare.fromJson(shareJson('r1', kind: 'revision', revision: 1, live: false))!,
+        ArtifactShare.fromJson(shareJson('old', kind: 'revision', revision: 1, legacy: true))!,
+      ];
+      final apart = linksApart(shares);
+      expect(apart.fixed.map((s) => s.id), ['lo', 'r2']);
+      expect(apart.legacy.map((s) => s.id), ['old']);
+    });
+  });
+
+  group('the sharing routes', () {
+    test('send what the CP takes and read the answer', () async {
+      final api = _Api()..answer = sharedArtifactJson();
+      final a = await api.setArtifactAccess('o', id, IdentityPrincipal.member('u-2'), ArtifactGrantRole.editor);
+      expect(a!.sharing, isNotNull);
+      await api.removeArtifactAccess('o', id, 'identity:user:u-2');
+      await api.setArtifactGeneralAccess('o', id, const GeneralAccess(tier: GeneralAccessTier.organization, listed: true));
+      await api.setArtifactEditorsCanShare('o', id, false);
+      await api.transferArtifactOwnership('o', id, 'u-2');
+      await api.setArtifactAccess('o', id, const ConversationPrincipal(provider: 'slack', scopeId: 'sc'), ArtifactGrantRole.viewer);
+      final base = '/orgs/o/artifacts/$id';
+      expect(api.calls, [
+        ['PUT', '$base/access', null, {'principal': {'kind': 'identity', 'identity': 'user:u-2'}, 'role': 'editor'}],
+        ['DELETE', '$base/access', {'key': 'identity:user:u-2'}, null],
+        ['PUT', '$base/general-access', null, {'tier': 'organization', 'role': 'viewer', 'listed': true}],
+        ['PUT', '$base/editors-can-share', null, {'enabled': false}],
+        ['POST', '$base/transfer', null, {'userId': 'u-2'}],
+        ['PUT', '$base/access', null, {'principal': {'kind': 'conversation', 'provider': 'slack', 'scopeId': 'sc'}, 'role': 'viewer'}],
+      ]);
+    });
+
+    test('204: the caller can no longer view it', () async {
+      final api = _Api()..answer = null;
+      expect(await api.setArtifactGeneralAccess('o', id, const GeneralAccess(tier: GeneralAccessTier.restricted)), isNull);
+      expect(await api.removeArtifactAccess('o', id, 'identity:user:me'), isNull);
+    });
+
+    test('an answer that is not an artifact is a bad response', () async {
+      final api = _Api()..answer = {'nope': true};
+      expect(() => api.setArtifactEditorsCanShare('o', id, true), throwsA(isA<BadResponseException>()));
+    });
+  });
+}

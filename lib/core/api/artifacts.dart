@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'artifact_sharing.dart';
 import 'models.dart';
 
 // Artifacts (agentconnect `artifacts.md`, `mobile-artifacts.md`): the transcript marker, the CP's DTOs, how an entry
@@ -283,24 +284,47 @@ class ArtifactEdit {
   }
 }
 
-/// What the caller may do (artifacts.md §6.3); only some routes send it.
+/// What the caller may do (artifacts.md §6.3); only some routes send it. The last five come with the sharing model
+/// (agentconnect#4752) and are null from a CP before it.
 class ArtifactPermissions {
   const ArtifactPermissions({
     this.rename = false,
     this.changeAudience = false,
     this.sharePublic = false,
     this.revokeShares = false,
+    this.share,
+    this.transferOwnership,
+    this.setEditorsCanShare,
+    this.delete,
+    this.moderateLinks,
   });
   final bool rename, changeAudience, sharePublic, revokeShares;
+
+  /// Change People with access and general access.
+  final bool? share;
+  final bool? transferOwnership;
+
+  /// Switch "Editors can change permissions and share".
+  final bool? setEditorsCanShare;
+  final bool? delete;
+
+  /// Turn links off and reset them.
+  final bool? moderateLinks;
 
   static ArtifactPermissions? fromJson(dynamic j) {
     if (j is! Map) return null;
     final m = asMap(j);
+    bool? opt(String k) => m[k] is bool ? m[k] as bool : null;
     return ArtifactPermissions(
       rename: m['rename'] == true,
       changeAudience: m['changeAudience'] == true,
       sharePublic: m['sharePublic'] == true,
       revokeShares: m['revokeShares'] == true,
+      share: opt('share'),
+      transferOwnership: opt('transferOwnership'),
+      setEditorsCanShare: opt('setEditorsCanShare'),
+      delete: opt('delete'),
+      moderateLinks: opt('moderateLinks'),
     );
   }
 }
@@ -321,6 +345,8 @@ class Artifact {
     this.updatedAt,
     this.edit = const ArtifactEdit(),
     this.permissions,
+    this.role,
+    this.sharing,
     this.revisions,
     this.latest,
     this.listedKind,
@@ -348,6 +374,13 @@ class Artifact {
   final DateTime? updatedAt;
   final ArtifactEdit edit;
   final ArtifactPermissions? permissions;
+
+  /// The caller's role, `owner`, `editor` or `viewer`; null from a CP before the sharing model.
+  final String? role;
+
+  /// The owner, People with access and general access (§6.4); null from a CP before the sharing model, where the
+  /// old share sheet and the private / organization switch stay.
+  final ArtifactSharing? sharing;
 
   /// Every kept ready revision, newest first; null for a list row.
   final List<ArtifactRevisionSummary>? revisions;
@@ -385,6 +418,8 @@ class Artifact {
       updatedAt: updatedAt,
       edit: edit,
       permissions: permissions ?? old.permissions,
+      role: role ?? old.role,
+      sharing: sharing ?? old.sharing,
       revisions: revisions ?? old.revisions,
       latest: latest ?? old.latest,
       listedKind: listedKind ?? old.listedKind,
@@ -419,6 +454,8 @@ class Artifact {
       updatedAt: asDate(m['updatedAt']),
       edit: ArtifactEdit.fromJson(m['edit']),
       permissions: ArtifactPermissions.fromJson(m['permissions']),
+      role: const {'owner', 'editor', 'viewer'}.contains(m['role']) ? m['role'] as String : null,
+      sharing: ArtifactSharing.fromJson(m['sharing']),
       revisions: revs,
       latest: ArtifactRevisionSummary.fromJson(m['latest']),
       listedKind: m['kind'] is String
