@@ -314,9 +314,16 @@ void main() {
       expect(await failure(flow().run(link())), QrSignInError.expired);
     });
 
-    test('already used; no longer a member', () async {
+    test('already used; never issued; no longer a member', () async {
+      // The server's words (oauthService.claimDeviceLink).
       cp.claimError = 'invalid_grant';
+      cp.claimDescription = 'the code was already used';
       expect(await failure(flow().run(link())), QrSignInError.used);
+      cp.claimDescription = 'unknown code';
+      expect(await failure(flow().run(link())), QrSignInError.invalid);
+      // No words to tell them apart: neutral.
+      cp.claimDescription = null;
+      expect(await failure(flow().run(link())), QrSignInError.invalid);
       cp.claimError = null;
       cp.polls.add(('invalid_grant', 'no longer a member of the organization'));
       expect(await failure(flow().run(link())), QrSignInError.notMember);
@@ -518,6 +525,7 @@ void main() {
       expect(qrSignInErrorText(l, QrSignInError.expired, 'h'), 'This code has expired. Show a new code on your computer');
       expect(qrSignInErrorText(l, QrSignInError.used, 'h'),
           'This code was already used. If that wasn\'t you, check Devices in your profile');
+      expect(qrSignInErrorText(l, QrSignInError.invalid, 'h'), 'This code isn\'t valid. Show a new code on your computer');
       expect(qrSignInErrorText(l, QrSignInError.denied, 'h'), 'Sign-in was cancelled on your computer');
       expect(qrSignInErrorText(l, QrSignInError.mismatch, 'h'), 'This code does not match its server');
       expect(qrSignInErrorText(l, QrSignInError.unsupported, 'h'), 'This server does not support QR sign-in yet');
