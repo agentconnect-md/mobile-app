@@ -786,8 +786,9 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
               onPressed: busy ? null : () => _switchLinkAudience(s, s.isPublic ? 'org' : 'public'),
               child: Text(s.isPublic ? l.sharePanelMembersOnly : l.shareMakePublic),
             ),
-          if (rights.canReset(s)) TextButton(onPressed: busy ? null : () => _resetLink(s), child: Text(l.shareReset)),
-          if (rights.canTurnOff(s))
+          // A view-only sign-in changes nothing here, whatever the account may do elsewhere.
+          if (_app.canWrite && rights.canReset(s)) TextButton(onPressed: busy ? null : () => _resetLink(s), child: Text(l.shareReset)),
+          if (_app.canWrite && rights.canTurnOff(s))
             TextButton(
               onPressed: busy ? null : () => _turnOffLink(s),
               child: Text(l.shareTurnOff, style: TextStyle(color: busy ? null : p.error)),

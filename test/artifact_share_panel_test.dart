@@ -156,10 +156,16 @@ void main() {
     expect(api.writes, isEmpty);
   });
 
-  testWidgets('a view-only sign-in is read-only too', (tester) async {
-    await panel(tester, writable: false);
+  testWidgets('a view-only sign-in is read-only too, links included', (tester) async {
+    await panel(tester, writable: false, revision: 2, shares: [shareJson('r1', kind: 'revision', revision: 1, audience: 'org')]);
     expect(find.text('Add people or groups'), findsNothing);
     expect(find.textContaining('View only.'), findsOneWidget);
+    await scrollTo(tester, find.text('Revision 1 · Everyone in Org'));
+    expect(find.text('Copy'), findsOneWidget);
+    expect(find.text('Reset link'), findsNothing);
+    expect(find.text('Turn off'), findsNothing);
+    expect(find.text('Make public'), findsNothing);
+    expect(find.text('Create link'), findsNothing);
   });
 
   testWidgets('adds a member as Editor from the search, leaving out who is listed', (tester) async {
