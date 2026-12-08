@@ -76,6 +76,36 @@ class DeviceInfo {
   };
 }
 
+/// Hardware the plugin's model table (device_info_plus 12.4) does not know
+/// yet; newer releases of the plugin need majors of our other plugins.
+const _lateModels = {
+  'iPhone19,2': 'iPhone 18 Pro',
+  'iPhone19,3': 'iPhone 18 Pro Max',
+  'iPhone19,7': 'iPhone 18 Pro Max',
+};
+
+/// What the plugin answers for hardware newer than its table.
+const _unknownModels = {'unknown device', 'unknown model', 'unknown'};
+
+/// The name of an Apple device for the console: the plugin's [modelName]
+/// ("iPhone 17 Pro"), else ours for its [identifier] (`utsname.machine`,
+/// "iPhone19,2"; on a simulator the simulated model's), else the [family]
+/// with the identifier, "iPhone (iPhone20,1)", so two new phones still read
+/// apart instead of both being "Unknown device".
+@visibleForTesting
+String appleModelName({String? modelName, String? identifier, String? family}) {
+  final name = modelName?.trim() ?? '';
+  if (name.isNotEmpty && !_unknownModels.contains(name.toLowerCase())) return name;
+  final id = identifier?.trim() ?? '';
+  final known = _lateModels[id];
+  if (known != null) return known;
+  final kind = family?.trim() ?? '';
+  final base = kind.isEmpty ? 'Apple device' : kind;
+  // A family alone ("iPhone") when the identifier says nothing more.
+  if (id.isEmpty || id == kind || id == 'arm64' || id == 'x86_64') return base;
+  return '$base ($id)';
+}
+
 /// Reads [DeviceInfo] from the platform. Null on a platform that is not a
 /// device kind of the server (tests, Linux) or when nothing can be read.
 Future<DeviceInfo?> readDeviceInfo() async {
@@ -102,7 +132,7 @@ Future<DeviceInfo?> readDeviceInfo() async {
       case TargetPlatform.iOS:
         final i = await plugin.iosInfo;
         // `UIDevice.name` is just "iPhone" since iOS 16; the model name says more.
-        final model = i.modelName.trim().isNotEmpty ? i.modelName : i.model;
+        final model = appleModelName(modelName: i.modelName, identifier: i.utsname.machine, family: i.model);
         return DeviceInfo(
           name: model,
           platform: 'ios',
@@ -114,7 +144,7 @@ Future<DeviceInfo?> readDeviceInfo() async {
       case TargetPlatform.macOS:
         final m = await plugin.macOsInfo;
         // The computer name often carries the owner's name; the model does not.
-        final model = m.modelName.trim().isNotEmpty ? m.modelName : 'Mac';
+        final model = appleModelName(modelName: m.modelName, identifier: m.model, family: 'Mac');
         return DeviceInfo(
           name: model,
           platform: 'macos',
