@@ -57,7 +57,7 @@ object Push {
     const val EXTRA_PUSH = "acPush"
 
     /** Notification extra naming the organization a posted push belongs to, for a farewell. */
-    private const val EXTRA_ORG = "acOrg"
+    const val EXTRA_ORG = "acOrg"
 
     /** Calls into Dart while the app runs (set by [MainActivity]). */
     @Volatile
