@@ -169,6 +169,9 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
     case "notifyBadge":
       Notifier.shared.setBadge((call.arguments as? NSNumber)?.intValue ?? 0)
       result(nil)
+    case "notifyClearOrg":
+      if let org = call.arguments as? String { Push.shared.removeDelivered(of: org) }
+      result(nil)
     case "notifySettings":
       if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
         UIApplication.shared.open(url)

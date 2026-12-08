@@ -113,6 +113,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// doesn't want them turns them off in the system settings.
   String notificationStatus = 'undetermined';
 
+  /// How long launch waits for the system's notification permission before
+  /// going on without it (tests shorten it).
+  static Duration notificationStatusWait = const Duration(seconds: 2);
+
   /// The system lets the app post notifications: they are posted, the
   /// servers push here and (Android) the background check runs.
   bool get notificationsAllowed => notificationStatus == 'granted';
@@ -265,10 +269,18 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     push = PushClient(secrets: secrets, withClient: _withClient);
     // The Mac's window in front is what "in front" means there.
     if (isMacOS) Native.windowFront.addListener(_windowFront);
+    // The system's answer can take minutes on a slow device (seen on a
+    // freshly booted simulator): start as never asked, and take the answer
+    // once it comes, before push starts.
+    final status = Native.notificationStatus();
+    Future<String>? lateStatus;
     try {
       await store.dropLegacyAlerts();
       pushEvents = await store.pushEvents();
-      notificationStatus = await Native.notificationStatus();
+      notificationStatus = await status.timeout(notificationStatusWait, onTimeout: () {
+        lateStatus = status;
+        return 'undetermined';
+      });
       recentScope = await store.recentScope() == RecentScope.all.name ? RecentScope.all : RecentScope.mine;
       themeMode = ThemeMode.values.asNameMap()[await store.themeMode()] ?? ThemeMode.system;
       accounts = await store.load();
@@ -293,6 +305,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     ready = true;
     notifyListeners();
     _checkInDevices(force: true);
+    if (lateStatus case final late?) {
+      final s = await late;
+      if (s != notificationStatus) {
+        notificationStatus = s;
+        notifyListeners();
+        presence?.alertsChanged();
+      }
+    }
     await _startPush();
     await updateFallback();
     // Signed in by an earlier build that never asked.
@@ -611,6 +631,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       persisted: persisted,
     );
     s.onEnded = () {
+      // Signed out on the server: its notifications go now, since the
+      // server's farewell push may come late or, on a simulator, never.
+      // Not for a sign-in already replaced by a new one, whose notifications stay.
+      final orgId = accounts.where((a) => a.id == id).firstOrNull?.orgId;
+      if (orgId != null && identical(_sessions[id], s)) unawaited(Native.clearOrgNotifications(orgId));
       if (current?.id == id) _onUnauthorized();
     };
     return s;

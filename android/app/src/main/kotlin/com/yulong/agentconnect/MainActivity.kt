@@ -117,6 +117,10 @@ class MainActivity : FlutterFragmentActivity() {
                     Push.cancel(this, (call.arguments as? List<*> ?: emptyList<Any>()).filterIsInstance<String>())
                     result.success(null)
                 }
+                "notifyClearOrg" -> {
+                    (call.arguments as? String)?.let { Push.removeOrg(this, it) }
+                    result.success(null)
+                }
                 "pushSupported" -> result.success(Push.available(this))
                 "pushToken" -> Push.token(this) { token ->
                     result.success(

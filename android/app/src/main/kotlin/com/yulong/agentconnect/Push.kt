@@ -153,6 +153,11 @@ object Push {
         val prefs = prefs(context)
         val orgs = prefs.getStringSet(KEY_ORGS, emptySet()).orEmpty() - org
         prefs.edit().putStringSet(KEY_ORGS, orgs).remove(KEY_REGISTERED_AT + org).apply()
+        removeOrg(context, org)
+    }
+
+    /** Cancels the posted pushes of [org]: on a farewell, or when the app finds its sign-in has ended. */
+    fun removeOrg(context: Context, org: String) {
         if (Build.VERSION.SDK_INT < 23) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         try {
