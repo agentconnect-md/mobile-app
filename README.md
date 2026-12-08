@@ -324,7 +324,11 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   idempotency key per confirmation, reused by every retry (a failed copy, a lost answer) and replaced only on
   `ARTIFACT_IDEMPOTENCY_CONFLICT`. When the producing agent was deleted or isn't the person's to use (the verdict,
   or the CP's `ARTIFACT_FORK_AGENT_REQUIRED`), the person picks an agent. Once made, the fork opens as a new web chat
-  with the returned agent and the fork's draft. Code: `lib/core/artifacts/edit.dart`,
+  with the returned agent and the fork's draft. On the sharing model (agentconnect#4757) Edit stays Edit for the
+  owner and editors when the CP names no agent (`edit.agentId` null, with `reason` agent-deleted or
+  agent-unavailable) or the named one isn't in the person's list: a sheet says why and lists the agents to pick from,
+  and Open chat starts the new web chat with the draft; Fork there is only a viewer's ("You can't edit this
+  artifact"). App builds before this turned such an Edit into Fork. Code: `lib/core/artifacts/edit.dart`,
   `lib/features/artifacts/artifact_edit.dart`.
 - **Artifact web view** (`mobile-artifacts.md` §4.2, §4.3; Android, iOS, the Mac): a `webview_flutter` view whose only top level is
   the console's host page (`runtime-config` `artifacts.mobileHost`: its path and bridge version; nothing loads when

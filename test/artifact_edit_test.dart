@@ -97,8 +97,23 @@ void main() {
           const ArtifactEditFork(reason: ArtifactForkReason.agentUnavailable));
       expect(artifactEditButton(_edit(action: 'fork'), 3, 3),
           const ArtifactEditFork(reason: ArtifactForkReason.noChange, agentId: _agent));
-      // An Edit verdict without its agent: the person picks one.
-      expect(artifactEditButton(_edit(agentId: null), 3, 3), const ArtifactEditFork(reason: ArtifactForkReason.agentUnavailable));
+    });
+
+    test('on the sharing model, Fork is a viewer\'s whatever the agent', () {
+      expect(artifactEditButton(_edit(action: 'fork', reason: 'agent-deleted', agentId: null), 3, 3, roles: true),
+          const ArtifactEditFork(reason: ArtifactForkReason.noChange));
+      expect(artifactEditButton(_edit(action: 'fork'), 3, 3, roles: true),
+          const ArtifactEditFork(reason: ArtifactForkReason.noChange, agentId: _agent));
+    });
+
+    test('Edit without a default agent stays Edit, and the person picks one (web #4757)', () {
+      expect(artifactEditButton(_edit(reason: 'agent-deleted', agentId: null), 3, 3),
+          const ArtifactEditEdit(agentId: null, pick: ArtifactPickReason.agentDeleted));
+      expect(artifactEditButton(_edit(reason: 'agent-unavailable', agentId: null), 3, 3, roles: true),
+          const ArtifactEditEdit(agentId: null, pick: ArtifactPickReason.agentUnavailable));
+      expect(artifactEditButton(_edit(agentId: null), 3, 3), const ArtifactEditEdit(agentId: null, pick: ArtifactPickReason.agentUnavailable));
+      // An older revision is still Fork, with a picker for its agent.
+      expect(artifactEditButton(_edit(reason: 'agent-deleted', agentId: null), 3, 2), const ArtifactEditFork(reason: ArtifactForkReason.older));
     });
 
     test('is nothing without a view, whatever revision is shown', () {
@@ -276,12 +291,49 @@ void main() {
       expect(api.calls.where((c) => c.method == 'POST'), isEmpty, reason: 'nothing is sent');
     });
 
-    testWidgets("Edit with an agent the person can't find says so", (tester) async {
-      final api = _EditApi()..agentRows = [];
+    testWidgets("Edit with an agent missing from the person's list asks for another", (tester) async {
+      final api = _EditApi()..agentRows = [_agentJson('a-2', 'helper')];
       await viewer(tester, edit: _editJson(session: null), api: api);
       await tester.tap(find.text('Edit with agent'));
       await tester.pumpAndSettle();
-      expect(find.text('This agent isn’t available to you right now. Try again in a moment.'), findsOneWidget);
+      expect(find.text('Edit “Q4 sales dashboard” with an agent'), findsOneWidget);
+      expect(find.text('You can’t use the agent that created this artifact. Choose another agent to edit it with.'),
+          findsOneWidget);
+      await tester.tap(find.text('helper'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Open chat'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<NewChatScreen>(find.byType(NewChatScreen)).agent.id, 'a-2');
+    });
+
+    testWidgets('Edit with the producing agent deleted: Edit, an agent picked, a new chat with the draft', (tester) async {
+      final api = await viewer(tester, edit: _editJson(reason: 'agent-deleted', agentId: null, session: null));
+      expect(firstMenuItem(tester), 'Edit with agent');
+      expect(find.text('Fork'), findsNothing);
+      await tester.tap(find.text('Edit with agent'));
+      await tester.pumpAndSettle();
+      expect(find.text('The agent that created this artifact was deleted. Choose another agent to edit it with.'),
+          findsOneWidget);
+      final open = find.widgetWithText(FilledButton, 'Open chat');
+      expect(tester.widget<FilledButton>(open).onPressed, isNull, reason: 'nothing picked yet');
+      await tester.tap(find.text('writer'));
+      await tester.pumpAndSettle();
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      final chat = tester.widget<NewChatScreen>(find.byType(NewChatScreen));
+      expect(chat.agent.id, 'a-1');
+      expect(chat.draft, 'Update artifact `$id` (latest revision r3): ');
+      expect(api.forkBodies, isEmpty, reason: 'no fork is made');
+    });
+
+    testWidgets('Edit with no agents to pick says so, and Cancel opens nothing', (tester) async {
+      final api = _EditApi()..agentRows = [];
+      await viewer(tester, edit: _editJson(reason: 'agent-unavailable', agentId: null, session: null), api: api);
+      await tester.tap(find.text('Edit with agent'));
+      await tester.pumpAndSettle();
+      expect(find.text('You don’t have any agents available to edit it with.'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
       expect(find.byType(NewChatScreen), findsNothing);
     });
 

@@ -20,17 +20,23 @@ class ArtifactEditNone extends ArtifactEditButton {
   int get hashCode => 0;
 }
 
-/// Edit: reopen [sessionId] (the person's own web conversation) or, when null, a new web chat with [agentId].
+/// Why Edit has no default agent: the producing agent was deleted, or the person may not use it.
+enum ArtifactPickReason { agentDeleted, agentUnavailable }
+
+/// Edit: reopen [sessionId] (the person's own web conversation) or, when null, a new web chat with [agentId]; with no
+/// [agentId] the person picks an agent they can use, for [pick] (§11.7).
 class ArtifactEditEdit extends ArtifactEditButton {
-  const ArtifactEditEdit({required this.agentId, this.sessionId});
-  final String agentId;
+  const ArtifactEditEdit({required this.agentId, this.sessionId, this.pick});
+  final String? agentId;
   final String? sessionId;
+  final ArtifactPickReason? pick;
   @override
-  bool operator ==(Object other) => other is ArtifactEditEdit && other.agentId == agentId && other.sessionId == sessionId;
+  bool operator ==(Object other) =>
+      other is ArtifactEditEdit && other.agentId == agentId && other.sessionId == sessionId && other.pick == pick;
   @override
-  int get hashCode => Object.hash(agentId, sessionId);
+  int get hashCode => Object.hash(agentId, sessionId, pick);
   @override
-  String toString() => 'Edit($agentId, $sessionId)';
+  String toString() => 'Edit($agentId, $sessionId, $pick)';
 }
 
 /// Fork, with the producing agent; [agentId] null means the person picks the fork's agent.
@@ -53,14 +59,21 @@ ArtifactForkReason _cpReason(String? reason) => switch (reason) {
     };
 
 /// The button for [shown]: the CP's verdict on the latest revision, made Fork for an older one, for everyone.
-ArtifactEditButton artifactEditButton(ArtifactEdit edit, int latestRevision, int shown) {
+///
+/// [roles]: the CP decides by the sharing model (it sends `sharing`), where Fork is only ever a viewer's and Edit
+/// stays Edit when the producing agent is gone (agentconnect#4757). An older CP made that Fork, with its reason.
+ArtifactEditButton artifactEditButton(ArtifactEdit edit, int latestRevision, int shown, {bool roles = false}) {
   if (edit.action == 'none') return const ArtifactEditNone();
   if (shown < latestRevision) return ArtifactEditFork(reason: ArtifactForkReason.older, agentId: edit.agentId);
-  if (edit.action == 'fork') return ArtifactEditFork(reason: _cpReason(edit.reason), agentId: edit.agentId);
-  // An Edit verdict always names its agent; without one the person picks, as for a deleted agent.
+  if (edit.action == 'fork') {
+    return ArtifactEditFork(reason: roles ? ArtifactForkReason.noChange : _cpReason(edit.reason), agentId: edit.agentId);
+  }
+  // An editor whose producing agent is gone or not theirs still edits, with an agent they pick.
   final agentId = edit.agentId;
   if (agentId == null || agentId.isEmpty) {
-    return const ArtifactEditFork(reason: ArtifactForkReason.agentUnavailable);
+    return ArtifactEditEdit(
+        agentId: null,
+        pick: edit.reason == 'agent-deleted' ? ArtifactPickReason.agentDeleted : ArtifactPickReason.agentUnavailable);
   }
   return ArtifactEditEdit(agentId: agentId, sessionId: edit.sessionId);
 }

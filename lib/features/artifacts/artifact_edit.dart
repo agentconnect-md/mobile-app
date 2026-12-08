@@ -18,7 +18,7 @@ import 'artifact_open.dart';
 
 /// The button [a] gets at [shown] for the open account: none without write access.
 ArtifactEditButton artifactEditButtonFor(AppState app, Artifact a, int shown) =>
-    app.canWrite ? artifactEditButton(a.edit, a.latestRevision, shown) : const ArtifactEditNone();
+    app.canWrite ? artifactEditButton(a.edit, a.latestRevision, shown, roles: a.sharing != null) : const ArtifactEditNone();
 
 /// The menu entry for [b], or null where neither button shows.
 MenuAction<T>? artifactEditMenuAction<T>(AppLocalizations l, ArtifactEditButton b, T value) => switch (b) {
@@ -51,13 +51,14 @@ Future<bool> beginArtifactEdit(BuildContext context, Artifact a, int shown) asyn
       // The person's own web conversation that published the latest revision (P12).
       await openSessionPage(context, sessionId);
       return false;
-    case ArtifactEditEdit(:final agentId):
-      final agent = (await _agents(app)).where((x) => x.id == agentId).firstOrNull;
+    case ArtifactEditEdit(:final agentId, :final pick):
+      final agents = await _agents(app);
       if (!context.mounted) return false;
-      if (agent == null) {
-        await noticeDialog(context, title: l.artifactEditWithAgent, body: l.artifactAgentMissing, close: l.close);
-        return false;
-      }
+      var agent = agentId == null ? null : agents.where((x) => x.id == agentId).firstOrNull;
+      // No default agent, or one missing from the list: the person picks another they can use (§11.7).
+      agent ??= await showArtifactEditAgentSheet(context,
+          artifact: a, reason: pick ?? ArtifactPickReason.agentUnavailable, agents: agents);
+      if (agent == null || !context.mounted) return false;
       openNewWebChat(context, agent,
           draft: artifactEditDraft(l, artifactId: a.id, latestRevision: a.latestRevision));
       return false;
@@ -77,6 +78,113 @@ Future<bool> beginArtifactEdit(BuildContext context, Artifact a, int shown) asyn
         openNewWebChat(context, agent, draft: artifactEditDraft(l, artifactId: f.id, latestRevision: f.latestRevision));
       }
       return true;
+  }
+}
+
+/// Edit with an agent the person picks, when the CP names none or it is not in their list; the pick, or null.
+Future<Agent?> showArtifactEditAgentSheet(
+  BuildContext context, {
+  required Artifact artifact,
+  required ArtifactPickReason reason,
+  required List<Agent> agents,
+}) {
+  final app = AppScope.read(context);
+  return showAppSheet<Agent>(
+    context: context,
+    showDragHandle: true,
+    useSafeArea: true,
+    isScrollControlled: true,
+    builder: (_) => AppScope(
+      state: app,
+      child: ArtifactEditAgentSheet(artifact: artifact, reason: reason, agents: agents),
+    ),
+  );
+}
+
+/// Why there is no default agent, the agents to choose from, and Open chat.
+class ArtifactEditAgentSheet extends StatefulWidget {
+  const ArtifactEditAgentSheet({super.key, required this.artifact, required this.reason, required this.agents});
+  final Artifact artifact;
+  final ArtifactPickReason reason;
+  final List<Agent> agents;
+
+  @override
+  State<ArtifactEditAgentSheet> createState() => _ArtifactEditAgentSheetState();
+}
+
+class _ArtifactEditAgentSheetState extends State<ArtifactEditAgentSheet> {
+  late final _choices = _sortedAgents(widget.agents);
+  Agent? _picked;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    final title = widget.artifact.title.isEmpty ? l.untitled : widget.artifact.title;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(l.editPickTitle(title),
+              maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          Text(
+            widget.reason == ArtifactPickReason.agentDeleted ? l.editPickAgentDeleted : l.editPickAgentUnavailable,
+            style: TextStyle(fontSize: 14, color: p.secondary, height: 1.4),
+          ),
+          const SizedBox(height: 16),
+          Text(l.editPick, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.secondary)),
+          const SizedBox(height: 8),
+          if (_choices.isEmpty)
+            Text(l.editPickNoAgents, style: TextStyle(fontSize: 13, color: p.tertiary))
+          else
+            _AgentChoices(agents: _choices, picked: _picked?.id, onPick: (a) => setState(() => _picked = a)),
+          const SizedBox(height: 16),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            TextButton(onPressed: () => Navigator.pop(context), child: Text(l.cancel)),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: _picked == null ? null : () => Navigator.pop(context, _picked),
+              child: Text(l.editPickOpen),
+            ),
+          ]),
+        ],
+      ),
+    );
+  }
+}
+
+List<Agent> _sortedAgents(List<Agent> agents) =>
+    [...agents]..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
+
+/// The agents to pick from, one row each with a check on the picked one (not color alone).
+class _AgentChoices extends StatelessWidget {
+  const _AgentChoices({required this.agents, required this.picked, required this.onPick, this.enabled = true});
+  final List<Agent> agents;
+  final String? picked;
+  final ValueChanged<Agent> onPick;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return GroupCard(children: [
+      for (final a in agents)
+        Semantics(
+          selected: picked == a.id,
+          inMutuallyExclusiveGroup: true,
+          child: ListTile(
+            minTileHeight: 52,
+            enabled: enabled,
+            leading: AgentAvatar(iconUrl: a.iconUrl, runtime: a.runtime, name: a.label, size: 28, showDot: false),
+            title: Text(a.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+            trailing: picked == a.id ? Icon(AppIcons.check, color: p.accent) : null,
+            onTap: () => onPick(a),
+          ),
+        ),
+    ]);
   }
 }
 
@@ -128,7 +236,7 @@ class ArtifactForkSheet extends StatefulWidget {
 
 class _ArtifactForkSheetState extends State<ArtifactForkSheet> {
   late final _attempt = ForkAttempt(mustPick: widget.agentId == null);
-  late final _choices = [...widget.agents]..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
+  late final _choices = _sortedAgents(widget.agents);
   String? _picked;
   bool _busy = false;
 
@@ -197,22 +305,8 @@ class _ArtifactForkSheetState extends State<ArtifactForkSheet> {
             if (_choices.isEmpty)
               Text(l.forkNoAgents, style: TextStyle(fontSize: 13, color: p.tertiary))
             else
-              GroupCard(children: [
-                for (final a in _choices)
-                  Semantics(
-                    selected: _picked == a.id,
-                    inMutuallyExclusiveGroup: true,
-                    child: ListTile(
-                      minTileHeight: 52,
-                      enabled: !_busy,
-                      leading: AgentAvatar(iconUrl: a.iconUrl, runtime: a.runtime, name: a.label, size: 28, showDot: false),
-                      title: Text(a.label,
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-                      trailing: _picked == a.id ? Icon(AppIcons.check, color: p.accent) : null,
-                      onTap: () => setState(() => _picked = a.id),
-                    ),
-                  ),
-              ]),
+              _AgentChoices(
+                  agents: _choices, picked: _picked, enabled: !_busy, onPick: (a) => setState(() => _picked = a.id)),
           ] else
             Text(producer != null ? l.forkOpensWith(producer.label) : l.forkOpensBeside,
                 style: TextStyle(fontSize: 12.5, color: p.tertiary, height: 1.4)),
