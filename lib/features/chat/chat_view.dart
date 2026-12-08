@@ -204,7 +204,7 @@ class ChatView extends StatefulWidget {
   State<ChatView> createState() => _ChatViewState();
 }
 
-class _ChatViewState extends State<ChatView> {
+class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   late final _text = widget.draftController ?? MentionTextController(text: widget.draft);
   final _field = FocusNode();
 
@@ -384,9 +384,28 @@ class _ChatViewState extends State<ChatView> {
 
   void _attachHandle(ChatHandle? h) => h?._attach(() => _standaloneReady, _sendStandalone);
 
+  /// When the app left the front (phones), to tell the chat how long it was away.
+  DateTime? _awaySince;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The Mac app is never suspended: its socket stays watched.
+    if (isMacOS) return;
+    switch (state) {
+      case AppLifecycleState.hidden || AppLifecycleState.paused:
+        _awaySince ??= DateTime.now();
+      case AppLifecycleState.resumed:
+        final since = _awaySince;
+        _awaySince = null;
+        if (since != null) _chat?.foreground(DateTime.now().difference(since));
+      default:
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _attachHandle(widget.handle);
     _text.addListener(_onDraftChanged);
     widget.rosterEdit?.addListener(_onRosterEdit);
@@ -409,6 +428,7 @@ class _ChatViewState extends State<ChatView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.handle?._detach(_sendStandalone);
     _reads?.hide(this);
     _quiet?.cancel();

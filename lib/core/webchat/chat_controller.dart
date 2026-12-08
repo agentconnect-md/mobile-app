@@ -516,6 +516,42 @@ class ChatController extends ChangeNotifier {
     return true;
   }
 
+  /// How long the app may be away before [foreground] rebuilds the socket.
+  static const staleAfter = Duration(seconds: 20);
+
+  /// The app is in front again after [away] (phones). Away that long, the
+  /// system has suspended it and may have cut the socket without a close
+  /// ever reaching here; then a turn that ended meanwhile stayed "Thinking…"
+  /// until the conversation was opened again (seen once, 2026-12-08). The
+  /// socket is rebuilt at once: the running turn is resumed on the new one
+  /// (replayed, or found over), and a retry that was waiting goes now. The
+  /// queue and any steer stay.
+  void foreground(Duration away) {
+    if (_disposed || away < staleAfter) return;
+    if (conversationId == null && sessionId == null) return;
+    // Open, or waiting to retry; not while a socket is being opened, nor once it won't be.
+    final retrying = _retry?.isActive ?? false;
+    if (conn != ChatConn.ready && !retrying) return;
+    if (conn == ChatConn.readOnly || conn == ChatConn.connecting) return;
+    _retry?.cancel();
+    final old = _ws;
+    _ws = null;
+    _ready = false;
+    // As when the socket closes: verdicts asked for on it never come, and agents' own turns end here.
+    _resuming = _attaching = _lenient = false;
+    for (final l in _lanes.values) {
+      if (l.turnId != _turnId && !l.resumable) l.done = true;
+    }
+    conn = ChatConn.connecting;
+    notifyListeners();
+    if (old != null) unawaited(old.close());
+    unawaited((debugReopen ?? _reconnect)());
+  }
+
+  /// Tests: opens the socket again in place of a grant and a real socket.
+  @visibleForTesting
+  Future<void> Function()? debugReopen;
+
   /// An agent joined or left: shows [next] at once, notes [notice], and rebuilds the socket (the relay caches rosters).
   Future<bool> changeRoster(List<Participant> next, {String? notice}) {
     roster = List.unmodifiable(next);
