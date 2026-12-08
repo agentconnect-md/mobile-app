@@ -872,7 +872,7 @@ class _Row extends StatelessWidget {
                   if (chevron) ...[const SizedBox(width: 2), Icon(AppIcons.unfoldMore, size: 16, color: p.tertiary)],
                 ]),
                 if (subtitle != null && subtitle!.isNotEmpty)
-                  Text(subtitle!, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: p.tertiary)),
+                  Text(subtitle!, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: p.tertiary)),
               ]),
             ),
             if (trailing != null) ...[const SizedBox(width: 8), trailing!],
