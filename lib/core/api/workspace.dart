@@ -14,6 +14,9 @@ class AgentTask {
     this.openedForMessageId,
     this.canStop = false,
     this.visible = true,
+    this.kind,
+    this.followUp,
+    this.parentSessionId,
   });
 
   /// False when the caller can see the task exists but not its conversation.
@@ -33,10 +36,60 @@ class AgentTask {
   final String? openedForMessageId;
   final bool canStop;
 
-  bool get running => state == 'open';
+  /// delegated / follow-up / approved-proposal; null from a server that does
+  /// not say (an older one), whose rows read as tasks.
+  final String? kind;
+
+  /// Present on a follow-up row (`kind: follow-up`): a reminder, or work the
+  /// agent comes back to or checks on later.
+  final TaskFollowUp? followUp;
+
+  /// The conversation the row is listed under (`parent.sessionId`); a
+  /// follow-up is ended under it.
+  final String? parentSessionId;
+
+  /// A follow-up runs only while it checks; any other task while it is open
+  /// (the console's `taskRunning`).
+  bool get running => followUp != null ? followUp!.status == 'checking' : state == 'open';
+
+  /// A follow-up with no session yet (a reminder, or one before its first
+  /// check) is ended by its own id under its conversation.
+  bool get endsByFollowUpId => sessionId == null && followUp?.id != null && parentSessionId != null;
+
+  /// What the viewer may stop: an open task with something to stop it by
+  /// (the console's `canStop` and `taskStopKey`).
+  bool get stoppable => state == 'open' && canStop && (sessionId != null || endsByFollowUpId);
+
+  /// This row once its follow-up was ended here: stopped, nothing to stop.
+  AgentTask ended() {
+    final followUp = this.followUp;
+    if (followUp == null) return this;
+    return AgentTask(
+      title: title,
+      state: 'done',
+      sessionId: sessionId,
+      startedAt: startedAt,
+      summary: summary,
+      summaryAt: summaryAt,
+      replies: replies,
+      threaded: threaded,
+      openedForMessageId: openedForMessageId,
+      visible: visible,
+      kind: kind,
+      followUp: TaskFollowUp(
+        id: followUp.id,
+        status: 'stopped',
+        once: followUp.once,
+        gettingToKnow: followUp.gettingToKnow,
+        lastCheckAt: followUp.lastCheckAt,
+      ),
+      parentSessionId: parentSessionId,
+    );
+  }
 
   factory AgentTask.fromJson(dynamic j) {
     final m = asMap(j);
+    final kind = asStr(m['kind']);
     final r = m['replies'];
     return AgentTask(
       sessionId: asStr(m['sessionId']),
@@ -50,6 +103,56 @@ class AgentTask {
       openedForMessageId: asStr(m['openedForMessageId']),
       canStop: m['canStop'] == true,
       visible: m['visible'] != false,
+      kind: kind,
+      followUp: kind == 'follow-up' && m['followUp'] is Map ? TaskFollowUp.fromJson(m['followUp']) : null,
+      parentSessionId: asStr(asMap(m['parent'])['sessionId']),
+    );
+  }
+}
+
+/// A follow-up's state on its task row (`followUp` on a subsessions row).
+class TaskFollowUp {
+  const TaskFollowUp({
+    this.id,
+    required this.status,
+    this.nextCheck,
+    this.once,
+    this.gettingToKnow = false,
+    this.lastCheckAt,
+  });
+
+  /// Its own id, from a daemon that ends a follow-up by it.
+  final String? id;
+
+  /// waiting / checking / paused / done / stopped.
+  final String status;
+
+  /// When it checks next, or when one that happens once does.
+  final DateTime? nextCheck;
+
+  /// It happens once at [nextCheck]: `do` comes back to its conversation,
+  /// `remind` posts its fixed text (a reminder). Null for one that checks
+  /// until done.
+  final String? once;
+
+  /// A getting-to-know task of its conversation.
+  final bool gettingToKnow;
+
+  /// Its newest check, where the row is visible.
+  final DateTime? lastCheckAt;
+
+  bool get reminder => once == 'remind';
+
+  factory TaskFollowUp.fromJson(dynamic j) {
+    final m = asMap(j);
+    final checks = asList(m['recentChecks']);
+    return TaskFollowUp(
+      id: asStr(m['id']),
+      status: asStr(m['status']) ?? 'waiting',
+      nextCheck: asDate(m['nextCheck']),
+      once: asStr(m['once']),
+      gettingToKnow: m['gettingToKnow'] == true,
+      lastCheckAt: checks.isEmpty ? null : asDate(asMap(checks.first)['at']),
     );
   }
 }

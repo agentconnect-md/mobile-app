@@ -28,6 +28,7 @@ Future<void> openWorkspace(BuildContext context, WorkspaceRef ref,
     {required List<AgentTask> tasks,
     List<ThreadSummary> threads = const [],
     void Function(String rootId)? onOpenThread,
+    ValueChanged<AgentTask>? onFollowUpEnded,
     PullRequestProbe? pullRequest,
     PullRequestActions? pullRequestActions,
     int tab = 0}) {
@@ -46,6 +47,7 @@ Future<void> openWorkspace(BuildContext context, WorkspaceRef ref,
           ws: ref,
           tasks: tasks,
           threads: threads,
+          onFollowUpEnded: onFollowUpEnded,
           // The sheet closes first: the thread opens over the conversation.
           onOpenThread: onOpenThread == null
               ? null
@@ -68,6 +70,7 @@ class _WorkspaceSheet extends StatefulWidget {
       required this.tasks,
       this.threads = const [],
       this.onOpenThread,
+      this.onFollowUpEnded,
       required this.initialTab,
       this.pullRequest,
       this.pullRequestActions});
@@ -75,6 +78,7 @@ class _WorkspaceSheet extends StatefulWidget {
   final List<AgentTask> tasks;
   final List<ThreadSummary> threads;
   final void Function(String rootId)? onOpenThread;
+  final ValueChanged<AgentTask>? onFollowUpEnded;
   final int initialTab;
 
   /// The session's pull request: its segment shows while the probe offers it.
@@ -86,6 +90,7 @@ class _WorkspaceSheet extends StatefulWidget {
 
 class _WorkspaceSheetState extends State<_WorkspaceSheet> {
   late int _tab = widget.initialTab;
+  late List<AgentTask> _tasks = widget.tasks;
   GitStatus? _git;
 
   /// The deployment offers artifacts: the last segment lists this session's.
@@ -132,7 +137,7 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
-    final running = widget.tasks.where((t) => t.running).length;
+    final running = _tasks.where((t) => t.running).length;
     final changes = _git?.files.length ?? 0;
     final pr = widget.pullRequest?.view;
     // Unresolved threads on the tab; none while GitHub is degraded (§3.1).
@@ -166,9 +171,20 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
       );
     }
 
+    final onFollowUpEnded = widget.onFollowUpEnded;
     final body = switch (_tab) {
       0 => WorkspaceTasks(
-          ws: widget.ws, tasks: widget.tasks, threads: widget.threads, onOpenThread: widget.onOpenThread),
+          ws: widget.ws,
+          tasks: _tasks,
+          threads: widget.threads,
+          onOpenThread: widget.onOpenThread,
+          onFollowUpEnded: (task) {
+            if (mounted) {
+              setState(() => _tasks = [for (final t in _tasks) identical(t, task) ? t.ended() : t]);
+            }
+            onFollowUpEnded?.call(task);
+          },
+        ),
       1 => WorkspaceFiles(ws: widget.ws),
       3 when _artifacts => SessionArtifacts(sessionId: widget.ws.sessionId!),
       _pr when _prShown => PullRequestPane(probe: widget.pullRequest!, actions: widget.pullRequestActions),
@@ -223,11 +239,20 @@ class _WorkspaceSheetState extends State<_WorkspaceSheet> {
 /// the Mac's side panel). A coordinator's work is often in threads no task
 /// holds, so they are listed too.
 class WorkspaceTasks extends StatelessWidget {
-  const WorkspaceTasks({super.key, required this.ws, required this.tasks, this.threads = const [], this.onOpenThread});
+  const WorkspaceTasks({
+    super.key,
+    required this.ws,
+    required this.tasks,
+    this.threads = const [],
+    this.onOpenThread,
+    this.onFollowUpEnded,
+  });
   final WorkspaceRef ws;
   final List<AgentTask> tasks;
   final List<ThreadSummary> threads;
   final void Function(String rootId)? onOpenThread;
+  final ValueChanged<AgentTask>? onFollowUpEnded;
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -262,16 +287,7 @@ class WorkspaceTasks extends StatelessWidget {
                       children: [
                         Padding(
                           padding: const EdgeInsets.only(top: 5),
-                          child: t.running
-                              ? StatusDot(color: p.online, size: 9)
-                              : Container(
-                                  width: 9,
-                                  height: 9,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    border: Border.all(color: p.idle, width: 1.5),
-                                  ),
-                                ),
+                          child: TaskMark(task: t),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -291,17 +307,18 @@ class WorkspaceTasks extends StatelessWidget {
                                     const SizedBox(width: 2),
                                     Text('${t.replies}', style: mono(context, size: 12)),
                                   ],
-                                  if (t.running && t.canStop && t.sessionId != null)
-                                    _StopTask(agentId: ws.agentId, task: t),
+                                  if (t.stoppable)
+                                    _StopTask(
+                                      key: ValueKey((ws.agentId, ws.sessionId, t.sessionId, t.followUp?.id)),
+                                      agentId: ws.agentId,
+                                      task: t,
+                                      onEnded: onFollowUpEnded,
+                                    ),
                                 ],
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                [
-                                  taskStateLabel(l, t),
-                                  if (t.startedAt != null) l.startedAgo(agoText(l, t.startedAt!)),
-                                  if (t.summaryAt != null) l.summaryAgo(agoText(l, t.summaryAt!)),
-                                ].join(' · '),
+                                taskMeta(l, t),
                                 style: TextStyle(fontSize: 12, color: p.tertiary),
                               ),
                               if ((t.summary ?? '').isNotEmpty) ...[
@@ -327,11 +344,15 @@ class WorkspaceTasks extends StatelessWidget {
   }
 }
 
-/// Stops a running task's current turn, after asking (as the console does).
+/// Stops a running task's current turn, or ends a follow-up or cancels a
+/// reminder, after asking (as the console does).
 class _StopTask extends StatefulWidget {
-  const _StopTask({required this.agentId, required this.task});
+  const _StopTask({super.key, required this.agentId, required this.task, required this.onEnded});
   final String agentId;
   final AgentTask task;
+
+  /// A follow-up was ended (or had already ended).
+  final ValueChanged<AgentTask>? onEnded;
   @override
   State<_StopTask> createState() => _StopTaskState();
 }
@@ -340,26 +361,49 @@ class _StopTaskState extends State<_StopTask> {
   bool _busy = false;
 
   Future<void> _stop() async {
+    final task = widget.task;
+    final agentId = widget.agentId;
+    final onEnded = widget.onEnded;
     final l = AppLocalizations.of(context);
+    final f = task.followUp;
+    final reminder = f?.reminder ?? false;
     final ok = await confirmDialog(
       context,
-      title: l.stopTaskTitle,
-      body: l.stopTaskBody,
-      cancel: l.cancel,
-      confirm: l.stopTask,
+      title: f == null ? l.stopTaskTitle : (reminder ? l.reminderCancelTitle : l.followUpEndTitle),
+      body: f == null
+          ? l.stopTaskBody
+          : reminder
+              ? l.reminderCancelBody
+              : (f.once == 'do' ? l.followUpEndBodyComesBack : l.followUpEndBody),
+      cancel: f == null ? l.cancel : l.followUpKeep,
+      confirm: f == null ? l.stopTask : (reminder ? l.reminderCancel : l.followUpEnd),
       destructive: true,
     );
-    if (ok != true || !mounted) return;
+    if (ok != true || !mounted || _busy) return;
     Haptics.medium();
     final app = AppScope.read(context);
     setState(() => _busy = true);
     try {
-      await app.client.stopTask(app.current!.orgId, widget.agentId, widget.task.sessionId!);
+      final stopped = await app.client.stopTaskRow(app.current!.orgId, agentId, task);
+      if (f != null) {
+        if (mounted) {
+          final message = stopped
+              ? (reminder ? l.reminderCancelled : l.followUpEnded)
+              : l.followUpAlreadyEnded;
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(message)));
+        }
+        onEnded?.call(task);
+      }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(
-          context,
-        )?.showSnackBar(SnackBar(content: Text(e is ApiException && e.readOnlyGrant ? l.readOnlyGrant : l.errNetwork)));
+      if (!mounted) return;
+      final text = e is ApiException && e.readOnlyGrant
+          ? l.readOnlyGrant
+          : (f != null ? l.followUpEndFailed : l.errNetwork);
+      if (f == null) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
+      } else {
+        await noticeDialog(context,
+            title: reminder ? l.reminderCancel : l.followUpEnd, body: text, close: l.close);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -369,13 +413,15 @@ class _StopTaskState extends State<_StopTask> {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    final f = widget.task.followUp;
     return Padding(
       padding: const EdgeInsets.only(left: 6),
       child: _busy
           ? const SizedBox.square(dimension: 16, child: Spinner(strokeWidth: 1.5))
           : IconButton(
-              tooltip: l.stopTask,
-              visualDensity: VisualDensity.compact,
+              tooltip: f == null ? l.stopTask : (f.reminder ? l.reminderCancel : l.followUpEnd),
+              visualDensity: f == null ? VisualDensity.compact : VisualDensity.standard,
+              style: f == null ? null : IconButton.styleFrom(minimumSize: const Size.square(44)),
               onPressed: _stop,
               icon: Icon(AppIcons.stopCircleOutlined, size: 18),
             ),

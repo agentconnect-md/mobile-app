@@ -742,6 +742,22 @@ class ApiClient {
     return asStr(m['result']) == 'stopped';
   }
 
+  /// Ends a follow-up by its id under the conversation its row is listed in,
+  /// which works before its first check (no session yet) and for a reminder.
+  /// False when it had already ended.
+  Future<bool> stopFollowUp(String org, String agentId, String followUpId, String parentSessionId) async {
+    final m = asMap(await request('POST',
+        '/orgs/$org/agents/$agentId/assistant/follow-ups/${Uri.encodeComponent(followUpId)}/stop',
+        body: {'parentSessionId': parentSessionId}));
+    return asStr(m['result']) == 'stopped';
+  }
+
+  /// Stops a task row the way the console does: by its session when it has
+  /// one, else a follow-up by its own id.
+  Future<bool> stopTaskRow(String org, String agentId, AgentTask task) => task.endsByFollowUpId
+      ? stopFollowUp(org, agentId, task.followUp!.id!, task.parentSessionId!)
+      : stopTask(org, agentId, task.sessionId!);
+
   /// Makes a session private or visible to everyone in the organization (its
   /// owner only). Tightening is `pending` until the agent's daemon confirms it.
   Future<SessionAccess> setSessionVisibility(String org, String sessionId, String visibility) async =>

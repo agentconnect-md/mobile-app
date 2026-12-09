@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart' show DateFormat;
 
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
@@ -23,11 +24,89 @@ import '../../ui/icons.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/platform.dart';
 
-String taskStateLabel(AppLocalizations l, AgentTask t) => switch (t.state) {
-      'open' => l.taskRunning,
-      'failed' => l.taskFailed,
-      _ => t.threaded ? l.taskIdle : l.taskDone,
+String taskStateLabel(AppLocalizations l, AgentTask t) {
+  final f = t.followUp;
+  if (f != null) return followUpStatusLabel(l, f.status);
+  return switch (t.state) {
+    'open' => l.taskRunning,
+    'failed' => l.taskFailed,
+    _ => t.threaded ? l.taskIdle : l.taskDone,
+  };
+}
+
+/// A follow-up's status in words, as the console's.
+String followUpStatusLabel(AppLocalizations l, String status) => switch (status) {
+      'checking' => l.followUpChecking,
+      'paused' => l.followUpPaused,
+      'done' => l.followUpDone,
+      'stopped' => l.followUpStopped,
+      _ => l.followUpWaiting,
     };
+
+/// A clock time today, else a short date with it ("3:00 PM", "Dec 9, 3:00 PM").
+String followUpTime(DateTime t, {DateTime? now}) {
+  final local = t.toLocal();
+  final n = now ?? DateTime.now();
+  final today = local.year == n.year && local.month == n.month && local.day == n.day;
+  final time = DateFormat.jm().format(local);
+  return today ? time : '${DateFormat.MMMd().format(local)}, $time';
+}
+
+/// A task row's line under its title. A follow-up reads as the console's
+/// row: "Reminder · Posts 3:00 PM", "Comes back Dec 9, 3:00 PM",
+/// "Next check 3:00 PM · last 9:12 AM"; any other task its state and start.
+String taskMeta(AppLocalizations l, AgentTask t, {DateTime? now}) {
+  final f = t.followUp;
+  if (f == null) {
+    return [
+      taskStateLabel(l, t),
+      if (t.startedAt != null) l.startedAgo(agoText(l, t.startedAt!, now: now)),
+      if (t.summaryAt != null) l.summaryAgo(agoText(l, t.summaryAt!, now: now)),
+    ].join(' · ');
+  }
+  final next = f.nextCheck;
+  return [
+    if (f.gettingToKnow) l.followUpGettingToKnow else if (f.reminder) l.followUpReminder,
+    if (f.status == 'waiting' && next != null)
+      switch (f.once) {
+        'remind' => l.followUpPosts(followUpTime(next, now: now)),
+        'do' => l.followUpComesBack(followUpTime(next, now: now)),
+        _ => l.followUpNextCheck(followUpTime(next, now: now)),
+      }
+    else
+      followUpStatusLabel(l, f.status),
+    if (f.lastCheckAt != null) l.followUpLastCheck(followUpTime(f.lastCheckAt!, now: now)),
+  ].join(' · ');
+}
+
+/// The mark before a task's title: a green dot while it runs, a clock while a
+/// follow-up waits for its time, a hollow circle otherwise. The row's words
+/// say the same, so state is never shown by color alone.
+class TaskMark extends StatelessWidget {
+  const TaskMark({super.key, required this.task, this.size = 9});
+  final AgentTask task;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    if (task.running) return StatusDot(color: p.online, size: size);
+    if (task.followUp?.status == 'waiting') {
+      return SizedBox.square(
+        dimension: size,
+        child: OverflowBox(
+          maxWidth: size + 4,
+          maxHeight: size + 4,
+          child: Icon(AppIcons.accessTime, size: size + 4, color: p.info),
+        ),
+      );
+    }
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: p.idle, width: 1.5)),
+    );
+  }
+}
 
 /// "● Find what blocks api 1.5      Running" + "↩ 3 replies".
 class TaskCard extends StatelessWidget {
@@ -52,13 +131,7 @@ class TaskCard extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Row(children: [
-                t.running
-                    ? StatusDot(color: p.online, size: 9)
-                    : Container(
-                        width: 9,
-                        height: 9,
-                        decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: p.idle, width: 1.5)),
-                      ),
+                TaskMark(task: t),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(t.title.isEmpty ? l.untitled : t.title,
