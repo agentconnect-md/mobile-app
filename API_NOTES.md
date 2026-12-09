@@ -408,6 +408,10 @@ no new server route.
   owners) change People with access and general access; an Editor's `permissions.share` is false. The CP keeps sending
   `editorsCanShare` (always false) so older builds don't break; the app reads neither it nor `setEditorsCanShare`, and
   no longer calls `PUT /editors-can-share`.
+- 2026-12-09 (owner decision): "Listed on the Artifacts page" is gone too; whoever has access sees the artifact under
+  Artifacts, with no "accessible but not listed" state. The CP keeps answering `generalAccess.listed` for released
+  builds; the app doesn't read it. `PUT /general-access` still takes `listed`, defaults it to **false** when left out
+  (`SetArtifactGeneralAccessBody`) and keeps it on `organization` only, so the app always sends `listed: true`.
 - Writes under `/orgs/{org}/artifacts/{id}`: `PUT /access {principal, role}` (400 `ARTIFACT_ACCESS_PRINCIPAL_INVALID`
   with `details.reason`: owner, not-a-member, identity-shape, unknown-conversation, agent-editors-fixed), `DELETE
   /access?key=`, `PUT /general-access {tier, role, listed}` (link turns the public `latest` link on at its old address,

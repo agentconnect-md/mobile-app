@@ -147,7 +147,6 @@ void main() {
     expect(find.text('Everyone in Org'), findsOneWidget);
     expect(find.text('Viewer'), findsNWidgets(2));
     expect(find.byTooltip('Role for Ben'), findsNothing);
-    expect(find.text('Listed on the Artifacts page'), findsNothing);
     await tester.tap(find.text('Everyone in Org'));
     await tester.pumpAndSettle();
     expect(find.text('Restricted'), findsNothing, reason: 'the tier menu does not open');
@@ -254,7 +253,6 @@ void main() {
 
   testWidgets('narrowing general access says who loses access; Cancel changes nothing', (tester) async {
     final (api, _) = await panel(tester, fields: sharingFields(tier: 'organization', listed: true));
-    expect(find.text('Listed on the Artifacts page'), findsOneWidget);
     await tester.tap(find.text('Everyone in Org'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Restricted'));
@@ -271,7 +269,7 @@ void main() {
     api.answers.add(_shared(sharingFields()));
     await tester.tap(find.text('Change access'));
     await tester.pumpAndSettle();
-    expect(api.writes.single, ['PUT', '/orgs/org/artifacts/$id/general-access', null, {'tier': 'restricted', 'role': 'viewer', 'listed': false}]);
+    expect(api.writes.single, ['PUT', '/orgs/org/artifacts/$id/general-access', null, {'tier': 'restricted', 'role': 'viewer', 'listed': true}]);
     expect(find.text('Only people with access can open it.'), findsOneWidget);
   });
 
@@ -290,7 +288,7 @@ void main() {
     api.shares = [shareJson('lt', audience: 'public')];
     await tester.tap(find.text('Share with anyone'));
     await tester.pumpAndSettle();
-    expect(api.writes.single[3], {'tier': 'link', 'role': 'viewer', 'listed': false});
+    expect(api.writes.single[3], {'tier': 'link', 'role': 'viewer', 'listed': true});
     // The links are read again: the latest link is now on.
     expect(api.calls.where((c) => c[0] == 'GET' && c[1] == '/orgs/org/artifacts/$id/shares'), hasLength(2));
     await scrollTo(tester, find.text('Copy link'));
@@ -306,7 +304,19 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Editor').last);
     await tester.pumpAndSettle();
-    expect(api.writes.single[3], {'tier': 'conversation', 'role': 'editor', 'listed': false});
+    expect(api.writes.single[3], {'tier': 'conversation', 'role': 'editor', 'listed': true});
+  });
+
+  testWidgets('Everyone in the organization has no Listed switch, and its role write re-lists it', (tester) async {
+    final (api, _) = await panel(tester, fields: sharingFields(tier: 'organization', listed: false));
+    expect(find.text('Everyone in Org'), findsOneWidget);
+    expect(find.text('Listed on the Artifacts page'), findsNothing);
+    expect(find.byType(Switch), findsNothing);
+    await tester.tap(find.byTooltip('Role for general access'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Editor').last);
+    await tester.pumpAndSettle();
+    expect(api.writes.single, ['PUT', '/orgs/org/artifacts/$id/general-access', null, {'tier': 'organization', 'role': 'editor', 'listed': true}]);
   });
 
   testWidgets('an editor sees it read-only, even where an older CP still says editors can share', (tester) async {

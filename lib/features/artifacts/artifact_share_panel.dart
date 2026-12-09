@@ -620,15 +620,6 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
                           onPressed: canShare && _busy == null ? _tierRoleMenu : null,
                         ),
             ),
-            if (general.tier == GeneralAccessTier.organization && canShare)
-              SwitchListTile.adaptive(
-                value: general.listed,
-                title: Text(l.sharePanelListed, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-                subtitle: Text(l.sharePanelListedHint, style: TextStyle(fontSize: 12.5, color: p.secondary)),
-                onChanged: _busy != null
-                    ? null
-                    : (v) => _run(_Where.access, 'general', () => _client.setArtifactGeneralAccess(_org, _a.id, general.copyWith(listed: v))),
-              ),
           ]),
           if (_error?.where == _Where.access) _errorText(_error!.message),
           const SizedBox(height: 24),

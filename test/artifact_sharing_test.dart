@@ -154,15 +154,23 @@ void main() {
       expect(accessLoss(GeneralAccessTier.restricted, GeneralAccessTier.organization), isNull);
     });
 
-    test('a picked tier: viewer from Restricted, the role kept between wider tiers, organization starts listed', () {
+    test('a general access write always sends listed: true, whatever the CP said', () {
+      final a = Artifact.fromJson(sharedArtifactJson(fields: sharingFields(tier: 'organization', listed: false)))!;
+      expect(a.sharing!.generalAccess, const GeneralAccess(tier: GeneralAccessTier.organization));
+      expect(a.sharing!.generalAccess.toJson(), {'tier': 'organization', 'role': 'viewer', 'listed': true});
+      expect(const GeneralAccess(tier: GeneralAccessTier.link, role: ArtifactGrantRole.editor).toJson(),
+          {'tier': 'link', 'role': 'editor', 'listed': true});
+    });
+
+    test('a picked tier: viewer from Restricted, the role kept between wider tiers', () {
       const restricted = GeneralAccess(tier: GeneralAccessTier.restricted);
-      const orgEditor = GeneralAccess(tier: GeneralAccessTier.organization, role: ArtifactGrantRole.editor, listed: false);
+      const orgEditor = GeneralAccess(tier: GeneralAccessTier.organization, role: ArtifactGrantRole.editor);
       expect(nextGeneralAccess(restricted, GeneralAccessTier.organization),
-          const GeneralAccess(tier: GeneralAccessTier.organization, listed: true));
+          const GeneralAccess(tier: GeneralAccessTier.organization));
       expect(nextGeneralAccess(orgEditor, GeneralAccessTier.link),
           const GeneralAccess(tier: GeneralAccessTier.link, role: ArtifactGrantRole.editor));
       expect(nextGeneralAccess(const GeneralAccess(tier: GeneralAccessTier.link, role: ArtifactGrantRole.editor), GeneralAccessTier.organization),
-          const GeneralAccess(tier: GeneralAccessTier.organization, role: ArtifactGrantRole.editor, listed: true));
+          const GeneralAccess(tier: GeneralAccessTier.organization, role: ArtifactGrantRole.editor));
       expect(nextGeneralAccess(orgEditor, GeneralAccessTier.restricted), restricted);
     });
 
@@ -220,7 +228,7 @@ void main() {
       final a = await api.setArtifactAccess('o', id, IdentityPrincipal.member('u-2'), ArtifactGrantRole.editor);
       expect(a!.sharing, isNotNull);
       await api.removeArtifactAccess('o', id, 'identity:user:u-2');
-      await api.setArtifactGeneralAccess('o', id, const GeneralAccess(tier: GeneralAccessTier.organization, listed: true));
+      await api.setArtifactGeneralAccess('o', id, const GeneralAccess(tier: GeneralAccessTier.organization));
       await api.transferArtifactOwnership('o', id, 'u-2');
       await api.setArtifactAccess('o', id, const ConversationPrincipal(provider: 'slack', scopeId: 'sc'), ArtifactGrantRole.viewer);
       final base = '/orgs/o/artifacts/$id';

@@ -2251,8 +2251,6 @@
   "@sharePanelTierOrganizationHint": {"placeholders": {"org": {"type": "String"}}},
   "sharePanelTierLinkHint": "Anyone with the link can open it, without signing in.",
   "sharePanelTierRole": "Role for general access",
-  "sharePanelListed": "Listed on the Artifacts page",
-  "sharePanelListedHint": "Members can find it under Organization. When off, they need the link.",
   "sharePanelReadOnly": "Only the owner can change who has access.",
   "sharePanelCopyLink": "Copy link",
   "sharePanelLinkUnavailable": "The public link couldn’t be read. Try again in a moment.",
