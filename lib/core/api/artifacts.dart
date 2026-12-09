@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'artifact_folders.dart';
 import 'artifact_sharing.dart';
 import 'models.dart';
 
@@ -342,6 +343,7 @@ class Artifact {
     this.permissions,
     this.role,
     this.sharing,
+    this.folder,
     this.revisions,
     this.latest,
     this.listedKind,
@@ -376,6 +378,10 @@ class Artifact {
   /// The owner, People with access and general access (§6.4); null from a CP before the sharing model, where the
   /// old share sheet and the private / organization switch stay.
   final ArtifactSharing? sharing;
+
+  /// The folder it is in, when the caller can view that folder (agentconnect `artifacts.md` §15); null outside a
+  /// folder and from a CP before folders. Only the share panel reads it, for the access its folders give.
+  final ArtifactFolderRef? folder;
 
   /// Every kept ready revision, newest first; null for a list row.
   final List<ArtifactRevisionSummary>? revisions;
@@ -415,6 +421,7 @@ class Artifact {
       permissions: permissions ?? old.permissions,
       role: role ?? old.role,
       sharing: sharing ?? old.sharing,
+      folder: sharing != null ? folder : old.folder,
       revisions: revisions ?? old.revisions,
       latest: latest ?? old.latest,
       listedKind: listedKind ?? old.listedKind,
@@ -451,6 +458,7 @@ class Artifact {
       permissions: ArtifactPermissions.fromJson(m['permissions']),
       role: const {'owner', 'editor', 'viewer'}.contains(m['role']) ? m['role'] as String : null,
       sharing: ArtifactSharing.fromJson(m['sharing']),
+      folder: ArtifactFolderRef.fromJson(m['folder']),
       revisions: revs,
       latest: ArtifactRevisionSummary.fromJson(m['latest']),
       listedKind: m['kind'] is String

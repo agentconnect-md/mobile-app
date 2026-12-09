@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/api/artifact_folders.dart';
 import '../../core/api/artifact_shares.dart';
 import '../../core/api/artifact_sharing.dart';
 import '../../core/api/artifacts.dart';
@@ -25,7 +26,9 @@ import 'artifact_open.dart' show artifactPage;
 // role menus, general access and its role, Copy link, and the links fixed to a revision, listed apart. It matches the
 // console's Share dialog (agentconnect#4756). Read-only without `permissions.share` (or with a view-only sign-in): only
 // the owner (and organization owners) change who has access, never an editor. A write the CP answers with 204 means the person can no longer
-// view the artifact: the panel closes and says so to its caller.
+// view the artifact: the panel closes and says so to its caller. An artifact in a folder also shows what its folders give
+// it (artifacts.md §6.1 rule 9, §6.4; agentconnect#4772), greyed and marked "From <folder>": that can be raised here but
+// only lowered on the folder. Without folders on the CP, or when a folder can't be read, nothing is inherited.
 
 /// The share panel for [artifact], which carries `sharing`; true once the person can no longer view it.
 Future<bool> showArtifactSharePanel(
@@ -74,6 +77,11 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
   bool _copied = false;
   Timer? _copiedTimer;
 
+  // What the folders above give the artifact, read for [_chainFor]; and a lowering only the folder can make.
+  Inherited _inherited = Inherited.nothing;
+  String? _chainFor;
+  ({_Where where, String folder})? _held;
+
   // The links fixed to a revision.
   late bool _fixedOpen = !widget.newest;
   String _newAudience = 'org';
@@ -96,6 +104,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
       unawaited(_loadShares());
       unawaited(_loadMembers());
       unawaited(_loadAddress());
+      unawaited(_loadChain());
     });
   }
 
@@ -126,6 +135,24 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
       if (mounted) setState(() => _members = members);
     } catch (_) {
       if (mounted) setState(() => _membersFailed = true);
+    }
+  }
+
+  /// The folders above the artifact, nearest first (the console's `useFolderChain`): its folder, then that folder's
+  /// path, which stops below the first folder the person can't view. A failed read leaves nothing inherited.
+  Future<void> _loadChain() async {
+    final folderId = _a.folder?.id;
+    _chainFor = folderId;
+    if (folderId == null) {
+      if (_inherited.entries.isNotEmpty || _inherited.generalAccess != null) setState(() => _inherited = Inherited.nothing);
+      return;
+    }
+    try {
+      final nearest = await _client.artifactFolder(_org, folderId);
+      final above = await Future.wait(nearest.path.reversed.map((ref) => _client.artifactFolder(_org, ref.id)));
+      if (mounted && _chainFor == folderId) setState(() => _inherited = inheritedFrom([nearest, ...above]));
+    } catch (_) {
+      if (mounted && _chainFor == folderId) setState(() => _inherited = Inherited.nothing);
     }
   }
 
@@ -178,6 +205,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
     setState(() {
       _busy = key;
       _error = null;
+      _held = null;
     });
     try {
       final next = await call();
@@ -190,6 +218,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
       setState(() => _a = next.keeping(_a));
       ArtifactCache.changed(_a.id, _a);
       if (linksChange) unawaited(_loadShares());
+      if (_a.folder?.id != _chainFor) unawaited(_loadChain());
     } catch (e) {
       if (mounted) setState(() => _error = (where: where, message: _refusal(l, e)));
     } finally {
@@ -285,6 +314,28 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
     }
   }
 
+  /// A role picked on a row a folder gives: higher goes on the artifact's own list, lower only on the folder (rule 9).
+  Future<void> _inheritedMenu(InheritedEntry from) async {
+    final l = AppLocalizations.of(context);
+    Haptics.medium();
+    final pick = await showActionMenu<ArtifactGrantRole>(context, cancel: l.cancel, actions: [
+      MenuAction(ArtifactGrantRole.viewer, from.role == ArtifactGrantRole.viewer ? AppIcons.check : AppIcons.visibilityOutlined, l.sharePanelViewer),
+      MenuAction(ArtifactGrantRole.editor, from.role == ArtifactGrantRole.editor ? AppIcons.check : AppIcons.editSquare, l.sharePanelEditor),
+    ]);
+    if (!mounted || pick == null) return;
+    setState(() {
+      _held = null;
+      _error = null;
+    });
+    if (pick == from.role) return;
+    if (lowersInherited(pick, from)) {
+      setState(() => _held = (where: _Where.people, folder: from.folder.name));
+      return;
+    }
+    Haptics.selection();
+    await _run(_Where.people, from.key, () => _client.setArtifactAccess(_org, _a.id, from.principal, pick));
+  }
+
   Future<void> _add() async {
     final l = AppLocalizations.of(context);
     final listed = _sharing.listedKeys;
@@ -311,9 +362,10 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
 
   // ── General access ──
 
-  String _tierLabel(AppLocalizations l, GeneralAccessTier t) => switch (t) {
+  String _tierLabel(AppLocalizations l, GeneralAccessTier t, {ArtifactConversation? conversation}) => switch (t) {
         GeneralAccessTier.restricted => l.sharePanelTierRestricted,
-        GeneralAccessTier.conversation => l.sharePanelTierConversation(_place(l)),
+        GeneralAccessTier.conversation =>
+          l.sharePanelTierConversation(conversation == null ? _place(l) : sourceName(l, conversation.provider)),
         GeneralAccessTier.organization => l.sharePanelTierOrganization(_orgName),
         GeneralAccessTier.link => l.sharePanelTierLink,
       };
@@ -351,6 +403,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
     ]);
     if (pick == null || pick == current.tier || !mounted) return;
     final next = nextGeneralAccess(current, pick);
+    if (_heldByFolder(next)) return;
     // Going public and narrowing are confirmed first (§6.4, §8.3).
     if (pick == GeneralAccessTier.link) {
       final ok = await confirmDialog(
@@ -387,8 +440,21 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
       MenuAction(ArtifactGrantRole.editor, current.role == ArtifactGrantRole.editor ? AppIcons.check : AppIcons.editSquare, l.sharePanelEditor),
     ]);
     if (pick == null || pick == current.role || !mounted) return;
+    if (_heldByFolder(current.copyWith(role: pick))) return;
     Haptics.selection();
     await _run(_Where.access, 'general', () => _client.setArtifactGeneralAccess(_org, _a.id, current.copyWith(role: pick)));
+  }
+
+  /// Lowering general access to [next] changes nothing while a folder above gives the current access, so the panel
+  /// says where to change it instead of warning that someone loses access (rule 9).
+  bool _heldByFolder(GeneralAccess next) {
+    final from = _inherited.generalAccess;
+    final held = generalAccessHeldByFolder(_sharing.generalAccess, next, from);
+    setState(() {
+      _error = null;
+      _held = held ? (where: _Where.access, folder: from!.folder.name) : null;
+    });
+    return held;
   }
 
   // ── Copy link ──
@@ -598,8 +664,13 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
           _heading(l.sharePanelPeople),
           GroupCard(children: [
             _ownerRow(l),
-            for (final e in s.entries) _entryRow(l, e, canShare),
+            for (final row in shareRows(s.entries, _inherited, _ownerKey))
+              switch (row) {
+                OwnShareRow(:final entry) => _entryRow(l, entry, canShare),
+                InheritedShareRow(:final inherited) => _inheritedRow(l, inherited, canShare),
+              },
           ]),
+          if (_held?.where == _Where.people) _heldText(l, _held!.folder),
           if (_error?.where == _Where.people) _errorText(_error!.message),
           const SizedBox(height: 24),
           _heading(l.sharePanelGeneral),
@@ -620,7 +691,18 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
                           onPressed: canShare && _busy == null ? _tierRoleMenu : null,
                         ),
             ),
+            if (_inherited.generalAccess case final from?)
+              _Row(
+                icon: _tierIcon(from.access.tier),
+                title: _tierLabel(l, from.access.tier, conversation: from.conversation),
+                subtitle: l.sharePanelInherited(from.folder.name),
+                dimmed: true,
+                trailing: from.access.tier == GeneralAccessTier.restricted
+                    ? null
+                    : Text(_roleLabel(l, from.access.role), style: TextStyle(fontSize: 13, color: p.tertiary)),
+              ),
           ]),
+          if (_held?.where == _Where.access) _heldText(l, _held!.folder),
           if (_error?.where == _Where.access) _errorText(_error!.message),
           const SizedBox(height: 24),
           _fixedLinks(l, canShare),
@@ -641,6 +723,20 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
         padding: const EdgeInsets.only(top: 6),
         child: Semantics(liveRegion: true, child: Text(text, style: TextStyle(fontSize: 12.5, color: context.pal.error))),
       );
+
+  /// Where to change a role a folder gives; not an error, so not in the error color.
+  Widget _heldText(AppLocalizations l, String folder) => Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Semantics(
+          liveRegion: true,
+          child: Text(l.sharePanelChangeOnFolder(folder), style: TextStyle(fontSize: 12.5, color: context.pal.secondary, height: 1.35)),
+        ),
+      );
+
+  String? get _ownerKey => switch (_sharing.owner?.userId) {
+        final id? when id.isNotEmpty => IdentityPrincipal.member(id).key,
+        _ => null,
+      };
 
   Widget _ownerRow(AppLocalizations l) {
     final owner = _sharing.owner;
@@ -674,6 +770,26 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
                   onPressed: _busy == null ? () => _entryMenu(e) : null,
                 )
               : Text(_roleLabel(l, e.role), style: TextStyle(fontSize: 13, color: context.pal.tertiary)),
+    );
+  }
+
+  /// A row a folder gives, greyed and marked with the folder; its role can be raised here but not lowered (§6.4).
+  Widget _inheritedRow(AppLocalizations l, InheritedEntry from, bool canShare) {
+    final d = _describe(l, from.entry);
+    return _Row(
+      icon: d.icon,
+      title: d.name,
+      subtitle: l.sharePanelInherited(from.folder.name),
+      dimmed: true,
+      trailing: _busy == from.key
+          ? const SizedBox.square(dimension: 16, child: Spinner(strokeWidth: 2))
+          : canShare
+              ? _RoleButton(
+                  label: _roleLabel(l, from.role),
+                  tooltip: l.sharePanelRoleOf(d.name),
+                  onPressed: _busy == null ? () => _inheritedMenu(from) : null,
+                )
+              : Text(_roleLabel(l, from.role), style: TextStyle(fontSize: 13, color: context.pal.tertiary)),
     );
   }
 
@@ -812,7 +928,15 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
 
 /// A row of the panel: icon, title and a line under it, and what sits at the end; at least 44 pt tall.
 class _Row extends StatelessWidget {
-  const _Row({required this.icon, required this.title, this.subtitle, this.trailing, this.onTap, this.chevron = false});
+  const _Row({
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.onTap,
+    this.chevron = false,
+    this.dimmed = false,
+  });
   final IconData icon;
   final String title;
   final String? subtitle;
@@ -820,9 +944,13 @@ class _Row extends StatelessWidget {
   final VoidCallback? onTap;
   final bool chevron;
 
+  /// Greyed, as a row a folder gives is: its icon and words, not what sits at the end.
+  final bool dimmed;
+
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
+    Widget dim(Widget child) => dimmed ? Opacity(opacity: 0.6, child: child) : child;
     return InkWell(
       onTap: onTap,
       child: ConstrainedBox(
@@ -830,15 +958,15 @@ class _Row extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
           child: Row(children: [
-            Container(
+            dim(Container(
               width: 32,
               height: 32,
               decoration: BoxDecoration(color: p.sunken, shape: BoxShape.circle),
               child: Icon(icon, size: 17, color: p.secondary),
-            ),
+            )),
             const SizedBox(width: 12),
             Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              child: dim(Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 Row(mainAxisSize: MainAxisSize.min, children: [
                   Flexible(
                     child: Text(title,
@@ -849,7 +977,7 @@ class _Row extends StatelessWidget {
                 ]),
                 if (subtitle != null && subtitle!.isNotEmpty)
                   Text(subtitle!, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: p.tertiary)),
-              ]),
+              ])),
             ),
             if (trailing != null) ...[const SizedBox(width: 8), trailing!],
           ]),

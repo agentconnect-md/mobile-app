@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'artifact_fakes.dart';
+import 'artifact_folders_test.dart' show folderJson;
 import 'artifact_share_test.dart' show shareJson;
 import 'artifact_sharing_test.dart' show memberEntry, sharedArtifactJson, sharingFields;
 import 'artifacts_test.dart' show artifactJson, id;
@@ -22,6 +23,9 @@ import 'artifacts_test.dart' show artifactJson, id;
 class _PanelApi extends FakeArtifactApi {
   Map<String, Object?> current = sharedArtifactJson();
   List<Map<String, Object?>> shares = [];
+
+  /// `getArtifactFolder` by id; a folder not here answers 404, as a CP without folders does.
+  Map<String, Map<String, Object?>> folders = {};
   final answers = <Object?>[];
   final calls = <List<Object?>>[];
 
@@ -45,6 +49,11 @@ class _PanelApi extends FakeArtifactApi {
         {'userId': 'u-2', 'name': 'Ben', 'email': 'ben@example.test'},
         {'userId': 'u-3', 'name': 'Chloe', 'email': 'chloe@example.test'},
       ];
+    }
+    if (path.startsWith('/orgs/org/artifact-folders/') && method == 'GET') {
+      final folder = folders[path.split('/').last];
+      if (folder == null) throw ApiException(404, 'NOT_FOUND');
+      return folder;
     }
     if (path == '$base/shares' && method == 'GET') return {'shares': shares};
     if (path == base && method == 'GET') return current;
@@ -82,7 +91,11 @@ void main() {
 
   /// A button that opens the panel, so its result (lost access) can be read.
   Future<(_PanelApi, List<bool>)> panel(WidgetTester tester,
-      {Map<String, Object?>? fields, List<Map<String, Object?>> shares = const [], bool writable = true, int revision = 3}) async {
+      {Map<String, Object?>? fields,
+      List<Map<String, Object?>> shares = const [],
+      Map<String, Map<String, Object?>> folders = const {},
+      bool writable = true,
+      int revision = 3}) async {
     tester.view.physicalSize = const Size(430, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -92,7 +105,8 @@ void main() {
     });
     final api = _PanelApi()
       ..current = _shared(fields ?? sharingFields())
-      ..shares = shares;
+      ..shares = shares
+      ..folders = {...folders};
     final results = <bool>[];
     final a = Artifact.fromJson(api.current)!;
     await tester.pumpWidget(wrapArtifactApp(
@@ -388,6 +402,104 @@ void main() {
     await panel(tester, fields: fields);
     expect(find.text('Organization owners'), findsOneWidget);
     expect(find.text('This artifact has no owner, so organization owners manage it.'), findsOneWidget);
+  });
+
+  group('in a folder (artifacts.md §6.4, rule 9)', () {
+    // Launch, owned by Finn, gives Ben Viewer; Team above it gives Chloe Editor and everyone in Org Viewer.
+    final folders = {
+      'f-near': folderJson('f-near', 'Launch',
+          ownerId: 'u-9', ownerName: 'Finn', entries: [memberEntry('u-2', 'Ben')], path: [('f-far', 'Team')]),
+      'f-far': folderJson('f-far', 'Team', entries: [memberEntry('u-3', 'Chloe', role: 'editor')], tier: 'organization'),
+    };
+    Map<String, Object?> inFolder({String tier = 'restricted', List<Map<String, Object?>> entries = const [], String folder = 'f-near'}) =>
+        {...sharingFields(tier: tier, entries: entries), 'folder': {'id': folder, 'name': 'Launch'}};
+
+    testWidgets("shows what the folders give, greyed and marked with the folder, beside the artifact's own access", (tester) async {
+      final (api, _) = await panel(tester, fields: inFolder(entries: [memberEntry('u-3', 'Chloe')]), folders: folders);
+      expect(api.calls.where((c) => '${c[1]}'.startsWith('/orgs/org/artifact-folders/')).map((c) => c[1]),
+          ['/orgs/org/artifact-folders/f-near', '/orgs/org/artifact-folders/f-far']);
+      // General access: the artifact's own Restricted, and the organization through Team.
+      expect(find.text('Restricted'), findsOneWidget);
+      expect(find.text('Everyone in Org'), findsOneWidget);
+      // People: Finn as Launch's owner (an Editor), Ben from Launch, and Chloe, whose own Viewer entry Team outranks.
+      expect(find.text('Finn'), findsOneWidget);
+      expect(find.text('Ben'), findsOneWidget);
+      expect(find.text('Chloe'), findsOneWidget);
+      expect(find.text('From Launch'), findsNWidgets(2));
+      expect(find.text('From Team'), findsNWidgets(2));
+      expect(find.byTooltip('Role for Chloe'), findsOneWidget);
+      expect(find.descendant(of: find.byTooltip('Role for Chloe'), matching: find.text('Editor')), findsOneWidget);
+      expect(find.byType(Opacity), findsWidgets);
+    });
+
+    testWidgets('a role a folder gives is raised here, and lowering it says to change it on the folder', (tester) async {
+      final (api, _) = await panel(tester, fields: inFolder(), folders: folders);
+      await tester.tap(find.byTooltip('Role for Chloe'));
+      await tester.pumpAndSettle();
+      // Neither Remove nor Transfer: the folder gives it.
+      expect(find.text('Remove'), findsNothing);
+      expect(find.text('Transfer ownership'), findsNothing);
+      await tester.tap(find.text('Viewer').last);
+      await tester.pumpAndSettle();
+      expect(find.text('This access comes from Team. Change it on the folder.'), findsOneWidget);
+      expect(find.textContaining('will lose'), findsNothing);
+      expect(api.writes, isEmpty);
+
+      api.answers.add(_shared(inFolder(entries: [memberEntry('u-2', 'Ben', role: 'editor')])));
+      await tester.tap(find.byTooltip('Role for Ben'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Editor').last);
+      await tester.pumpAndSettle();
+      expect(api.writes.single,
+          ['PUT', '/orgs/org/artifacts/$id/access', null, {'principal': {'kind': 'identity', 'identity': 'user:u-2'}, 'role': 'editor'}]);
+      expect(find.text('This access comes from Team. Change it on the folder.'), findsNothing);
+      // Ben's own Editor entry now gives more than Launch: an own row, which can be removed.
+      expect(find.text('From Launch'), findsOneWidget);
+      await tester.tap(find.byTooltip('Role for Ben'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove'), findsOneWidget);
+    });
+
+    testWidgets("narrowing general access a folder still gives warns no one; it says to change it on the folder", (tester) async {
+      final (api, _) = await panel(tester, fields: inFolder(tier: 'organization'), folders: folders);
+      expect(find.text('Everyone in Org'), findsNWidgets(2));
+      await tester.tap(find.text('Everyone in Org').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Restricted'));
+      await tester.pumpAndSettle();
+      expect(find.text('Change general access?'), findsNothing);
+      expect(find.textContaining('will lose access'), findsNothing);
+      expect(find.text('This access comes from Team. Change it on the folder.'), findsOneWidget);
+      expect(api.writes, isEmpty);
+    });
+
+    testWidgets('narrowing what the artifact gives beyond its folder is still confirmed', (tester) async {
+      final (api, _) = await panel(tester, fields: inFolder(tier: 'link'), folders: folders);
+      await tester.tap(find.text('Anyone with the link'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Restricted'));
+      await tester.pumpAndSettle();
+      expect(find.text('Change general access?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(api.writes, isEmpty);
+    });
+
+    testWidgets('a folder that cannot be read, or a CP without folders, leaves the panel as it was', (tester) async {
+      final (api, _) = await panel(tester, fields: inFolder(entries: [memberEntry('u-2', 'Ben')], folder: 'f-gone'), folders: folders);
+      expect(api.calls.where((c) => '${c[1]}'.startsWith('/orgs/org/artifact-folders/')), hasLength(1));
+      expect(find.textContaining('From '), findsNothing);
+      expect(find.text('Restricted'), findsOneWidget);
+      expect(find.text('Only people with access can open it.'), findsOneWidget);
+      expect(find.text('Chloe'), findsNothing);
+      expect(find.text('Ben'), findsOneWidget);
+    });
+
+    testWidgets('an artifact in no folder reads no folder', (tester) async {
+      final (api, _) = await panel(tester, fields: sharingFields(entries: [memberEntry('u-2', 'Ben')]), folders: folders);
+      expect(api.calls.where((c) => '${c[1]}'.startsWith('/orgs/org/artifact-folders/')), isEmpty);
+      expect(find.textContaining('From '), findsNothing);
+    });
   });
 
   group('beside the panel', () {
