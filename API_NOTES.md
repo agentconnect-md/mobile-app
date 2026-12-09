@@ -454,3 +454,15 @@ no new server route.
   nothing inherited, so the panel reads as it does outside a folder.
 - Lowering an artifact's own entry or general access below what a folder gives changes no one's access (an item can
   grant more than its folder, never less). The panel, like the console, doesn't send it and says "This access comes from <folder>. Change it on the folder."
+
+## Session shared with members (2026-12-09; from agentconnect `sessions.ts` and the console's `SessionShareDialog.tsx` at c76736f, not yet run live)
+- `GET /orgs/{org}/sessions/{id}` adds `sharedWith: string[]` (members beside the owner, never the owner; kept while
+  the session is `org` and applied again once it is `private`), `ownerUserId: string|null`, and for a `schedule` row
+  `scheduleAudience: everyone|selected|owners` (from the schedule's own setting; no schedule left → `owners`).
+- `PUT …/sessions/{id}/visibility` `{visibility, sharedWith?}`: the list is intersected with current members and drops
+  the owner; left out, the stored list is kept. The answer echoes `sharedWith`. The app never sends it, so it never
+  clears a list (adding and removing people stays in the console).
+- The share sheet: a private session with a list reads "only you and the members you shared it with" (owner) or "its
+  owner and the members it's shared with" (anyone else), and names them under People with access from
+  `GET /orgs/{org}/members` (rows it can't name are left out). "Make private" says the listed members keep access.
+  A `schedule` session is a read-only line; `everyone` reads as Everyone, as the console's `shownSessionVisibility`.

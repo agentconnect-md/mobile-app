@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../core/api/computers.dart' show Member;
 import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/console_links.dart';
@@ -15,7 +16,8 @@ import '../../ui/theme.dart';
 
 /// Shares a session as the web console's Share dialog does: who can see it
 /// (its owner switches between everyone and private, confirming before it
-/// is made private), and its link to copy or send.
+/// is made private; a private session names the members it is shared with),
+/// and its link to copy or send.
 Future<void> showShareSession(
   BuildContext context, {
   required SessionRow session,
@@ -49,6 +51,10 @@ class _ShareSheet extends StatefulWidget {
 class _ShareSheetState extends State<_ShareSheet> {
   Uri? _link;
   SessionAccess? _access;
+
+  /// The organization's members, to name the people a private session is shared with; null until read or when
+  /// they can't be.
+  List<Member>? _members;
   bool _loading = true;
   bool _busy = false;
   String? _error;
@@ -68,11 +74,19 @@ class _ShareSheetState extends State<_ShareSheet> {
       app.client.sessionAccess(org, id).then<SessionAccess?>((a) => a).catchError((_) => null),
     ]);
     if (!mounted) return;
+    final access = results[1] as SessionAccess?;
     setState(() {
       _link = sessionLink(app, results[0]! as String, id);
-      _access = results[1] as SessionAccess?;
+      _access = access;
       _loading = false;
     });
+    // Only a session shared with members needs their names; an older server sends no list.
+    if (access?.sharedWithMembers ?? false) {
+      try {
+        final members = await app.client.members(org);
+        if (mounted) setState(() => _members = members);
+      } catch (_) {}
+    }
   }
 
   Future<void> _pick(String visibility) async {
@@ -83,7 +97,13 @@ class _ShareSheetState extends State<_ShareSheet> {
       final ok = await confirmDialog(
         context,
         title: l.makePrivateTitle,
-        body: widget.agent?.memoryProvider == 'native' ? l.makePrivateNativeMemory : l.makePrivateManagedMemory,
+        // The visibility write sends no list, so the server keeps it and the listed members keep access.
+        body: switch ((widget.agent?.memoryProvider == 'native', access.sharedWithMembers)) {
+          (true, false) => l.makePrivateNativeMemory,
+          (true, true) => l.makePrivateNativeMemoryShared,
+          (false, false) => l.makePrivateManagedMemory,
+          (false, true) => l.makePrivateManagedMemoryShared,
+        },
         cancel: l.cancel,
         confirm: l.makePrivate,
       );
@@ -218,9 +238,28 @@ class _ShareSheetState extends State<_ShareSheet> {
         _Choice(icon: AppIcons.lockOutline, label: l.visibilityEditors, body: l.visibilityEditorsBody, selected: true),
       ];
     }
+    // A schedule's audience changes on the schedule, never here; one with no schedule left is organization owners'.
+    if (effective == 'schedule') {
+      final selected = a.scheduleAudience == 'selected';
+      return [
+        _Choice(
+          icon: AppIcons.lockOutline,
+          label: selected ? l.visibilitySchedule : l.visibilityOwners,
+          body: selected ? l.visibilityScheduleBody : l.visibilityOwnersBody,
+          selected: true,
+        ),
+      ];
+    }
+    final me = AppScope.read(context).current?.userId;
+    final mine = a.canChange || (me != null && me == a.ownerUserId);
+    final privateBody = !a.sharedWithMembers
+        ? l.visibilityPrivateBody
+        : mine
+            ? l.visibilityPrivateSharedOwnerBody(a.sharedWith!.length)
+            : l.visibilityPrivateSharedBody;
     final choices = [
       ('org', AppIcons.public, l.visibilityEveryone, l.visibilityEveryoneBody),
-      ('private', AppIcons.lockOutline, l.visibilityPrivate, l.visibilityPrivateBody),
+      ('private', AppIcons.lockOutline, l.visibilityPrivate, privateBody),
     ];
     return [
       for (final (value, icon, label, body) in choices)
@@ -236,7 +275,91 @@ class _ShareSheetState extends State<_ShareSheet> {
               onTap: a.canChange && !_busy ? () => _pick(value) : null,
             ),
           ),
+      if (effective == 'private' && a.sharedWithMembers) ..._people(context, a, me),
     ];
+  }
+
+  /// The owner and the members a private session is shared with, as far as the member list names them.
+  List<Widget> _people(BuildContext context, SessionAccess a, String? me) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    final members = {for (final m in _members ?? const <Member>[]) m.userId: m};
+    Widget? row(String userId, {bool owner = false}) {
+      final m = members[userId];
+      final name = m?.label;
+      if (name == null || name.isEmpty) return null;
+      return _Person(
+        name: userId == me ? l.sessionShareYou(name) : name,
+        email: m!.email != name ? m.email : null,
+        trailing: owner ? l.sessionShareOwner : null,
+      );
+    }
+
+    final rows = [
+      if (a.ownerUserId != null) ?row(a.ownerUserId!, owner: true),
+      for (final id in a.sharedWith!) ?row(id),
+    ];
+    if (rows.isEmpty) return const [];
+    return [
+      const SizedBox(height: 10),
+      Text(
+        l.sessionSharePeople,
+        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.secondary),
+      ),
+      const SizedBox(height: 4),
+      ...rows,
+    ];
+  }
+}
+
+/// One person who can see a private session: their name, email and, for the owner, a word saying so.
+class _Person extends StatelessWidget {
+  const _Person({required this.name, this.email, this.trailing});
+  final String name;
+  final String? email;
+  final String? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(color: p.sunken, shape: BoxShape.circle),
+              child: Icon(AppIcons.personOutline, size: 17, color: p.secondary),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                  if (email != null && email!.isNotEmpty)
+                    Text(email!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: mono(context, size: 11, color: p.tertiary)),
+                ],
+              ),
+            ),
+            if (trailing != null) ...[
+              const SizedBox(width: 8),
+              Text(trailing!, style: TextStyle(fontSize: 12.5, color: p.tertiary)),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 }
 
