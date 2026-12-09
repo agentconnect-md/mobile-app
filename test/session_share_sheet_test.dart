@@ -1,6 +1,7 @@
 import 'package:agentconnect/core/api/models.dart';
 import 'package:agentconnect/features/sessions/share_sheet.dart';
 import 'package:agentconnect/l10n/app_localizations_en.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,8 +15,9 @@ final _l = AppLocalizationsEn();
 
 /// The session routes the sheet reads and writes, answered from [detail]; the signed-in user is `me`.
 class _SessionApi extends FakeArtifactApi {
-  _SessionApi(this.detail);
+  _SessionApi(this.detail, this.additionalMembers);
   Map<String, Object?> detail;
+  final List<Map<String, String>> additionalMembers;
   final writes = <Object?>[];
   int memberReads = 0;
 
@@ -32,6 +34,7 @@ class _SessionApi extends FakeArtifactApi {
         {'userId': 'me', 'name': 'Me', 'email': 'me@example.test'},
         {'userId': 'u-1', 'name': 'Dana', 'email': 'dana@example.test'},
         {'userId': 'u-2', 'name': 'Ben', 'email': 'ben@example.test'},
+        ...additionalMembers,
       ];
     }
     if (path == '/orgs/org/sessions/s-1' && method == 'GET') return detail;
@@ -45,12 +48,17 @@ class _SessionApi extends FakeArtifactApi {
   }
 }
 
-Future<_SessionApi> _open(WidgetTester tester, Map<String, Object?> detail) async {
+Future<_SessionApi> _open(
+  WidgetTester tester,
+  Map<String, Object?> detail, {
+  Size size = const Size(430, 1400),
+  List<Map<String, String>> additionalMembers = const [],
+}) async {
   SharedPreferences.setMockInitialValues({});
-  tester.view.physicalSize = const Size(430, 1400);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final api = _SessionApi(detail);
+  final api = _SessionApi(detail, additionalMembers);
   final app = FakeArtifactApp(api, consoleOrigin: 'https://console.example.test');
   final row = SessionRow.fromJson({'sessionId': 's-1', 'agentId': 'a-1', 'title': 'Plan'});
   await tester.pumpWidget(wrapArtifactApp(
@@ -133,6 +141,49 @@ void main() {
     expect(find.text('Dana'), findsOneWidget);
     expect(find.text('Ben'), findsOneWidget);
   });
+
+  for (final (platform, size) in [
+    (TargetPlatform.iOS, const Size(375, 667)),
+    (TargetPlatform.macOS, const Size(760, 520)),
+  ]) {
+    testWidgets('$platform: a long member list leaves sharing actions reachable by scrolling', (tester) async {
+      final members = [
+        for (var i = 1; i <= 20; i++)
+          {'userId': 'member-$i', 'name': 'Member $i', 'email': 'member-$i@example.test'},
+      ];
+      debugDefaultTargetPlatformOverride = platform;
+      try {
+        await _open(
+          tester,
+          {
+            'visibility': 'private',
+            'canChangeVisibility': true,
+            'sharedWith': [for (final member in members) member['userId']],
+            'ownerUserId': 'me',
+          },
+          size: size,
+          additionalMembers: members,
+        );
+
+        final copy = find.text(_l.copyLink).hitTestable();
+        final share = find.text(_l.shareVia).hitTestable();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Member 1').hitTestable(), findsOneWidget);
+        expect(copy, findsNothing);
+
+        final scrollView = find.byType(SingleChildScrollView);
+        for (var i = 0; i < 10 && share.evaluate().isEmpty; i++) {
+          await tester.drag(scrollView, const Offset(0, -220));
+          await tester.pumpAndSettle();
+        }
+        expect(find.text('Member 20').hitTestable(), findsOneWidget);
+        expect(copy, findsOneWidget);
+        expect(share, findsOneWidget);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
 
   testWidgets('a listed member reads the private session as shared, not "Only you"', (tester) async {
     await _open(tester, {

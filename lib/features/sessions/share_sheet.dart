@@ -130,7 +130,7 @@ class _ShareSheetState extends State<_ShareSheet> {
     final l = AppLocalizations.of(context);
     final p = context.pal;
     final link = _link;
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
       child: Column(
         mainAxisSize: MainAxisSize.min,
