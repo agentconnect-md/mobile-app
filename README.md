@@ -272,12 +272,14 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   linked, with Viewer or Editor), People with access (the owner, or organization owners when it has none; each entry's
   role opens Viewer / Editor / Transfer ownership / Remove, the last two confirmed), General access (Restricted,
   Anyone in the <platform> conversation where there is one, Everyone in <org> with "Listed on the Artifacts page",
-  Anyone with the link; the last three with a role), "Editors can change permissions and share" (the owner's), Copy
-  link (the console address, or the public `/share/` address under Anyone with the link) with the system share sheet,
+  Anyone with the link; the last three with a role), Copy link (the console address, or the public `/share/` address
+  under Anyone with the link) with the system share sheet,
   and the fixed-revision links listed apart (copy, members / anyone, reset, turn off; a link to the shown revision can
   be made; open when an older revision shows). Narrowing general access confirms who loses access; Anyone with the
-  link shows both notices first. Without `permissions.share`, or with a view-only sign-in, it is read-only, and it
-  is offered to anyone who can view the artifact. A write the CP answers with 204 (the person can no longer view it)
+  link shows both notices first. Without `permissions.share`, or with a view-only sign-in, it is read-only ("Only the
+  owner can change who has access."), and it is offered to anyone who can view the artifact. Only the owner (and
+  organization owners) change who has access; an Editor sees it read-only, and there is no "Editors can change
+  permissions and share" switch (removed 2026-12-09; `sharing.editorsCanShare` is not read). A write the CP answers with 204 (the person can no longer view it)
   closes the panel and the viewer. The private / organization switch is gone on that model; against an older CP the
   sheet below and the switch stay. The CP names no channel for the conversation tier, only its platform. Code:
   `lib/core/api/artifact_sharing.dart`, `lib/features/artifacts/artifact_share_panel.dart`.

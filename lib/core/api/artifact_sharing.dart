@@ -167,12 +167,12 @@ class ArtifactConversation {
   ConversationPrincipal get principal => ConversationPrincipal(provider: provider, scopeId: scopeId);
 }
 
-/// `getArtifact`'s `sharing`: absent from a CP before the sharing model.
+/// `getArtifact`'s `sharing`: absent from a CP before the sharing model. Its `editorsCanShare` is not read: editors
+/// never change who has access (the CP keeps sending it, always off, for older builds).
 class ArtifactSharing {
   const ArtifactSharing({
     this.owner,
     required this.generalAccess,
-    this.editorsCanShare = true,
     this.conversation,
     this.entries = const [],
   });
@@ -180,7 +180,6 @@ class ArtifactSharing {
   /// Null when organization owners manage the artifact; `userId` null for an owner known only by a chat identity.
   final ArtifactSharePerson? owner;
   final GeneralAccess generalAccess;
-  final bool editorsCanShare;
   final ArtifactConversation? conversation;
   final List<ArtifactAccessEntry> entries;
 
@@ -196,7 +195,6 @@ class ArtifactSharing {
     return ArtifactSharing(
       owner: m['owner'] is Map ? ArtifactSharePerson.fromJson(m['owner']) : null,
       generalAccess: GeneralAccess(tier: tier, role: _role(g['role']), listed: g['listed'] == true),
-      editorsCanShare: m['editorsCanShare'] != false,
       conversation: provider != null && scopeId != null ? ArtifactConversation(provider: provider, scopeId: scopeId) : null,
       entries: asList(m['entries']).map(ArtifactAccessEntry.fromJson).whereType<ArtifactAccessEntry>().toList(),
     );

@@ -16,12 +16,11 @@ Map<String, Object?> sharingFields({
   String tier = 'restricted',
   String tierRole = 'viewer',
   bool listed = false,
-  bool editorsCanShare = true,
+  bool editorsCanShare = false,
   bool conversation = false,
   List<Map<String, Object?>> entries = const [],
   bool share = true,
   bool transfer = true,
-  bool setEditorsCanShare = true,
   bool delete = true,
 }) =>
     {
@@ -41,7 +40,6 @@ Map<String, Object?> sharingFields({
         'revokeShares': share,
         'share': share,
         'transferOwnership': transfer,
-        'setEditorsCanShare': setEditorsCanShare,
         'delete': delete,
         'moderateLinks': share,
       },
@@ -89,9 +87,7 @@ void main() {
         tier: 'conversation',
         tierRole: 'editor',
         conversation: true,
-        editorsCanShare: false,
         transfer: false,
-        setEditorsCanShare: false,
         delete: false,
         entries: [
           memberEntry('u-2', 'Ben', role: 'editor'),
@@ -105,7 +101,6 @@ void main() {
       final s = a.sharing!;
       expect(s.owner!.displayName, 'Dana');
       expect(s.generalAccess, const GeneralAccess(tier: GeneralAccessTier.conversation, role: ArtifactGrantRole.editor));
-      expect(s.editorsCanShare, isFalse);
       expect(s.conversation!.principal.key, 'conversation:slack:scope-1');
       // A principal this build doesn't know is left out, not shown wrong.
       expect(s.entries.map((e) => e.key), ['identity:user:u-2', 'identity:slack:T1:U9', 'organization', 'agent-editors:ag-1']);
@@ -115,7 +110,7 @@ void main() {
       expect((s.entries[3].principal as AgentEditorsPrincipal).agentName, isNull);
       expect(s.listedKeys, containsAll(['identity:user:u-1', 'identity:user:u-2', 'organization']));
       final p = a.permissions!;
-      expect((p.share, p.transferOwnership, p.setEditorsCanShare, p.delete, p.moderateLinks), (true, false, false, false, true));
+      expect((p.share, p.transferOwnership, p.delete, p.moderateLinks), (true, false, false, true));
     });
 
     test('a CP before the sharing model sends neither, and the old rights still apply', () {
@@ -226,7 +221,6 @@ void main() {
       expect(a!.sharing, isNotNull);
       await api.removeArtifactAccess('o', id, 'identity:user:u-2');
       await api.setArtifactGeneralAccess('o', id, const GeneralAccess(tier: GeneralAccessTier.organization, listed: true));
-      await api.setArtifactEditorsCanShare('o', id, false);
       await api.transferArtifactOwnership('o', id, 'u-2');
       await api.setArtifactAccess('o', id, const ConversationPrincipal(provider: 'slack', scopeId: 'sc'), ArtifactGrantRole.viewer);
       final base = '/orgs/o/artifacts/$id';
@@ -234,7 +228,6 @@ void main() {
         ['PUT', '$base/access', null, {'principal': {'kind': 'identity', 'identity': 'user:u-2'}, 'role': 'editor'}],
         ['DELETE', '$base/access', {'key': 'identity:user:u-2'}, null],
         ['PUT', '$base/general-access', null, {'tier': 'organization', 'role': 'viewer', 'listed': true}],
-        ['PUT', '$base/editors-can-share', null, {'enabled': false}],
         ['POST', '$base/transfer', null, {'userId': 'u-2'}],
         ['PUT', '$base/access', null, {'principal': {'kind': 'conversation', 'provider': 'slack', 'scopeId': 'sc'}, 'role': 'viewer'}],
       ]);
@@ -248,7 +241,7 @@ void main() {
 
     test('an answer that is not an artifact is a bad response', () async {
       final api = _Api()..answer = {'nope': true};
-      expect(() => api.setArtifactEditorsCanShare('o', id, true), throwsA(isA<BadResponseException>()));
+      expect(() => api.transferArtifactOwnership('o', id, 'u-2'), throwsA(isA<BadResponseException>()));
     });
   });
 }

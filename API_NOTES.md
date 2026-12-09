@@ -404,10 +404,14 @@ no new server route.
   `<platform>:<workspace>:<uid>`, with `person`), `organization`, `conversation {provider, scopeId}` or `agentEditors
   {agentId, agentName}`. `permissions` adds `share`, `transferOwnership`, `setEditorsCanShare`, `delete`,
   `moderateLinks`. No channel name is sent for the conversation.
+- 2026-12-09 (owner decision): "Editors can change permissions and share" is gone. Only the owner (and organization
+  owners) change People with access and general access; an Editor's `permissions.share` is false. The CP keeps sending
+  `editorsCanShare` (always false) so older builds don't break; the app reads neither it nor `setEditorsCanShare`, and
+  no longer calls `PUT /editors-can-share`.
 - Writes under `/orgs/{org}/artifacts/{id}`: `PUT /access {principal, role}` (400 `ARTIFACT_ACCESS_PRINCIPAL_INVALID`
   with `details.reason`: owner, not-a-member, identity-shape, unknown-conversation, agent-editors-fixed), `DELETE
   /access?key=`, `PUT /general-access {tier, role, listed}` (link turns the public `latest` link on at its old address,
-  leaving it turns it off; 409 `ARTIFACT_NO_CONVERSATION`), `PUT /editors-can-share {enabled}`, `POST /transfer
+  leaving it turns it off; 409 `ARTIFACT_NO_CONVERSATION`), `POST /transfer
   {userId}` (409 `ARTIFACT_TRANSFER_TARGET_INVALID` or `ARTIFACT_CHANGED`; 403 `ARTIFACT_TRANSFER_FORBIDDEN`). Each
   answers `getArtifact`'s body, or 204 when the caller can no longer view it; 403 `ARTIFACT_SHARE_FORBIDDEN` to a
   viewer without the right, 404 to one who can't view.

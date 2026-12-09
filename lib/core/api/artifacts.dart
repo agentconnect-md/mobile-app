@@ -284,7 +284,7 @@ class ArtifactEdit {
   }
 }
 
-/// What the caller may do (artifacts.md §6.3); only some routes send it. The last five come with the sharing model
+/// What the caller may do (artifacts.md §6.3); only some routes send it. The last four come with the sharing model
 /// (agentconnect#4752) and are null from a CP before it.
 class ArtifactPermissions {
   const ArtifactPermissions({
@@ -294,7 +294,6 @@ class ArtifactPermissions {
     this.revokeShares = false,
     this.share,
     this.transferOwnership,
-    this.setEditorsCanShare,
     this.delete,
     this.moderateLinks,
   });
@@ -303,9 +302,6 @@ class ArtifactPermissions {
   /// Change People with access and general access.
   final bool? share;
   final bool? transferOwnership;
-
-  /// Switch "Editors can change permissions and share".
-  final bool? setEditorsCanShare;
   final bool? delete;
 
   /// Turn links off and reset them.
@@ -322,7 +318,6 @@ class ArtifactPermissions {
       revokeShares: m['revokeShares'] == true,
       share: opt('share'),
       transferOwnership: opt('transferOwnership'),
-      setEditorsCanShare: opt('setEditorsCanShare'),
       delete: opt('delete'),
       moderateLinks: opt('moderateLinks'),
     );
