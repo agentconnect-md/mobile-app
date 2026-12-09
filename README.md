@@ -81,7 +81,11 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   "In thread: …" line. A footer, or long press → Reply in thread, opens the thread full screen (older pages on demand,
   refreshed on live activity). A task-held thread writes through the task's continuation with `thread` (run settings
   and the task's approvals there too); an unowned thread writes to the coordinator on the conversation's chat. Older
-  daemons (409 `DAEMON_FEATURE_MISSING`) keep the flat view and task cards.
+  daemons (409 `DAEMON_FEATURE_MISSING`) keep the flat view and task cards. On a relay with
+  `webchat-thread-scope-v1`, Stop and the open probe name where they act (`cancel` / `attach` with `thread`: `null`
+  at the conversation's root, the root id in a thread), so Stop at the root leaves a task's turn in a thread running
+  and the reverse; a task's own continuation stays unscoped. A `prompt_suggestion` that names a thread shows only in
+  that thread's composer, never at the root. Without the feature both frames go out bare, as before.
 - **Share links**: long press on a message → Copy text / Share link to message (`/<org>/sessions/<id>#msg=<seq>`,
   stored messages only); the conversation header's Share shows the session link, who can open it (`visibility`)
   and Copy link. Console session links opened on iOS (universal links on the Test and Production console hosts, warm or cold start)

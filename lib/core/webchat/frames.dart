@@ -14,6 +14,11 @@ sealed class ChatFrame {
 const webchatThreadsFeature = 'webchat-threads-v1';
 const continuationThreadsFeature = 'continuation-threads-v1';
 
+/// Feature the relay announces in `ready` once it forwards `thread` on `attach`
+/// and `cancel`: a root id scopes them to that thread, `null` to the
+/// conversation's root. The relay itself sends them unscoped to an older daemon.
+const webchatThreadScopeFeature = 'webchat-thread-scope-v1';
+
 /// One agent of a conversation's roster (`ready.participants`).
 class Participant {
   const Participant(this.agentId, {this.primary = false});
@@ -38,8 +43,12 @@ class ReadyFrame extends ChatFrame {
 
 /// The runtime's predicted next prompt (`prompt_suggestion`); null clears it.
 class PromptSuggestionFrame extends ChatFrame {
-  const PromptSuggestionFrame(this.text);
+  const PromptSuggestionFrame(this.text, {this.thread});
   final String? text;
+
+  /// The thread (root `postId`) a coordinator's task predicts in; null for the
+  /// conversation's own composer.
+  final String? thread;
 }
 
 class AckFrame extends ChatFrame {
@@ -562,8 +571,9 @@ ChatFrame? decodeFrame(String raw) {
         thread: asStr(d['thread']),
       );
     case 'prompt_suggestion':
-      final t = asStr(asMap(m['suggestion'])['text']);
-      return PromptSuggestionFrame(t == null || t.trim().isEmpty ? null : t);
+      final sg = asMap(m['suggestion']);
+      final t = asStr(sg['text']);
+      return PromptSuggestionFrame(t == null || t.trim().isEmpty ? null : t, thread: asStr(sg['thread']));
     case 'error':
       return ErrorFrame(asStr(m['message']) ?? '');
     case 'refused':
