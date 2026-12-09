@@ -793,9 +793,10 @@ class ChatController extends ChangeNotifier {
         _turnId = null;
         _forget();
         _nextOwnTurn();
-      case PromptSuggestionFrame(:final text):
-        // A turn that predicts nothing clears the last one.
-        suggestion = text;
+      case PromptSuggestionFrame(:final text, thread: final t):
+        // A turn that predicts nothing clears the last one. A task's suggestion
+        // names its thread: only that thread's composer shows it.
+        if (_mine(t)) suggestion = text;
       case RefusedFrame(:final op, :final reason):
         if (op == 'fill_submit') {
           for (final i in items.reversed) {
@@ -1018,7 +1019,7 @@ class ChatController extends ChangeNotifier {
     final ids = roster.isEmpty ? [agentId] : [for (final p in roster) p.agentId];
     _attachWaiting = ids.length;
     for (final id in ids) {
-      _write(_encode({'type': 'attach', 'agentId': id}));
+      _write(_encode({'type': 'attach', 'agentId': id, ..._scope}));
     }
   }
 
@@ -1513,9 +1514,18 @@ class ChatController extends ChangeNotifier {
 
   final List<String> _pendingRun = [];
 
+  /// Stops the turn answering where this chat writes: at the conversation's
+  /// root, or in its thread, not a task's turn running beside it.
   void cancel() {
-    _write('{"type":"cancel"}');
+    _write(_encode({'type': 'cancel', ..._scope}));
   }
+
+  /// What `attach` and `cancel` name (`webchat-thread-scope-v1`): this chat's
+  /// thread, `null` at the root. A task's own continuation holds only its
+  /// turns, and a relay without the feature takes neither, so they stay
+  /// unscoped there.
+  Map<String, Object?> get _scope =>
+      !anyThread && (features?.contains(webchatThreadScopeFeature) ?? false) ? {'thread': thread} : const {};
 
   String _encode(Map<String, Object?> m) => _json(m);
 
