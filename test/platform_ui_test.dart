@@ -483,7 +483,22 @@ void main() {
     expect(find.text('Files'), findsNothing);
     const ws = WorkspaceRef(agentId: 'a1', agentName: 'deploy-bot', sessionId: 's1');
     final running = AgentTask.fromJson({'title': 'Build', 'state': 'open', 'sessionId': 't1'});
-    panel.publish(PanelWorkspace(ref: ws, tasks: [running]));
+    final now = DateTime.now();
+    final nextCheck = DateTime(now.year, now.month, now.day, 15).toUtc().toIso8601String();
+    // A waiting reminder and follow-up are both open.
+    final reminder = AgentTask.fromJson({
+      'title': 'Post the notes',
+      'state': 'open',
+      'kind': 'follow-up',
+      'followUp': {'id': 'f1', 'status': 'waiting', 'once': 'remind', 'nextCheck': nextCheck},
+    });
+    final followUp = AgentTask.fromJson({
+      'title': 'Check the build',
+      'state': 'open',
+      'kind': 'follow-up',
+      'followUp': {'id': 'f2', 'status': 'waiting', 'once': 'do', 'nextCheck': nextCheck},
+    });
+    panel.publish(PanelWorkspace(ref: ws, tasks: [running, reminder, followUp]));
     await tester.pump();
     await tester.pump();
     for (final label in ['Sessions', 'Files', 'Git', 'Tasks']) {
@@ -492,12 +507,16 @@ void main() {
     // Running tasks are counted on their tab.
     expect(find.bySemanticsLabel('Tasks, 1'), findsOneWidget);
     // A running thread counts too.
-    panel.publish(PanelWorkspace(ref: ws, tasks: [running], threads: [
+    panel.publish(PanelWorkspace(ref: ws, tasks: [running, reminder, followUp], threads: [
       ThreadSummary.fromJson({'rootId': 'r1', 'replies': 2, 'running': true}),
     ]));
     await tester.pump();
     await tester.pump();
     expect(find.bySemanticsLabel('Tasks, 2'), findsOneWidget);
+    await tester.tap(find.text('Tasks'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reminder · Posts 3:00\u202fPM'), findsOneWidget);
+    expect(find.text('Comes back 3:00\u202fPM'), findsOneWidget);
   });
 
   testWidgets('the Tasks list also lists the conversation\'s threads, which open by their root', (tester) async {

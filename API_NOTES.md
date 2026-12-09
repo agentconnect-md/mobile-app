@@ -163,6 +163,16 @@ All with existing endpoints / frames:
   (no task cards then). `openedForMessageId` matches a transcript message's `postId`, so the card goes under it.
   A task thread is the task's own session: its messages via `/sessions/{taskSessionId}/messages`, replies via
   that session's continuation token.
+- **Follow-ups and reminders in that list** (agentconnect#4588, #4590, #4622): a row with `kind: 'follow-up'`
+  carries `followUp {id?, status waiting|checking|paused|done|stopped, nextCheck, once?: do|remind,
+  gettingToKnow?, recentChecks[{at, …}], …}` and `parent {sessionId, …}`. One-off reminders (`once: 'remind'`)
+  appear in the task list. The console and app count a follow-up as running while its status is `checking`.
+  Waiting rows read "Reminder · Posts {time}", "Comes back {time}" or "Next check {time}" when a time is available.
+  Stop is offered when the row is `open`, `canStop` is true, and the row has a stop target.
+  With a child session, the app calls `subsessions/{sessionId}/stop`. Otherwise, it posts
+  `{parentSessionId: parent.sessionId}` to `/orgs/{org}/agents/{agentId}/assistant/follow-ups/{followUp.id}/stop`.
+  The server returns `{result: stopped|not_running}` and requires permission to continue the parent conversation.
+  A follow-up outside that conversation returns 404. Rows without `kind` read as before.
 - **Run settings**: the web chat socket takes `{type:'set_model', model}`, `{type:'set_effort', effort}`,
   `{type:'set_permission_mode', permissionMode}` (also `set_fast`), as the console does; the daemon confirms with
   `output.status {model, effort, permissionMode, models[], efforts[], permissionModes[]}`. Earlier builds parsed

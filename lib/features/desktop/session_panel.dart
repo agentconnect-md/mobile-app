@@ -32,6 +32,7 @@ class PanelWorkspace {
     required this.tasks,
     this.threads = const [],
     this.onOpenThread,
+    this.onFollowUpEnded,
     this.opensOn,
     this.pullRequest,
     this.pullRequestActions,
@@ -49,6 +50,7 @@ class PanelWorkspace {
   /// The conversation's threads, listed under Tasks (opened with [onOpenThread]).
   final List<ThreadSummary> threads;
   final void Function(String rootId)? onOpenThread;
+  final ValueChanged<AgentTask>? onFollowUpEnded;
 }
 
 /// The Mac's side panel beside a conversation, as the web console's session
@@ -412,6 +414,7 @@ class SessionSidePanel extends StatelessWidget {
                   tasks: now.tasks,
                   threads: now.threads,
                   onOpenThread: now.onOpenThread,
+                  onFollowUpEnded: now.onFollowUpEnded,
                 ),
               );
             },

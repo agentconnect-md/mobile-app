@@ -94,6 +94,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   bool _started = false;
   bool _threadOpened = false;
   List<AgentTask> _tasks = [];
+  int _taskRequest = 0;
 
   /// The session's detail: the conversation it is a task of.
   SessionInfo? _info;
@@ -475,6 +476,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         tasks: _tasks,
         threads: _threadList,
         onOpenThread: (root) => _openThread(root, AppScope.read(context).orgData?.agent(s.agentId)),
+        onFollowUpEnded: (task) => _followUpEnded(s.sessionId, task),
         pullRequest: _pr,
         pullRequestActions: _prActions,
         // As the console opens them: a coordinator on its tasks, a task's page on its files.
@@ -499,16 +501,37 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// Tasks this session started; none when the daemon can't say (409) or on errors.
   Future<void> _loadTasks() async {
     final app = AppScope.read(context);
+    final request = ++_taskRequest;
+    List<AgentTask> tasks;
     try {
-      final t = await app.client.tasks(app.current!.orgId, _session.agentId, _session.sessionId);
-      if (mounted) setState(() => _tasks = t.where((x) => x.visible).toList());
+      final rows = await app.client.tasks(app.current!.orgId, _session.agentId, _session.sessionId);
+      tasks = rows.where((row) => row.visible).toList();
     } catch (_) {
-      if (mounted && _tasks.isNotEmpty) setState(() => _tasks = []);
+      tasks = [];
     }
-    if (mounted) {
-      _publish();
-      _showRead();
-    }
+    if (!mounted || request != _taskRequest) return;
+    setState(() => _tasks = tasks);
+    _publish();
+    _showRead();
+  }
+
+  void _followUpEnded(String sessionId, AgentTask task) {
+    if (!mounted || _session.sessionId != sessionId) return;
+    final followUpId = task.followUp?.id;
+    final taskSessionId = task.sessionId;
+    setState(() {
+      _tasks = [
+        for (final row in _tasks)
+          if (row.followUp != null &&
+              ((followUpId != null && row.followUp!.id == followUpId) ||
+                  (taskSessionId != null && row.sessionId == taskSessionId)))
+            row.ended()
+          else
+            row,
+      ];
+    });
+    _publish();
+    _loadTasks();
   }
 
   void _openTask(AgentTask t, Agent? agent) =>
@@ -938,6 +961,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                 tasks: _tasks,
                 threads: _threadList,
                 onOpenThread: (root) => _openThread(root, agent),
+                onFollowUpEnded: (task) => _followUpEnded(s.sessionId, task),
                 pullRequest: _pr,
                 pullRequestActions: _prActions,
               ),
