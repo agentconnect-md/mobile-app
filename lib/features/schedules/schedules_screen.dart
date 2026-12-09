@@ -78,7 +78,8 @@ class SchedulesView extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(right: 16),
                   child: Center(
-                    child: Text(l.schedulesEnabledCount(schedules.where((s) => s.enabled).length),
+                    // An ended schedule is not counted, though it may still be on.
+                    child: Text(l.schedulesEnabledCount(schedules.where((s) => s.activeAt()).length),
                         style: mono(context, size: 13)),
                   ),
                 ),

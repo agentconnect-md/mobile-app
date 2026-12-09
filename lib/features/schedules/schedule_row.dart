@@ -9,12 +9,17 @@ import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import 'schedule_text.dart';
 
-/// What a schedule's expression and switch add up to, worked out once per build.
+/// What a schedule's expression, switch and end add up to, worked out once per build.
 class ScheduleReading {
   ScheduleReading(Schedule s, {DateTime? now})
       : expr = CronExpr.tryParse(s.expression),
-        enabled = s.enabled {
-    next = enabled ? expr?.next(s.timezone, after: now) : null;
+        enabled = s.enabled,
+        until = s.until,
+        ended = s.endedAt(now) {
+    final after = enabled && !ended ? expr?.next(s.timezone, after: now) : null;
+    // A run after the end never happens (the console's `cronNext(expr, tz, until)`;
+    // a run exactly at the end still does).
+    next = after != null && until != null && after.isAfter(until!) ? null : after;
     // The zone is named only when its clocks differ from this device's.
     zone = cronZoneMatchesDevice(s.timezone, at: now) ? null : s.timezone;
   }
@@ -22,14 +27,24 @@ class ScheduleReading {
   final CronExpr? expr;
   final bool enabled;
 
-  /// Null when paused, unreadable, or in a zone unknown to this build.
+  /// When it stops; null = never.
+  final DateTime? until;
+
+  /// Its end has passed: it no longer runs by itself, even when [enabled].
+  final bool ended;
+
+  /// Null when paused, ended, unreadable, in a zone unknown to this build, or
+  /// when no run comes before the end.
   late final DateTime? next;
   late final String? zone;
 
   bool get invalid => expr == null;
+
+  /// It will run by itself.
+  bool get active => enabled && !ended && !invalid;
 }
 
-/// enabled / paused / invalid.
+/// enabled / paused / ended / invalid.
 class SchedulePill extends StatelessWidget {
   const SchedulePill(this.reading, {super.key});
   final ScheduleReading reading;
@@ -38,6 +53,7 @@ class SchedulePill extends StatelessWidget {
     final l = AppLocalizations.of(context);
     final p = context.pal;
     if (reading.invalid) return Pill(l.scheduleInvalid, fg: p.error, bg: p.errorSoft);
+    if (reading.ended) return Pill(l.scheduleEnded, fg: p.secondary, bg: p.idleSoft);
     return reading.enabled
         ? Pill(l.scheduleEnabled, fg: p.online, bg: p.onlineSoft)
         : Pill(l.paused, fg: p.paused, bg: p.pausedSoft);
@@ -81,7 +97,7 @@ class ScheduleRow extends StatelessWidget {
             width: 36,
             height: 36,
             decoration: BoxDecoration(color: p.sunken, borderRadius: BorderRadius.circular(8)),
-            child: Icon(AppIcons.timerOutlined, size: 20, color: r.enabled && !r.invalid ? p.brandText : p.tertiary),
+            child: Icon(AppIcons.timerOutlined, size: 20, color: r.active ? p.brandText : p.tertiary),
           ),
           const SizedBox(width: 12),
           Expanded(

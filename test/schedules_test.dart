@@ -7,6 +7,7 @@ import 'package:agentconnect/core/auth/oauth_session.dart';
 import 'package:agentconnect/core/cron.dart';
 import 'package:agentconnect/core/org_data.dart';
 import 'package:agentconnect/features/schedules/schedule_detail_screen.dart';
+import 'package:agentconnect/features/schedules/schedule_row.dart';
 import 'package:agentconnect/features/schedules/schedule_text.dart';
 import 'package:agentconnect/features/schedules/schedules_screen.dart';
 import 'package:agentconnect/l10n/app_localizations.dart';
@@ -38,14 +39,21 @@ const cronsJson = '''
   "timezone":"UTC","targetPlatform":"slack","targetChannel":null,"targetIntegrationId":null,
   "trigger":"Sweep the queue.","enabled":true,"lastRunAt":null,"createdBy":null,
   "createdAt":"2026-09-12T08:00:00.000Z","lastModifiedBy":null,"lastModifiedAt":"2026-09-12T08:00:00.000Z",
-  "visibility":"org","sharedWith":[],"canEdit":true,"canManageSharing":true}
+  "visibility":"org","sharedWith":[],"canEdit":true,"canManageSharing":true},
+ {"id":"c-5","orgId":"org","agentId":"a1","name":"launch-countdown","schedule":"0 9 * * *",
+  "timezone":"UTC","targetPlatform":"slack","targetChannel":null,"targetIntegrationId":null,
+  "trigger":"Post the countdown.","enabled":true,"until":"2026-01-31T09:00:00.000Z",
+  "lastRunAt":"2026-01-31T09:00:02.000Z","createdBy":null,
+  "createdAt":"2026-01-02T08:00:00.000Z","lastModifiedBy":null,"lastModifiedAt":"2026-01-02T08:00:00.000Z",
+  "visibility":"org","sharedWith":[],"canEdit":true,"canManageSharing":true,"failing":null}
 ]''';
 
 const runsJson = '''
 [
  {"id":"r-3","startedAt":"2026-11-19T14:00:02.000Z","status":"running","durationMs":null,"sessionId":"s-3","reason":null},
  {"id":"r-2","startedAt":"2026-11-18T14:00:03.000Z","status":"success","durationMs":245000,"sessionId":"s-2","reason":null},
- {"id":"r-1","startedAt":"2026-11-17T14:00:01.000Z","status":"failed","durationMs":900,"sessionId":null,"reason":"daemon offline"}
+ {"id":"r-1","startedAt":"2026-11-17T14:00:01.000Z","status":"failed","durationMs":900,"sessionId":null,"reason":"daemon offline"},
+ {"id":"r-0","startedAt":"2026-11-16T14:00:00.000Z","status":"skipped","durationMs":null,"sessionId":null,"reason":"agent paused"}
 ]''';
 
 const agentsJson = [
@@ -86,10 +94,11 @@ class _NoTokens implements TokenProvider {
 
 /// Answers from the fixtures and records every request.
 class _FixtureClient extends ApiClient {
-  _FixtureClient({String crons = cronsJson, this.listError, this.runError, this.saveError})
+  _FixtureClient({String crons = cronsJson, this.runs = runsJson, this.listError, this.runError, this.saveError})
       : crons = (jsonDecode(crons) as List).cast<Map<String, dynamic>>(),
         super('https://api.example.test/v1', _NoTokens());
   final List<Map<String, dynamic>> crons;
+  final String runs;
   Object? listError;
   Object? runError;
   Object? saveError;
@@ -104,7 +113,7 @@ class _FixtureClient extends ApiClient {
       if (path == '/orgs/org/crons') return listError != null ? throw listError! : crons;
       if (path == '/orgs/org/agents') return agentsJson;
       if (path == '/orgs/org/integrations') return integrationsJson;
-      if (path.endsWith('/runs')) return jsonDecode(runsJson);
+      if (path.endsWith('/runs')) return jsonDecode(runs);
       if (path == '/orgs/org/sessions/s-2') {
         return {'sessionId': 's-2', 'agentId': 'a1', 'title': 'Deploy report', 'sessionKey': {'platform': 'cron'}};
       }
@@ -129,7 +138,7 @@ void main() {
 
   group('models', () {
     test('the list decodes', () {
-      expect(schedules.map((s) => s.id), ['c-1', 'c-2', 'c-3', 'c-4']);
+      expect(schedules.map((s) => s.id), ['c-1', 'c-2', 'c-3', 'c-4', 'c-5']);
       final s = schedules.first;
       expect(s.name, 'weekly-deploy-report');
       expect(s.agentId, 'a1');
@@ -146,6 +155,23 @@ void main() {
       expect(schedules[1].canEdit, isFalse);
       expect(schedules[3].agentId, isNull);
       expect(schedules[3].name, isNull);
+      // `until`: null = no end; an older server sends no key at all.
+      expect(s.until, isNull);
+      expect(schedules[4].until!.toUtc(), DateTime.utc(2026, 1, 31, 9));
+    });
+
+    test('a schedule past its end is ended, and no longer active', () {
+      final s = schedules[4];
+      expect(s.enabled, isTrue);
+      expect(s.endedAt(DateTime.utc(2026, 1, 31, 8, 59)), isFalse);
+      // Exactly at the end it may still run its last time.
+      expect(s.endedAt(DateTime.utc(2026, 1, 31, 9)), isFalse);
+      expect(s.endedAt(DateTime.utc(2026, 1, 31, 9, 0, 1)), isTrue);
+      expect(s.activeAt(DateTime.utc(2026, 1, 31, 8)), isTrue);
+      expect(s.activeAt(DateTime.utc(2026, 2, 1)), isFalse);
+      // No end: never ended.
+      expect(schedules.first.endedAt(DateTime.utc(2100)), isFalse);
+      expect(schedules.first.activeAt(DateTime.utc(2100)), isTrue);
     });
 
     test('one schedule decodes, and what the server leaves out has a default', () {
@@ -165,7 +191,7 @@ void main() {
     test('runs decode', () {
       final runs = ScheduleRun.listFromJson(jsonDecode(runsJson));
       expect(runs.map((r) => r.status),
-          [ScheduleRunStatus.running, ScheduleRunStatus.success, ScheduleRunStatus.failed]);
+          [ScheduleRunStatus.running, ScheduleRunStatus.success, ScheduleRunStatus.failed, ScheduleRunStatus.skipped]);
       expect(runs[0].durationMs, isNull);
       expect(runs[1].durationMs, 245000);
       expect(runs[1].sessionId, 's-2');
@@ -194,6 +220,8 @@ void main() {
           ['agentId', 'name', 'schedule', 'timezone', 'targetPlatform', 'trigger', 'enabled']);
       // Without an agent the server would refuse it.
       expect(schedules[3].updateBody(enabled: false), isNull);
+      // The end is never sent: a body without it keeps the stored one.
+      expect(schedules[4].updateBody(enabled: false)!.containsKey('until'), isFalse);
     });
 
     test('a channel is named by the integration that posts to it', () {
@@ -315,6 +343,35 @@ void main() {
       expect(next('30 2 * * *', 'America/New_York', DateTime.utc(2027, 3, 13, 12)), DateTime.utc(2027, 3, 15, 6, 30));
     });
 
+    test('an end cuts the next run off, and an ended schedule has none', () {
+      final s = Schedule.fromJson({
+        'id': 'x',
+        'schedule': '0 9 * * *',
+        'enabled': true,
+        'until': '2026-11-21T09:00:00.000Z',
+      })!;
+      // Before the end: the next run is shown, including one exactly at the end.
+      expect(ScheduleReading(s, now: thursday).next?.toUtc(), DateTime.utc(2026, 11, 20, 9));
+      final last = ScheduleReading(s, now: DateTime.utc(2026, 11, 20, 10));
+      expect(last.next?.toUtc(), DateTime.utc(2026, 11, 21, 9));
+      expect(last.ended, isFalse);
+      expect(last.active, isTrue);
+      // The end falls between two runs: the one after it is never shown.
+      final cut = Schedule.fromJson({'id': 'x', 'schedule': '0 9 * * *', 'enabled': true, 'until': '2026-11-21T08:00:00Z'})!;
+      final r = ScheduleReading(cut, now: DateTime.utc(2026, 11, 20, 10));
+      expect(r.next, isNull);
+      expect(r.ended, isFalse);
+      // Past the end: ended, with no next run, though still switched on.
+      final ended = ScheduleReading(s, now: DateTime.utc(2026, 11, 21, 9, 0, 1));
+      expect(ended.ended, isTrue);
+      expect(ended.enabled, isTrue);
+      expect(ended.active, isFalse);
+      expect(ended.next, isNull);
+      // No end: as before.
+      final open = Schedule.fromJson({'id': 'x', 'schedule': '0 9 * * *', 'enabled': true})!;
+      expect(ScheduleReading(open, now: DateTime.utc(2030)).next?.toUtc(), DateTime.utc(2030, 1, 1, 9));
+    });
+
     test('zones', () {
       expect(next('0 9 * * *', 'Asia/Calcutta', thursday), next('0 9 * * *', 'Asia/Kolkata', thursday));
       expect(next('0 9 * * *', 'Asia/Kolkata', thursday), DateTime.utc(2026, 11, 20, 3, 30));
@@ -394,6 +451,10 @@ void main() {
       expect(rich('No agent · */20 * * * *'), findsOneWidget);
       expect(find.text('enabled'), findsNWidgets(2));
       expect(find.textContaining('Next run '), findsNWidgets(2));
+      // Past its end: Ended, no next run, and not in the enabled count, though it is still on.
+      expect(find.text('launch-countdown'), findsOneWidget);
+      expect(find.text('ended'), findsOneWidget);
+      expect(find.textContaining('Last run '), findsOneWidget);
 
       await tester.tap(find.text('nightly-audit'));
       expect(opened?.id, 'c-2');
@@ -476,12 +537,17 @@ void main() {
       expect(find.text('You · Oct 1, 2026'), findsOneWidget);
       expect(find.text('Nov 2, 2026'), findsOneWidget);
 
-      expect(find.text('3 runs'), findsOneWidget);
+      expect(find.text('4 runs'), findsOneWidget);
       expect(find.text('Running'), findsOneWidget);
       expect(find.text('Success'), findsOneWidget);
       expect(find.text('Failed'), findsOneWidget);
+      expect(find.text('Skipped'), findsOneWidget);
       expect(find.text('4m 05s'), findsOneWidget);
       expect(rich('No session · daemon offline'), findsOneWidget);
+      expect(rich('Not run · agent paused'), findsOneWidget);
+      // No end: no Ends row.
+      expect(find.text('Ends'), findsNothing);
+      expect(find.text('Ended'), findsNothing);
       // Runs with a session open it; the one without does not.
       expect(find.bySemanticsLabel(RegExp('^Open session')), findsNWidgets(2));
       await tester.tap(find.text('Success'));
@@ -490,6 +556,26 @@ void main() {
       expect(opened, ['s-2']);
       expect(client.writes(), isEmpty);
       semantics.dispose();
+    });
+
+    testWidgets('runs are re-read while one is running, and a skipped run is finished', (tester) async {
+      int reads(_FixtureClient c) => c.calls.where((c) => c.$2.endsWith('/runs')).length;
+      final running = _FixtureClient();
+      await open(tester, client: running);
+      final before = reads(running);
+      await tester.pump(const Duration(seconds: 11));
+      expect(reads(running), before + 1);
+      // A fresh page, not the same one with new data.
+      await tester.pumpWidget(const SizedBox());
+
+      final skipped = _FixtureClient(runs: '''
+[{"id":"r-0","startedAt":"2026-11-16T14:00:00.000Z","status":"skipped","durationMs":null,"sessionId":null,"reason":null}]''');
+      await open(tester, client: skipped);
+      expect(find.text('Skipped'), findsOneWidget);
+      expect(find.text('Running'), findsNothing);
+      final once = reads(skipped);
+      await tester.pump(const Duration(seconds: 31));
+      expect(reads(skipped), once);
     });
 
     testWidgets('no switch and no Run now without write access', (tester) async {
@@ -573,6 +659,38 @@ void main() {
       expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNull);
       expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
       expect(find.textContaining('Its agent was deleted.'), findsOneWidget);
+    });
+
+    testWidgets('an ended schedule reads Ended, with no next run, and can be turned off', (tester) async {
+      final (client, data) = await open(tester, index: 4);
+      // The pill, and the end's own row with its date.
+      expect(find.text('ended'), findsOneWidget);
+      expect(find.text('enabled'), findsNothing);
+      expect(find.text('Ended'), findsOneWidget);
+      expect(find.textContaining('Jan 31'), findsWidgets);
+      expect(find.textContaining('Next run '), findsNothing);
+      expect(find.textContaining('Its end has passed'), findsOneWidget);
+      // Still on: turning it off is allowed, and sends no end.
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      final put = client.writes().single;
+      expect((put.$3 as Map).containsKey('until'), isFalse);
+      expect(data.schedule('c-5')!.enabled, isFalse);
+      expect(data.schedule('c-5')!.until, isNotNull);
+      // Once off, it is not offered to be turned back on.
+      expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNull);
+      expect(find.text('ended'), findsOneWidget);
+      expect(find.text('paused'), findsNothing);
+    });
+
+    testWidgets('an end still ahead is shown as Ends', (tester) async {
+      final soon = DateTime.now().toUtc().add(const Duration(days: 400));
+      final crons = (jsonDecode(cronsJson) as List).cast<Map<String, dynamic>>();
+      crons[0] = {...crons[0], 'until': soon.toIso8601String()};
+      await open(tester, client: _FixtureClient(crons: jsonEncode(crons)));
+      expect(find.text('Ends'), findsOneWidget);
+      expect(find.text('enabled'), findsOneWidget);
+      expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNotNull);
     });
 
     testWidgets('an invalid expression is called out', (tester) async {

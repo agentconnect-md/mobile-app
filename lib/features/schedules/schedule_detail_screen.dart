@@ -240,13 +240,17 @@ class _ScheduleDetailViewState extends State<ScheduleDetailView> {
         final canAct = widget.canWrite && s.canEdit;
         final orphan = s.agentId == null;
         final next = r.next;
+        final until = r.until;
         final nextText = next != null
             ? nextRunText(l, next)
             : r.invalid
                 ? l.scheduleInvalid
-                : s.enabled
+                : s.enabled || r.ended
                     ? '—'
                     : l.paused;
+        // An ended schedule that is off is not offered to be turned on: the
+        // server would accept it, and it would still never run.
+        final cannotEnable = r.ended && !s.enabled;
         final channel = s.targetChannel;
         final runs = _runs;
         return Scaffold(
@@ -275,7 +279,7 @@ class _ScheduleDetailViewState extends State<ScheduleDetailView> {
                     height: 48,
                     decoration: BoxDecoration(color: p.sunken, borderRadius: BorderRadius.circular(10)),
                     child: Icon(AppIcons.timerOutlined,
-                        size: 26, color: r.enabled && !r.invalid ? p.brandText : p.tertiary),
+                        size: 26, color: r.active ? p.brandText : p.tertiary),
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -310,17 +314,21 @@ class _ScheduleDetailViewState extends State<ScheduleDetailView> {
                             Text(
                               orphan
                                   ? l.scheduleOrphanNote
-                                  : next != null
-                                      ? l.scheduleNext(nextRunText(l, next))
-                                      : lastRunText(l, s),
-                              style: orphan ? TextStyle(fontSize: 13, color: p.secondary) : mono(context, size: 12),
+                                  : r.ended
+                                      ? l.scheduleEndedNote
+                                      : next != null
+                                          ? l.scheduleNext(nextRunText(l, next))
+                                          : lastRunText(l, s),
+                              style: orphan || r.ended
+                                  ? TextStyle(fontSize: 13, color: p.secondary)
+                                  : mono(context, size: 12),
                             ),
                           ]),
                         ),
                         const SizedBox(width: 8),
                         Switch.adaptive(
                           value: s.enabled,
-                          onChanged: _busy || orphan ? null : (on) => _setEnabled(s, on),
+                          onChanged: _busy || orphan || cannotEnable ? null : (on) => _setEnabled(s, on),
                         ),
                       ]),
                     ),
@@ -338,6 +346,7 @@ class _ScheduleDetailViewState extends State<ScheduleDetailView> {
                   _Field(l.scheduleFieldCron, s.expression, monoValue: true),
                   _Field(l.scheduleFieldZone, s.timezone),
                   _Field(l.scheduleNextRun, nextText),
+                  if (until != null) _Field(r.ended ? l.scheduleFieldEnded : l.scheduleFieldEnds, runStartText(l, until)),
                   _Field(l.scheduleLastRun, s.lastRunAt == null ? l.scheduleNeverRan : runStartText(l, s.lastRunAt)),
                   _Field(
                     l.scheduleFieldPostTo,
@@ -482,6 +491,7 @@ class _RunRow extends StatelessWidget {
       ScheduleRunStatus.running => (p.paused, l.scheduleRunRunning),
       ScheduleRunStatus.success => (p.online, l.scheduleRunSuccess),
       ScheduleRunStatus.failed => (p.error, l.scheduleRunFailed),
+      ScheduleRunStatus.skipped => (p.tertiary, l.scheduleRunSkipped),
     };
     final title = sessionTitle?.trim();
     final row = Padding(
@@ -509,7 +519,7 @@ class _RunRow extends StatelessWidget {
             Text.rich(
               TextSpan(children: [
                 run.sessionId == null
-                    ? TextSpan(text: l.scheduleNoSession)
+                    ? TextSpan(text: run.status == ScheduleRunStatus.skipped ? l.scheduleRunNotRun : l.scheduleNoSession)
                     : TextSpan(
                         text: title == null || title.isEmpty ? l.scheduleOpenSession : title,
                         style: TextStyle(color: onOpen == null ? null : p.brandText, fontWeight: FontWeight.w500)),
