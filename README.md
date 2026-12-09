@@ -268,18 +268,21 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
 - **Share panel** (artifacts.md §6.4, §8.3; agentconnect#4747 phase 4): on a CP with the sharing model (`getArtifact`
   sends `sharing`), Share opens the panel the console's Share dialog has (#4756), a bottom sheet on a phone and a
   dialog on the Mac: Add people or groups (a search over the organization's members from `GET /members`, the
-  organization, the conversation it was made in, or a typed `platform:workspace:user` that takes effect once
-  linked, with Viewer or Editor), People with access (the owner, or organization owners when it has none; each entry's
-  role opens Viewer / Editor / Transfer ownership / Remove, the last two confirmed), General access (Restricted,
-  Anyone in the <platform> conversation where there is one, Everyone in <org> with "Listed on the Artifacts page",
-  Anyone with the link; the last three with a role), "Editors can change permissions and share" (the owner's), Copy
-  link (the console address, or the public `/share/` address under Anyone with the link) with the system share sheet,
-  and the fixed-revision links listed apart (copy, members / anyone, reset, turn off; a link to the shown revision can
-  be made; open when an older revision shows). Narrowing general access confirms who loses access; Anyone with the
-  link shows both notices first. Without `permissions.share`, or with a view-only sign-in, it is read-only, and it
-  is offered to anyone who can view the artifact. A write the CP answers with 204 (the person can no longer view it)
-  closes the panel and the viewer. The private / organization switch is gone on that model; against an older CP the
-  sheet below and the switch stay. The CP names no channel for the conversation tier, only its platform. Code:
+  organization, the conversation it was made in, or a typed `platform:workspace:user` that takes effect once linked,
+  with Viewer or Editor), People with access (the owner, or organization owners when it has none; each entry's role
+  opens Viewer / Editor / Transfer ownership / Remove, the last two confirmed), General access (Restricted, Anyone in
+  the <platform> conversation where there is one, Everyone in <org>, Anyone with the link; the last three with a
+  role), Copy link (the console address, or the public `/share/` address under Anyone with the link) with the system
+  share sheet, and the fixed-revision links listed apart (copy, members / anyone, reset, turn off; a link to the shown
+  revision can be made; open when an older revision shows). Narrowing general access confirms who loses access; Anyone
+  with the link shows both notices first. Without `permissions.share`, or with a view-only sign-in, it is read-only
+  ("Only the owner can change who has access."), and it is offered to anyone who can view the artifact. Only the owner
+  (and organization owners) change who has access; an Editor sees it read-only, and there is no "Editors can change
+  permissions and share" switch (removed 2026-12-09; `sharing.editorsCanShare` is not read). Nor is there a "Listed on
+  the Artifacts page" switch (removed the same day): whoever has access finds it under Artifacts, and every general
+  access write sends `listed: true`. A write the CP answers with 204 (the person can no longer view it) closes the
+  panel and the viewer. The private / organization switch is gone on that model; against an older CP the sheet below
+  and the switch stay. The CP names no channel for the conversation tier, only its platform. Code:
   `lib/core/api/artifact_sharing.dart`, `lib/features/artifacts/artifact_share_panel.dart`.
 - **Sharing artifacts** (`mobile-artifacts.md` §5.1, phase 2; artifacts.md §6.3, §8.3): the viewer's More and a card's
   long press offer **Share** with write access (a view-only sign-in gets none, and More says why with the app's

@@ -17,7 +17,7 @@ import 'artifacts_test.dart' show artifactJson, id;
 
 // The share panel on the sharing model (agentconnect#4747 phase 4), against the console's dialog (#4756).
 
-/// The artifact routes plus sharing: `getArtifact` from [artifact], the links, the members, and the five writes,
+/// The artifact routes plus sharing: `getArtifact` from [artifact], the links, the members, and the four writes,
 /// each answered from [answers] in turn (null: 204), else the artifact as it is.
 class _PanelApi extends FakeArtifactApi {
   Map<String, Object?> current = sharedArtifactJson();
@@ -48,7 +48,7 @@ class _PanelApi extends FakeArtifactApi {
     }
     if (path == '$base/shares' && method == 'GET') return {'shares': shares};
     if (path == base && method == 'GET') return current;
-    if (method != 'GET' && const ['access', 'general-access', 'editors-can-share', 'transfer'].any((r) => path == '$base/$r')) {
+    if (method != 'GET' && const ['access', 'general-access', 'transfer'].any((r) => path == '$base/$r')) {
       if (answers.isNotEmpty) {
         final next = answers.removeAt(0);
         if (next is ApiException) throw next;
@@ -117,7 +117,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('the owner sees the list, general access, the switch and Copy link with the console address', (tester) async {
+  testWidgets('the owner sees the list, general access and Copy link with the console address', (tester) async {
     await panel(tester, fields: sharingFields(entries: [memberEntry('u-2', 'Ben', role: 'editor')]));
     expect(find.byType(ArtifactSharePanel), findsOneWidget);
     expect(find.text('Share “Q4 sales dashboard”'), findsOneWidget);
@@ -128,7 +128,6 @@ void main() {
     expect(find.text('Editor'), findsOneWidget);
     expect(find.text('Restricted'), findsOneWidget);
     expect(find.text('Only people with access can open it.'), findsOneWidget);
-    expect(find.text('Editors can change permissions and share'), findsOneWidget);
     // No private / organization switch anywhere.
     expect(find.text('Org members'), findsNothing);
     await scrollTo(tester, find.text('Copy link'));
@@ -140,16 +139,14 @@ void main() {
   testWidgets('without permissions.share it is read-only', (tester) async {
     final (api, _) = await panel(tester,
         fields: sharingFields(
-            role: 'viewer', share: false, transfer: false, setEditorsCanShare: false, delete: false,
+            role: 'viewer', share: false, transfer: false, delete: false,
             tier: 'organization', tierRole: 'viewer', listed: true, entries: [memberEntry('u-2', 'Ben')]));
-    expect(find.text('Only the owner, and editors the owner allows, can change who has access.'), findsOneWidget);
+    expect(find.text('Only the owner can change who has access.'), findsOneWidget);
     expect(find.text('Add people or groups'), findsNothing);
     expect(find.text('Dana'), findsOneWidget);
     expect(find.text('Everyone in Org'), findsOneWidget);
     expect(find.text('Viewer'), findsNWidgets(2));
     expect(find.byTooltip('Role for Ben'), findsNothing);
-    expect(find.text('Listed on the Artifacts page'), findsNothing);
-    expect(find.text('Editors can change permissions and share'), findsNothing);
     await tester.tap(find.text('Everyone in Org'));
     await tester.pumpAndSettle();
     expect(find.text('Restricted'), findsNothing, reason: 'the tier menu does not open');
@@ -256,7 +253,6 @@ void main() {
 
   testWidgets('narrowing general access says who loses access; Cancel changes nothing', (tester) async {
     final (api, _) = await panel(tester, fields: sharingFields(tier: 'organization', listed: true));
-    expect(find.text('Listed on the Artifacts page'), findsOneWidget);
     await tester.tap(find.text('Everyone in Org'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Restricted'));
@@ -273,7 +269,7 @@ void main() {
     api.answers.add(_shared(sharingFields()));
     await tester.tap(find.text('Change access'));
     await tester.pumpAndSettle();
-    expect(api.writes.single, ['PUT', '/orgs/org/artifacts/$id/general-access', null, {'tier': 'restricted', 'role': 'viewer', 'listed': false}]);
+    expect(api.writes.single, ['PUT', '/orgs/org/artifacts/$id/general-access', null, {'tier': 'restricted', 'role': 'viewer', 'listed': true}]);
     expect(find.text('Only people with access can open it.'), findsOneWidget);
   });
 
@@ -292,7 +288,7 @@ void main() {
     api.shares = [shareJson('lt', audience: 'public')];
     await tester.tap(find.text('Share with anyone'));
     await tester.pumpAndSettle();
-    expect(api.writes.single[3], {'tier': 'link', 'role': 'viewer', 'listed': false});
+    expect(api.writes.single[3], {'tier': 'link', 'role': 'viewer', 'listed': true});
     // The links are read again: the latest link is now on.
     expect(api.calls.where((c) => c[0] == 'GET' && c[1] == '/orgs/org/artifacts/$id/shares'), hasLength(2));
     await scrollTo(tester, find.text('Copy link'));
@@ -308,22 +304,42 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Editor').last);
     await tester.pumpAndSettle();
-    expect(api.writes.single[3], {'tier': 'conversation', 'role': 'editor', 'listed': false});
+    expect(api.writes.single[3], {'tier': 'conversation', 'role': 'editor', 'listed': true});
   });
 
-  testWidgets("only the owner switches editors' sharing", (tester) async {
-    final (api, _) = await panel(tester, fields: sharingFields(role: 'editor', setEditorsCanShare: false));
-    expect(find.text('Only the owner can change this.'), findsOneWidget);
-    await tester.tap(find.text('Editors can change permissions and share'));
+  testWidgets('Everyone in the organization has no Listed switch, and its role write re-lists it', (tester) async {
+    final (api, _) = await panel(tester, fields: sharingFields(tier: 'organization', listed: false));
+    expect(find.text('Everyone in Org'), findsOneWidget);
+    expect(find.text('Listed on the Artifacts page'), findsNothing);
+    expect(find.byType(Switch), findsNothing);
+    await tester.tap(find.byTooltip('Role for general access'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Editor').last);
+    await tester.pumpAndSettle();
+    expect(api.writes.single, ['PUT', '/orgs/org/artifacts/$id/general-access', null, {'tier': 'organization', 'role': 'editor', 'listed': true}]);
+  });
+
+  testWidgets('an editor sees it read-only, even where an older CP still says editors can share', (tester) async {
+    final (api, _) = await panel(tester,
+        fields: sharingFields(
+            role: 'editor', share: false, transfer: false, delete: false, editorsCanShare: true,
+            entries: [memberEntry('me', 'Me', role: 'editor'), memberEntry('u-2', 'Ben')]));
+    expect(find.text('Only the owner can change who has access.'), findsOneWidget);
+    expect(find.text('Add people or groups'), findsNothing);
+    expect(find.byTooltip('Role for Me (you)'), findsNothing);
+    expect(find.byTooltip('Role for Ben'), findsNothing);
+    expect(find.text('Editors can change permissions and share'), findsNothing);
+    await tester.tap(find.text('Restricted'));
+    await tester.pumpAndSettle();
+    expect(find.text('Everyone in Org'), findsNothing, reason: 'the tier menu does not open');
     expect(api.writes, isEmpty);
   });
 
-  testWidgets('the owner turns editors sharing off', (tester) async {
-    final (api, _) = await panel(tester);
-    await tester.tap(find.text('Editors can change permissions and share'));
-    await tester.pumpAndSettle();
-    expect(api.writes.single, ['PUT', '/orgs/org/artifacts/$id/editors-can-share', null, {'enabled': false}]);
+  testWidgets('the owner has no editors-can-share switch', (tester) async {
+    await panel(tester);
+    expect(find.text('Add people or groups'), findsOneWidget);
+    expect(find.text('Editors can change permissions and share'), findsNothing);
+    expect(find.text('Only the owner can change this.'), findsNothing);
   });
 
   testWidgets('a write answered 204 closes the panel and says the person lost access', (tester) async {

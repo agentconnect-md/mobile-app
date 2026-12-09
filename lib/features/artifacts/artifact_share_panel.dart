@@ -22,9 +22,9 @@ import '../../ui/widgets.dart';
 import 'artifact_open.dart' show artifactPage;
 
 // The share panel on the sharing model (artifacts.md §6.4, §8.3; agentconnect#4747 phase 4): People with access with
-// role menus, general access and its role, "Editors can change permissions and share", Copy link, and the links fixed
-// to a revision, listed apart. It matches the console's Share dialog (agentconnect#4756). Read-only without
-// `permissions.share` (or with a view-only sign-in). A write the CP answers with 204 means the person can no longer
+// role menus, general access and its role, Copy link, and the links fixed to a revision, listed apart. It matches the
+// console's Share dialog (agentconnect#4756). Read-only without `permissions.share` (or with a view-only sign-in): only
+// the owner (and organization owners) change who has access, never an editor. A write the CP answers with 204 means the person can no longer
 // view the artifact: the panel closes and says so to its caller.
 
 /// The share panel for [artifact], which carries `sharing`; true once the person can no longer view it.
@@ -60,7 +60,7 @@ class ArtifactSharePanel extends StatefulWidget {
   State<ArtifactSharePanel> createState() => _ArtifactSharePanelState();
 }
 
-enum _Where { people, access, settings }
+enum _Where { people, access }
 
 class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
   late Artifact _a = widget.artifact;
@@ -620,33 +620,8 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
                           onPressed: canShare && _busy == null ? _tierRoleMenu : null,
                         ),
             ),
-            if (general.tier == GeneralAccessTier.organization && canShare)
-              SwitchListTile.adaptive(
-                value: general.listed,
-                title: Text(l.sharePanelListed, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-                subtitle: Text(l.sharePanelListedHint, style: TextStyle(fontSize: 12.5, color: p.secondary)),
-                onChanged: _busy != null
-                    ? null
-                    : (v) => _run(_Where.access, 'general', () => _client.setArtifactGeneralAccess(_org, _a.id, general.copyWith(listed: v))),
-              ),
           ]),
           if (_error?.where == _Where.access) _errorText(_error!.message),
-          if (canShare) ...[
-            const SizedBox(height: 24),
-            GroupCard(children: [
-              SwitchListTile.adaptive(
-                value: s.editorsCanShare,
-                title: Text(l.sharePanelEditorsCanShare, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-                subtitle: (_a.permissions?.setEditorsCanShare ?? false)
-                    ? null
-                    : Text(l.sharePanelEditorsCanShareOwner, style: TextStyle(fontSize: 12.5, color: p.secondary)),
-                onChanged: !(_a.permissions?.setEditorsCanShare ?? false) || _busy != null
-                    ? null
-                    : (v) => _run(_Where.settings, 'editors', () => _client.setArtifactEditorsCanShare(_org, _a.id, v)),
-              ),
-            ]),
-            if (_error?.where == _Where.settings) _errorText(_error!.message),
-          ],
           const SizedBox(height: 24),
           _fixedLinks(l, canShare),
           if (_listFailed) _errorText(l.shareListFailed),

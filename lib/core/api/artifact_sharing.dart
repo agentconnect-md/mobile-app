@@ -132,29 +132,27 @@ class ArtifactAccessEntry {
   }
 }
 
-/// General access: its tier, the role the last three give, and whether the organization tier is listed on the
-/// Artifacts page.
+/// General access: its tier and the role the last three give. There is no "listed" setting any more: whoever has
+/// access finds the artifact under Artifacts, so the CP's `generalAccess.listed` is not read.
 class GeneralAccess {
-  const GeneralAccess({required this.tier, this.role = ArtifactGrantRole.viewer, this.listed = false});
+  const GeneralAccess({required this.tier, this.role = ArtifactGrantRole.viewer});
   final GeneralAccessTier tier;
 
   /// Meaningless for [GeneralAccessTier.restricted].
   final ArtifactGrantRole role;
-  final bool listed;
 
-  GeneralAccess copyWith({ArtifactGrantRole? role, bool? listed}) =>
-      GeneralAccess(tier: tier, role: role ?? this.role, listed: listed ?? this.listed);
+  GeneralAccess copyWith({ArtifactGrantRole? role}) => GeneralAccess(tier: tier, role: role ?? this.role);
 
-  /// `PUT /general-access`'s body.
-  Map<String, Object> toJson() => {'tier': tier.name, 'role': role.name, 'listed': listed};
+  /// `PUT /general-access`'s body. `listed` is always true: the CP still takes it, defaults it to false when it is
+  /// left out, and keeps it on the organization tier only, so nothing this app writes becomes unlisted.
+  Map<String, Object> toJson() => {'tier': tier.name, 'role': role.name, 'listed': true};
 
   @override
-  bool operator ==(Object other) =>
-      other is GeneralAccess && other.tier == tier && other.role == role && other.listed == listed;
+  bool operator ==(Object other) => other is GeneralAccess && other.tier == tier && other.role == role;
   @override
-  int get hashCode => Object.hash(tier, role, listed);
+  int get hashCode => Object.hash(tier, role);
   @override
-  String toString() => 'GeneralAccess(${tier.name}, ${role.name}, listed: $listed)';
+  String toString() => 'GeneralAccess(${tier.name}, ${role.name})';
 }
 
 /// The conversation "Anyone in the conversation" refers to, recorded at creation. The CP names no channel, only the
@@ -167,12 +165,12 @@ class ArtifactConversation {
   ConversationPrincipal get principal => ConversationPrincipal(provider: provider, scopeId: scopeId);
 }
 
-/// `getArtifact`'s `sharing`: absent from a CP before the sharing model.
+/// `getArtifact`'s `sharing`: absent from a CP before the sharing model. Its `editorsCanShare` is not read: editors
+/// never change who has access (the CP keeps sending it, always off, for older builds).
 class ArtifactSharing {
   const ArtifactSharing({
     this.owner,
     required this.generalAccess,
-    this.editorsCanShare = true,
     this.conversation,
     this.entries = const [],
   });
@@ -180,7 +178,6 @@ class ArtifactSharing {
   /// Null when organization owners manage the artifact; `userId` null for an owner known only by a chat identity.
   final ArtifactSharePerson? owner;
   final GeneralAccess generalAccess;
-  final bool editorsCanShare;
   final ArtifactConversation? conversation;
   final List<ArtifactAccessEntry> entries;
 
@@ -195,8 +192,7 @@ class ArtifactSharing {
     final scopeId = asStr(c['scopeId']);
     return ArtifactSharing(
       owner: m['owner'] is Map ? ArtifactSharePerson.fromJson(m['owner']) : null,
-      generalAccess: GeneralAccess(tier: tier, role: _role(g['role']), listed: g['listed'] == true),
-      editorsCanShare: m['editorsCanShare'] != false,
+      generalAccess: GeneralAccess(tier: tier, role: _role(g['role'])),
       conversation: provider != null && scopeId != null ? ArtifactConversation(provider: provider, scopeId: scopeId) : null,
       entries: asList(m['entries']).map(ArtifactAccessEntry.fromJson).whereType<ArtifactAccessEntry>().toList(),
     );
@@ -217,16 +213,13 @@ class ArtifactSharing {
 /// Whether moving general access from [from] to [to] takes it away from someone, which is confirmed first.
 bool narrowsAccess(GeneralAccessTier from, GeneralAccessTier to) => to.index < from.index;
 
-/// The general access a tier picked from the menu sets: the role carries over between the wider tiers, and the
-/// organization tier starts listed (the console's `pickTier`).
+/// The general access a tier picked from the menu sets: the role carries over between the wider tiers (the console's
+/// `pickTier`).
 GeneralAccess nextGeneralAccess(GeneralAccess current, GeneralAccessTier tier) => GeneralAccess(
       tier: tier,
       role: tier == GeneralAccessTier.restricted || current.tier == GeneralAccessTier.restricted
           ? ArtifactGrantRole.viewer
           : current.role,
-      listed: tier == GeneralAccessTier.organization
-          ? (current.tier == GeneralAccessTier.organization ? current.listed : true)
-          : false,
     );
 
 /// Who loses access when general access narrows from [from] to [to].

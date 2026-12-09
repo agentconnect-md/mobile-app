@@ -861,9 +861,6 @@ class ApiClient {
   Future<Artifact?> setArtifactGeneralAccess(String org, String artifactId, GeneralAccess access) async =>
       _sharingAnswer(await request('PUT', '${_artifact(org, artifactId)}/general-access', body: access.toJson()));
 
-  /// Switches "Editors can change permissions and share" (`setArtifactEditorsCanShare`); the owner only.
-  Future<Artifact?> setArtifactEditorsCanShare(String org, String artifactId, bool enabled) async =>
-      _sharingAnswer(await request('PUT', '${_artifact(org, artifactId)}/editors-can-share', body: {'enabled': enabled}));
 
   /// Makes [userId], a member already on the list, the owner (`transferArtifactOwnership`). 403
   /// `ARTIFACT_TRANSFER_FORBIDDEN`, 409 `ARTIFACT_TRANSFER_TARGET_INVALID` or `ARTIFACT_CHANGED`.
