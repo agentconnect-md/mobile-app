@@ -1198,11 +1198,18 @@ class UploadGrant {
   }
 }
 
-/// Who can see a session (`private`, `org`, `editors`, `external`), from the
-/// session detail or the answer to a change.
+/// Who can see a session (`private`, `org`, `editors`, `external`, `schedule`),
+/// from the session detail or the answer to a change.
 class SessionAccess {
   const SessionAccess(
-      {this.visibility, this.pending = false, this.canChange = false, this.externalProvider, this.settled = true});
+      {this.visibility,
+      this.pending = false,
+      this.canChange = false,
+      this.externalProvider,
+      this.settled = true,
+      this.sharedWith,
+      this.ownerUserId,
+      this.scheduleAudience});
 
   /// Null on a server that predates session visibility (read as `org`).
   final String? visibility;
@@ -1219,16 +1226,37 @@ class SessionAccess {
   /// The platform's members were checked (otherwise the session stays hidden).
   final bool settled;
 
-  String get effective => visibility ?? 'org';
+  /// The members a private session is shared with beside its owner (never the owner); null from a server that
+  /// predates sharing. The server keeps the list while the session is `org`, and it applies again once private.
+  final List<String>? sharedWith;
+
+  /// The member who owns the session, when its owner is a console member.
+  final String? ownerUserId;
+
+  /// Who a `schedule` session's schedule shows it to: `everyone`, `selected` or `owners`.
+  final String? scheduleAudience;
+
+  /// The audience that holds; a schedule set to everyone reads as `org`, as in the console.
+  String get effective {
+    if (visibility == 'schedule' && scheduleAudience == 'everyone') return 'org';
+    return visibility ?? 'org';
+  }
+
+  /// Members beside the owner can see it while it is private.
+  bool get sharedWithMembers => sharedWith?.isNotEmpty ?? false;
 
   factory SessionAccess.fromJson(dynamic j) {
     final m = asMap(j);
+    final shared = m['sharedWith'];
     return SessionAccess(
       visibility: asStr(m['visibility']),
       pending: (asStr(m['visibilityState']) ?? asStr(m['state'])) == 'pending',
       canChange: m['canChangeVisibility'] == true,
       externalProvider: asStr(m['externalProvider']),
       settled: asStr(m['externalResolution']) == 'settled',
+      sharedWith: shared is List ? [for (final id in shared) if (id is String && id.isNotEmpty) id] : null,
+      ownerUserId: asStr(m['ownerUserId']),
+      scheduleAudience: asStr(m['scheduleAudience']),
     );
   }
 
@@ -1237,7 +1265,10 @@ class SessionAccess {
       pending: answer.pending,
       canChange: canChange,
       externalProvider: externalProvider,
-      settled: settled);
+      settled: settled,
+      sharedWith: answer.sharedWith ?? sharedWith,
+      ownerUserId: ownerUserId,
+      scheduleAudience: scheduleAudience);
 }
 
 /// What a session's detail adds to its list row: who can see it, and the
