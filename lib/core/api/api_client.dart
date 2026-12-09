@@ -10,6 +10,7 @@ export '../auth/http_fetch.dart' show NetworkException;
 import '../push/push.dart';
 import '../webchat/attachments.dart';
 import 'approvals.dart';
+import 'artifact_folders.dart';
 import 'artifact_shares.dart';
 import 'artifact_sharing.dart';
 import 'artifacts.dart';
@@ -866,6 +867,14 @@ class ApiClient {
   /// `ARTIFACT_TRANSFER_FORBIDDEN`, 409 `ARTIFACT_TRANSFER_TARGET_INVALID` or `ARTIFACT_CHANGED`.
   Future<Artifact?> transferArtifactOwnership(String org, String artifactId, String userId) async =>
       _sharingAnswer(await request('POST', '${_artifact(org, artifactId)}/transfer', body: {'userId': userId}));
+
+  /// A folder's sharing and the folders above it the caller can view (`getArtifactFolder`), which the share panel
+  /// reads for what a folder gives an artifact. 404 when the caller can't view it; 404 or 409 from a CP without folders.
+  Future<ArtifactFolder> artifactFolder(String org, String folderId) async {
+    final f = ArtifactFolder.fromJson(await request('GET', '/orgs/$org/artifact-folders/${Uri.encodeComponent(folderId)}'));
+    if (f == null) throw BadResponseException();
+    return f;
+  }
 
   String _shares(String org, String artifactId) => '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}/shares';
 

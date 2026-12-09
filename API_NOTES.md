@@ -419,3 +419,19 @@ no new server route.
   {userId}` (409 `ARTIFACT_TRANSFER_TARGET_INVALID` or `ARTIFACT_CHANGED`; 403 `ARTIFACT_TRANSFER_FORBIDDEN`). Each
   answers `getArtifact`'s body, or 204 when the caller can no longer view it; 403 `ARTIFACT_SHARE_FORBIDDEN` to a
   viewer without the right, 404 to one who can't view.
+
+## Artifact folders in the share panel (2026-12-09; agentconnect#4769, #4770, #4772, from the CP and console source, not yet run live)
+- `getArtifact` and list rows carry `folder: {id, name}|null`: the nearest folder above the artifact, and only when the
+  caller can view it (`visibleFoldersAbove(...)[0]`); absent from a CP before folders. `permissions.move` is new too;
+  the app doesn't read it (no folder writes or moves in the app, `artifacts.md` §15).
+- `GET /orgs/{org}/artifact-folders/{folderId}` → `{id, name, path: [{id, name}], owner, viewerIsOwner, role, sharing,
+  createdAt, updatedAt, permissions}`; `sharing` is shaped as an artifact's, `path` the folders above it the caller can
+  view, top first (stopping below the first one they can't). 404 when the caller has no role on it, 409
+  `ARTIFACTS_NOT_ENABLED`.
+- An artifact's `sharing` covers only the artifact. What its folders give it (rule 9) is not in the read: the console
+  reads the folder and each folder of its `path`, nearest first, and works it out (`inheritedFrom`, `shareRows`,
+  `lowersInherited`, `generalAccessHeldByFolder` in `lib/artifact-share.ts`); the app does the same
+  (`lib/core/api/artifact_folders.dart`). A folder's owner counts as an Editor (rule 10). Any failed folder read leaves
+  nothing inherited, so the panel reads as it does outside a folder.
+- Lowering an artifact's own entry or general access below what a folder gives changes no one's access (an item can
+  grant more than its folder, never less). The panel, like the console, doesn't send it and says "This access comes from <folder>. Change it on the folder."
