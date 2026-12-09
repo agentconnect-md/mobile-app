@@ -202,12 +202,21 @@ All with existing endpoints / frames:
 ## Schedules (2026-11-19; read from the server source, not yet run live)
 From `packages/control-plane/src/http/routes/crons.ts` and the console's `lib/api.ts` / `lib/cron.ts`:
 - `GET /orgs/{org}/crons` → array of `{id, orgId, agentId|null, name|null, schedule, timezone, targetPlatform,
-  targetChannel|null, targetIntegrationId|null, trigger, enabled, lastRunAt|null, createdBy|null, createdAt,
-  lastModifiedBy|null, lastModifiedAt, visibility (org / restricted), sharedWith[], canEdit, canManageSharing}`.
+  targetChannel|null, targetIntegrationId|null, trigger, enabled, until|null, lastRunAt|null, createdBy|null,
+  createdAt, lastModifiedBy|null, lastModifiedAt, visibility (org / restricted), sharedWith[], canEdit,
+  canManageSharing, failing|null}`.
   `trigger` is the prompt. `agentId` is null once the agent was deleted. No next-run field: the console works it
   out in the browser, the app on the phone.
-- `GET /orgs/{org}/crons/{id}/runs` → array, newest first: `{id, startedAt, status (running / success / failed),
-  durationMs|null, sessionId|null, reason|null}`.
+- **`until`** (2026-12-09, agentconnect#4625; older servers send no key): an ISO time, or null for no end. The last
+  run is the last one at or before it (a run exactly at `until` still happens). Past it the schedule is not
+  deleted: it stays, stops firing, and the console calls it "Ended" (`cronEnded`: `until < now`) whatever
+  `enabled` says, cuts "next run" off at it (`cronNext(expr, tz, until)`) and leaves it out of the enabled count.
+  The app does the same, and does not offer to turn an ended schedule on: the server checks the end only when
+  `schedule`, `timezone` or `until` changes, so turning it on succeeds and it still never fires. A `PUT` body
+  without `until` keeps the stored end (`null` would clear it), so the app never sends it.
+- `GET /orgs/{org}/crons/{id}/runs` → array, newest first: `{id, startedAt, status (running / success / failed /
+  skipped), durationMs|null, sessionId|null, reason|null}`. `skipped` = due but deliberately not run; finished
+  (the console labels it "Skipped", with "not run" in place of the session).
 - Turning one on or off: there is no partial update. `PUT /orgs/{org}/crons/{id}` replaces the definition, so the
   app sends back `agentId, name?, schedule, timezone, targetPlatform, targetChannel?, targetIntegrationId?,
   trigger, enabled` exactly as read, with `enabled` changed (as the console's `cronUpdateInput`). 403 "viewers are

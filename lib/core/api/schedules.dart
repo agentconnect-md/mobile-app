@@ -14,6 +14,7 @@ class Schedule {
     this.targetIntegrationId,
     this.prompt = '',
     this.enabled = false,
+    this.until,
     this.lastRunAt,
     this.createdBy,
     this.createdAt,
@@ -48,6 +49,11 @@ class Schedule {
   /// never logged or stored.
   final String prompt;
   final bool enabled;
+
+  /// When it stops: its last run is the last one at or before this. A schedule
+  /// past its end is not deleted; it stays, ended, and no longer runs by
+  /// itself. Null = no end (and on servers that predate ends).
+  final DateTime? until;
   final DateTime? lastRunAt;
 
   /// User ids; null for schedules made by an agent or the CLI.
@@ -65,9 +71,18 @@ class Schedule {
 
   bool get restricted => visibility == 'restricted';
 
+  /// Its end has passed (the console's `cronEnded`): it no longer runs by
+  /// itself, whatever [enabled] says.
+  bool endedAt([DateTime? now]) => until != null && until!.isBefore(now ?? DateTime.now());
+
+  /// On and not ended: it will run by itself (the console's enabled count).
+  bool activeAt([DateTime? now]) => enabled && !endedAt(now);
+
   /// The whole `PUT /crons/{id}` body for this schedule with [enabled]
   /// changed (the route replaces the definition, so every field is sent
   /// back as it came). Null without an agent: the server requires one.
+  /// [until] is left out on purpose: a body without it keeps the stored end,
+  /// so the app never clears an end it does not edit.
   Map<String, Object>? updateBody({required bool enabled}) {
     final agent = agentId;
     if (agent == null) return null;
@@ -102,6 +117,7 @@ class Schedule {
       targetIntegrationId: asStr(m['targetIntegrationId']),
       prompt: asStr(m['trigger']) ?? '',
       enabled: m['enabled'] == true,
+      until: asDate(m['until']),
       lastRunAt: asDate(m['lastRunAt']),
       createdBy: asStr(m['createdBy']),
       createdAt: asDate(m['createdAt']),
@@ -116,7 +132,8 @@ class Schedule {
   static List<Schedule> listFromJson(dynamic j) => asList(j).map(fromJson).whereType<Schedule>().toList();
 }
 
-enum ScheduleRunStatus { running, success, failed }
+/// `skipped`: the run was due but deliberately not run; it is finished.
+enum ScheduleRunStatus { running, success, failed, skipped }
 
 /// One run a daemon reported (`GET /orgs/{org}/crons/{id}/runs`, newest first).
 class ScheduleRun {

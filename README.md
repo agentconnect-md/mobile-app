@@ -47,10 +47,12 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
 - **Schedules** ("All" in Home's Schedules section, which lists the next three runs): the org's scheduled runs
   (the console's crons) with name, agent, when they run ("Weekdays at 09:00" for the hourly / daily / weekdays /
   weekly shapes, otherwise the cron expression; the zone is named when it isn't the phone's), next run, and
-  enabled / paused / invalid. A schedule's page shows its prompt, cron, time zone, next and last run, where it
-  posts, who can see it, who made and changed it, and recent runs (Running / Success / Failed, start, duration,
-  reason; a run with a session opens it). With write access and edit rights on the schedule: a switch to turn it
-  on or off and **Run now** (asks first; the server's reason is shown when it refuses). Adding, editing and
+  enabled / paused / ended / invalid. A schedule past its end (`until`) reads "ended", has no next run and is not
+  counted as enabled; a next run after the end is never shown. A schedule's page shows its prompt, cron, time
+  zone, next and last run, when it ends or ended, where it posts, who can see it, who made and changed it, and
+  recent runs (Running / Success / Failed / Skipped, start, duration, reason; a run with a session opens it).
+  With write access and edit rights on the schedule: a switch to turn it on or off (an ended schedule can be
+  turned off but not on; its end is changed in the console) and **Run now** (asks first; the server's reason is shown when it refuses). Adding, editing and
   deleting stay in the desktop console. The next run is worked out on the phone (`lib/core/cron.dart`, same rules
   as the daemon's cron library, zones from the `timezone` package); the daemon decides when it really fires.
 - **Conversation**: header (agent · place · running/idle, link to the original platform, workspace button with
