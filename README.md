@@ -254,9 +254,12 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   CSV and TSV as a read-only table (Table / Source; split by the console's rules, the separator sniffed from the first
   line; sticky column letters and row numbers, built lazily both ways by `two_dimensional_scrollables`; the first
   8 MiB by a Range request, at most 5,000 rows and 200 columns, with the console's line when the file holds more), PDF (`pdfrx` by range from the signed URL, signed again on failure: signatures last 30 minutes). HTML
-  pages (single and multi-file), Office documents and spreadsheets show in the **artifact web view** (see below).
+  pages (single and multi-file) and Office files show in the **artifact web view** (see below). On iOS and Android,
+  DOCX opens inline with `docx_file_viewer` from the signed file or a saved copy. Preview accepts up to 8 MiB on disk
+  and 32 MiB expanded. External relationships and embedded fonts are omitted from the preview. Download saves the
+  original DOCX, including for revisions with multiple files.
   Other files show their name and size. Download streams the file to a temporary file, hands it to the system
-  share sheet and deletes it; a multi-file revision is downloaded in the browser. Nothing over 8 MiB is read into
+  share sheet and deletes it. Other multi-file revisions download as a zip. Nothing over 8 MiB of an entry is read into
   memory. On a cellular network an entry file of 20 MB or more asks before it loads or downloads
   (`connectivity_plus`); Settings → Artifacts → "Ask before large files on cellular" turns that off. Console artifact links (tapped in a message or Markdown, or opened as a link) open the viewer when that
   organization is signed in here, switching to it as a notification does; otherwise the browser. Code:
@@ -269,8 +272,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   Saved artifacts shows the size with Clear. The folder is out of backups (iOS: file protection
   `completeUnlessOpen`); signing out of an organization deletes its revisions, the last sign-out all of them. When a
   read fails for want of a connection, the viewer shows the saved revision (the asked one, else the newest saved)
-  under "Offline — showing a saved copy." with Try again; Markdown, images, SVG, code, CSV and PDF open, while pages
-  and Office files say they need a connection.
+  under "Offline — showing a saved copy." with Try again. Markdown, images, SVG, code, CSV, PDF and mobile DOCX
+  open from saved files. Pages and Office files that use the artifact web view need a connection.
 - **Share panel** (artifacts.md §6.4, §8.3; agentconnect#4747 phase 4): on a CP with the sharing model (`getArtifact`
   sends `sharing`), Share opens the panel the console's Share dialog has (#4756), a bottom sheet on a phone and a
   dialog on the Mac: Add people or groups (a search over the organization's members from `GET /members`, the
@@ -312,7 +315,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   "Revision N", More (Download, Open in browser, Copy link) and a banner the app draws above the body, never inside
   the web view: "User-generated content · <organization>". It has no revision menu, Share, Fork or Edit. Files are
   signed through `/artifact-shares/file` (pinned to the revision read; a latest link that moved on reads the link
-  again), and pages and Office files use the same host page and bridge, whose `sign` answers only that revision's
+  again). Pages and Office files that use the web view share its bridge, whose `sign` answers only that revision's
   manifest paths. Code: `lib/core/artifacts/share_open.dart`, `lib/features/artifacts/shared_artifact_viewer.dart`.
 - **Artifacts page** (`mobile-artifacts.md` §5.1, §5.2; artifacts.md §11.5; `GET /artifacts`): every artifact the
   account can view, most recently updated first, from Home's Recent artifacts and a session's All artifacts on a
@@ -359,8 +362,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   page reports (a site shown as its entry page only, a file too large or without a preview, a failed load) is
   explained above it with Open in browser and Download (and Open in system preview for Office files on iOS and the
   Mac). Every touch goes to the page (`EagerGestureRecognizer`); a
-  phone in landscape gets the screen with a slim Close / More rail instead of the bar. Office documents and
-  spreadsheets also offer **Open with another app** in More: after a warning, the file is written to
+  phone in landscape gets the screen with a slim Close / More rail instead of the bar. Office files using the web
+  view also offer **Open with another app** in Android's More menu: after a warning, the file is written to
   `cache/artifact-open` and handed over through a `FileProvider` read grant; it is deleted when the viewer closes.
   On iOS and the Mac they offer **Open in system preview** instead: QuickLook on a temporary copy (complete file
   protection on iOS), deleted when the preview closes. iOS takes its path from one build setting,

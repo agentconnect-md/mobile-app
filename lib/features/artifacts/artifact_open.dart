@@ -120,6 +120,10 @@ bool openIfArtifactLink(BuildContext context, Uri uri) {
 Future<Uri?> artifactPage(AppState app, String artifactId, {int? revision}) async =>
     artifactConsoleLink(app, await currentOrgSlug(app), artifactId, revision: revision);
 
+/// The Mac keeps the console's Office preview. Phones render DOCX locally.
+ArtifactRender artifactPreviewRender(ArtifactRender render) =>
+    isMacOS && render == ArtifactRender.docx ? ArtifactRender.web : render;
+
 /// Opens the console page in the browser; [inApp] uses Safari View Controller on iOS (§4.9, pages where the web view
 /// is off in this build).
 Future<void> openArtifactInBrowser(BuildContext context, String artifactId, {int? revision, bool inApp = false}) async {
@@ -169,7 +173,9 @@ Future<void> downloadArtifact(BuildContext context, String artifactId, int revis
   final files = ArtifactFiles(client: app.client, orgId: org, artifactId: artifactId, revision: revision)
     ..manifest(rev.files);
   try {
-    if (rev.files.length > 1) {
+    if (entry != null && artifactPreviewRender(rev.render) == ArtifactRender.docx) {
+      await downloadArtifactFile(context, files, entry, origin: origin);
+    } else if (rev.files.length > 1) {
       await downloadArtifactZip(context, files, rev.files,
           title: title, origin: origin, inBrowser: () => openArtifactInBrowser(context, artifactId, revision: revision));
     } else {
