@@ -8,7 +8,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
 - **Home**: org header (the organization's name opens the organization switcher; approvals badge, light/dark toggle, avatar → Settings), greeting, "Needs your approval"
   (first waiting request, "+N more waiting in Approvals"), "Ask <agent> anything…" box with agent picker
   (opens a new web chat with the message), Agents online / Running now / Daemons up, Recent sessions,
-  offline daemons card. Recent sessions has a **My chats | All** switch, as the console's Home: My chats (the
+  offline daemons card. On phones, **Infra → Details** opens Infra and Back returns to Home. Recent sessions has
+  a **My chats | All** switch, as the console's Home: My chats (the
   default) are the web chats the signed-in member started (`GET /sessions` with `platform=webchat` and
   `triggeredBy=<member>`, tasks left out, the newest 50); All is the organization's recent conversations. The
   choice is kept on the device (`shared_preferences`). Either way unread conversations come first within what was
@@ -315,8 +316,9 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   again), and pages and Office files use the same host page and bridge, whose `sign` answers only that revision's
   manifest paths. Code: `lib/core/artifacts/share_open.dart`, `lib/features/artifacts/shared_artifact_viewer.dart`.
 - **Artifacts page** (`mobile-artifacts.md` §5.1, §5.2; artifacts.md §11.5; `GET /artifacts`): every artifact the
-  account can view, most recently updated first, from Home's Recent artifacts and a session's All artifacts on a
-  phone, or the Mac's sidebar (the list on the left, the viewer on the right). Filters: Organization | Mine, a type
+  account can view, most recently updated first. On phones, open it from the Artifacts tab, Home's Recent artifacts
+  or a session's All artifacts. On the Mac, open it from the sidebar (the list on the left, the viewer on the right).
+  Filters: Organization | Mine, a type
   (All types, Page, Document, …) and Publicly shared, each read from the CP. A row shows the title, type, agent,
   update time, size, "Fork of <title>" for a fork and, in words, whether it has a public link or is shared with
   members. A rename, audience change or delete made in a viewer reaches the rows (`ArtifactCache.changed`). Its actions (the ⋯
@@ -474,7 +476,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   reads its tokens only once that engine is gone (20 s at the latest). Settings → Notifications says when real-time push isn't available and
   that the app checks about every 15 minutes (later while the phone is idle).
 
-Design decisions that replace the original task document: tabs are Home / Agents / Sessions / Infra (no Inbox
+Design decisions that replace the original task document: phone tabs are Home / Agents / Sessions / Artifacts (no Inbox
 or Settings tab; approvals live on Home and their own screen); Infra and the word "daemon" are shown as in the
 design; the Sessions list's "Only mine" filter is gone (All / Running / Web chat); Home's My chats | All follows
 the console (2026-11).

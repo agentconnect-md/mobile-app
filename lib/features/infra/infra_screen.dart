@@ -7,6 +7,7 @@ import '../../core/console_links.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/errors.dart';
 import '../../ui/format.dart';
+import '../../ui/platform.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../../ui/icons.dart';
@@ -55,9 +56,9 @@ class InfraScreen extends StatelessWidget {
         }
         return Scaffold(
           appBar: AppBar(
-            centerTitle: false,
-            toolbarHeight: rootAppBarHeight,
-            title: rootTitle(l.infraTitle),
+            centerTitle: isMacOS ? false : null,
+            toolbarHeight: isMacOS ? rootAppBarHeight : null,
+            title: isMacOS ? rootTitle(l.infraTitle) : Text(l.infraTitle),
             actions: [
               if (machines != null && machines.isNotEmpty)
                 Padding(

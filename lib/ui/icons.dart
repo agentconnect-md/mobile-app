@@ -133,4 +133,5 @@ abstract final class AppIcons {
   static IconData get homeSelected => _sf ? CupertinoIcons.house_fill : Icons.home_outlined;
   static IconData get forumSelected => _sf ? CupertinoIcons.bubble_left_bubble_right_fill : Icons.forum_outlined;
   static IconData get dnsSelected => _sf ? CupertinoIcons.square_stack_3d_up_fill : Icons.dns_outlined;
+  static IconData get layersSelected => _sf ? CupertinoIcons.layers_fill : Icons.layers;
 }
