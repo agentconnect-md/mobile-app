@@ -6,7 +6,7 @@ import 'icons.dart';
 import 'platform.dart';
 import 'theme.dart';
 
-/// Home · Agents · Sessions · Infra. iOS: the system-style tab bar ([IosTabBar]:
+/// Home · Agents · Sessions · Artifacts. iOS: the system-style tab bar ([IosTabBar]:
 /// 49 pt above the home indicator, a filled glyph and the brand color for the
 /// selected tab, 10 pt labels). Elsewhere: the Material navigation bar.
 class AppTabBar extends StatelessWidget {
@@ -41,7 +41,7 @@ class AppTabBar extends StatelessWidget {
           (icon: home(AppIcons.homeOutlined), activeIcon: home(AppIcons.homeSelected), label: l.tabHome),
           (icon: Icon(AppIcons.smartToyOutlined), activeIcon: Icon(AppIcons.smartToyOutlined), label: l.tabAgents),
           (icon: sessions(AppIcons.forumOutlined), activeIcon: sessions(AppIcons.forumSelected), label: l.tabSessions),
-          (icon: Icon(AppIcons.dnsOutlined), activeIcon: Icon(AppIcons.dnsSelected), label: l.tabInfra),
+          (icon: Icon(AppIcons.layersOutlined), activeIcon: Icon(AppIcons.layersSelected), label: l.tabArtifacts),
         ],
       );
     }
@@ -58,7 +58,7 @@ class AppTabBar extends StatelessWidget {
           ),
           NavigationDestination(icon: Icon(AppIcons.smartToyOutlined), label: l.tabAgents),
           NavigationDestination(icon: sessions(AppIcons.forumOutlined), label: l.tabSessions),
-          NavigationDestination(icon: Icon(AppIcons.dnsOutlined), label: l.tabInfra),
+          NavigationDestination(icon: Icon(AppIcons.layersOutlined), label: l.tabArtifacts),
         ],
       ),
     );
