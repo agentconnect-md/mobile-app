@@ -26,8 +26,7 @@ import 'artifact_share_sheet.dart';
 
 /// One artifact, one revision at a time (artifacts.md §11.3, §11.4): title and info line, a revision menu, More
 /// (Share, Download, Open in browser, Copy link, Rename, Change who can see it, Delete) and the notices about newer or
-/// aged-out revisions. The body renders natively where the app can (Markdown, images, SVG, text, PDF); pages and
-/// Office files open in the browser for now.
+/// aged-out revisions. The body renders Markdown, images, SVG, text, PDF and mobile DOCX natively.
 class ArtifactViewer extends StatefulWidget {
   const ArtifactViewer({
     super.key,
@@ -81,6 +80,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
   bool _noticeDismissed = false;
 
   Future<ArtifactRevision>? _revision;
+  ArtifactRevision? _resolvedRevision;
   ArtifactFiles? _files;
 
   /// Where the open account's revisions are saved; null without a cache.
@@ -168,6 +168,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
           offline: true,
         )..manifest(found.revision.files);
         _revision = Future.value(found.revision);
+        _resolvedRevision = found.revision;
       });
     } finally {
       _lookingOffline = false;
@@ -183,6 +184,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       _files?.dispose();
       _files = null;
       _revision = null;
+      _resolvedRevision = null;
     });
     _cache?.refresh(widget.artifactId);
     _sync();
@@ -211,12 +213,14 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     _shown = n;
     _files?.dispose();
     _offline = null;
+    _resolvedRevision = null;
     final files = _files = ArtifactFiles(client: app.client, orgId: org, artifactId: widget.artifactId, revision: n);
     _revision = _savedReady!.then((_) {
       files.saved = _saved;
       return app.client.artifactRevision(org, widget.artifactId, n);
     }).then((r) {
       files.manifest(r.files);
+      if (identical(_files, files)) _resolvedRevision = r;
       _keep(r);
       return r;
     }, onError: (Object e, StackTrace st) async {
@@ -227,7 +231,12 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       files
         ..offline = true
         ..manifest(found.revision.files);
-      if (mounted && identical(_files, files)) setState(() => _offline = found);
+      if (mounted && identical(_files, files)) {
+        setState(() {
+          _offline = found;
+          _resolvedRevision = found.revision;
+        });
+      }
       return found.revision;
     });
   }
@@ -279,8 +288,10 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     final l = AppLocalizations.of(context);
     final n = _shown ?? widget.revision;
     final multi = (rev?.fileCount ?? 1) > 1;
+    final docx = artifactPreviewRender(_resolvedRevision?.render ?? rev?.render ?? ArtifactRender.other) == ArtifactRender.docx;
     // Office documents and spreadsheets can also go to another app on Android (§4.6), after a warning.
-    final office = rev != null && rev.render == ArtifactRender.web && officeFormat(rev.entryMediaType, rev.entry) != null;
+    final office = !docx && rev != null && artifactPreviewRender(rev.render) == ArtifactRender.web &&
+        officeFormat(rev.entryMediaType, rev.entry) != null;
     final app = AppScope.read(context);
     // Edit with agent or Fork comes first (mobile-artifacts.md §5.1); a view-only sign-in gets neither.
     final edit = a != null && rev != null && n != null ? artifactEditMenuAction<Object>(l, artifactEditButtonFor(app, a, n), 'edit') : null;
@@ -292,10 +303,10 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       if (a != null && rev != null && artifactShareOffered(app, a)) MenuAction('share', AppIcons.iosShare, l.artifactShare),
       if (n != null && rev != null) MenuAction('download', AppIcons.download, l.artifactDownload),
       // A multi-file revision zips here; the console's zip stays a second way (mobile-artifacts.md Q6).
-      if (n != null && rev != null && multi) MenuAction('downloadInBrowser', AppIcons.openInNew, l.artifactDownloadInBrowser),
+      if (n != null && rev != null && multi && !docx) MenuAction('downloadInBrowser', AppIcons.openInNew, l.artifactDownloadInBrowser),
       if (office && isAndroid && _files != null) MenuAction('openWith', AppIcons.northEast, l.artifactOpenWith),
       if (office && isApple && _files != null) MenuAction('preview', AppIcons.visibilityOutlined, l.artifactSystemPreview),
-      MenuAction('browser', AppIcons.openInNew, l.artifactOpenInBrowser),
+      if (!docx) MenuAction('browser', AppIcons.openInNew, l.artifactOpenInBrowser),
       MenuAction('copy', AppIcons.link, l.copyLink),
       for (final x in widget.extraActions) MenuAction(x, x.icon, x.label),
       // The Artifacts page row's owner actions (mobile-artifacts.md §5.1), as its `permissions` allow.
@@ -362,7 +373,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     // A page or Office file on a phone in landscape gets the screen: the bar gives way to a slim rail with Close and
     // More, which covers neither the page nor its notices.
     final immersive = !isMacOS &&
-        rev?.render == ArtifactRender.web &&
+        rev != null && artifactPreviewRender(rev.render) == ArtifactRender.web &&
         MediaQuery.orientationOf(context) == Orientation.landscape;
     if (immersive) {
       return Scaffold(
@@ -510,7 +521,8 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
               title: _lookup.artifact?.title ?? widget.title ?? ''),
           onOpenInBrowser: () => openArtifactInBrowser(context, widget.artifactId, revision: rev.summary.number),
           onOpenPage: () => openArtifactInBrowser(context, widget.artifactId, revision: rev.summary.number, inApp: true),
-          onSystemPreview: isApple && officeFormat(rev.entryFile?.mediaType ?? '', rev.entry) != null
+          onSystemPreview: isApple && artifactPreviewRender(rev.render) == ArtifactRender.web &&
+                  officeFormat(rev.entryFile?.mediaType ?? '', rev.entry) != null
               ? () => openArtifactInSystemPreview(context, files, title: _lookup.artifact?.title)
               : null,
           title: _lookup.artifact?.title ?? _offline?.artifact.title ?? widget.title ?? '',

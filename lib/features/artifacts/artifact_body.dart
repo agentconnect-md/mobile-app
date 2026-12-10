@@ -29,12 +29,13 @@ import '../files/code_view.dart';
 import '../files/file_kind.dart';
 import '../files/file_view_screen.dart' show MiniToggle, documentMarkdownStyle;
 import 'artifact_card.dart';
+import 'artifact_docx.dart';
 import 'artifact_open.dart';
 import 'artifact_table.dart';
 import 'artifact_web_view.dart';
 
 /// The body of one revision, by how its entry renders (artifacts.md §9, mobile-artifacts.md §4.5, §4.6): Markdown,
-/// an image, SVG, text and code, CSV and TSV as a table, PDF natively; HTML pages, Office documents and spreadsheets in the console's host
+/// an image, SVG, text and code, CSV and TSV as a table, PDF and mobile DOCX natively; HTML pages and other Office files in the console's host
 /// page (§4.2) where this app and the console have it, else in the browser; anything else shows its name and size
 /// with Download. Nothing over [maxArtifactMemoryBytes] is read into memory: images stream to a temporary file,
 /// PDFs load by range from the signed URL, text and tables read their first part only.
@@ -76,8 +77,7 @@ class ArtifactBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final entry = revision.entryFile;
-    final s = revision.summary;
-    final render = artifactRender(entry?.mediaType ?? s.entryMediaType, s.entry);
+    final render = artifactPreviewRender(revision.render);
     if (entry == null) return StateView(icon: AppIcons.errorOutline, title: l.artifactPreviewFailed);
     return switch (render) {
       ArtifactRender.markdown => _TextBody(files: files, revision: revision, entry: entry, markdown: true),
@@ -86,6 +86,12 @@ class ArtifactBody extends StatelessWidget {
       ArtifactRender.svg => _TextBody(files: files, revision: revision, entry: entry, svg: true),
       ArtifactRender.image => _CellularGate(entry: entry, child: () => _ImageBody(files: files, entry: entry)),
       ArtifactRender.pdf => _CellularGate(entry: entry, child: () => _PdfBody(files: files, entry: entry)),
+      ArtifactRender.docx => _CellularGate(
+          key: ObjectKey(files),
+          entry: entry,
+          needsConsent: !files.offline && entry.bytes <= maxArtifactMemoryBytes,
+          child: () => ArtifactDocx(files: files, entry: entry, onDownload: onDownload),
+        ),
       ArtifactRender.web => _CellularGate(
           entry: entry,
           child: () => _WebBody(
@@ -804,9 +810,10 @@ class _PdfBodyState extends State<_PdfBody> {
 
 /// A large entry (20 MB or more) on a cellular network asks before it loads, unless turned off in Settings.
 class _CellularGate extends StatefulWidget {
-  const _CellularGate({required this.entry, required this.child});
+  const _CellularGate({super.key, required this.entry, required this.child, this.needsConsent = true});
   final ArtifactFile entry;
   final Widget Function() child;
+  final bool needsConsent;
   @override
   State<_CellularGate> createState() => _CellularGateState();
 }
@@ -817,6 +824,10 @@ class _CellularGateState extends State<_CellularGate> {
   @override
   void initState() {
     super.initState();
+    if (!widget.needsConsent) {
+      _ask = false;
+      return;
+    }
     CellularAsk.shouldAsk(widget.entry.bytes).then((v) {
       if (mounted) setState(() => _ask = v);
     });

@@ -305,6 +305,30 @@ void main() {
       expect(reader.reads, 1);
     });
 
+    testWidgets('a shared DOCX revision has a local size limit and offers the original download', (tester) async {
+      final reader = _ShareReadApi(sharedJson(kind: 'revision', number: 2)
+        ..['revision'] = {
+          ...(sharedJson()['revision']! as Map<String, Object?>),
+          'entry': 'report.docx',
+          'entryMediaType': 'application/octet-stream',
+          'manifest': {
+            'entry': 'report.docx',
+            'files': [
+              {'path': 'report.docx', 'bytes': 24 * 1024 * 1024, 'mediaType': 'application/octet-stream'},
+              {'path': 'image.png', 'bytes': 12, 'mediaType': 'image/png'},
+            ],
+          },
+        });
+      await view(tester, ShareOpener(anonymous: reader, accounts: const []));
+      expect(find.text('This file is too large to preview here.'), findsOneWidget);
+      expect(find.text('Download'), findsOneWidget);
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open in browser'), findsNothing);
+      expect(find.text('Download in browser'), findsNothing);
+      expect(find.text('Copy link'), findsOneWidget);
+    });
+
     testWidgets('an org link none of the accounts here belong to', (tester) async {
       final anon = _ShareReadApi(null, status: 401);
       final other = _ShareReadApi(null, status: 404, code: 'ARTIFACT_SHARE_MEMBERS_ONLY');

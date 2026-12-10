@@ -336,8 +336,8 @@ no new server route.
 ## Artifact host page (Android client built 2026-12-04; from agentconnect #4634 and the CP source, not yet run live)
 - `GET /runtime-config` → `artifacts.mobileHost: {path, version}` while artifacts are enabled (`/artifact-host`,
   version 1; it moved off `/mobile/` because hosted gateways route `/mobile/*` elsewhere, so the app never assumes
-  a path). Absent on consoles from before the host page: the app then opens pages and Office files in the browser
-  and loads nothing. A version other than 1 is treated the same way.
+  a path). With older consoles or versions other than 1, pages and Office files that depend on the host use the
+  preview fallback. Mobile DOCX uses the signed file directly and works independently of `artifacts.mobileHost`.
 - The page is public, does no sign-in and calls no CP route; everything it shows comes from the app over the bridge
   (web `lib/artifact-content/mobile-host-protocol.ts`, `mobile-host-bridge.ts`). Its `sign` requests are answered from
   the revision's batch signature (below; the signed URL only), for the open revision's manifest paths only. The bucket's CORS admits the console origin, which is the page's.

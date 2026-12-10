@@ -136,13 +136,14 @@ ArtifactKind artifactKind(String mediaType, String path) {
 }
 
 /// How the app draws an entry: the console's kinds split by what renders natively.
-enum ArtifactRender { markdown, image, svg, pdf, text, csv, web, other }
+enum ArtifactRender { markdown, image, svg, pdf, text, csv, docx, web, other }
 
 ArtifactRender artifactRender(String mediaType, String path) {
   final type = bareMediaType(mediaType);
   if (type == 'image/svg+xml') return ArtifactRender.svg;
   final office = officeFormat(type, path);
   if (office == OfficeFormat.csv || office == OfficeFormat.tsv) return ArtifactRender.csv;
+  if (office == OfficeFormat.docx) return ArtifactRender.docx;
   return switch (artifactKind(mediaType, path)) {
     ArtifactKind.page => ArtifactRender.web,
     ArtifactKind.document => office == null ? ArtifactRender.markdown : ArtifactRender.web,
@@ -554,6 +555,7 @@ class ArtifactRevision {
   String get entry => summary.entry;
   ArtifactFile? file(String path) => files.where((f) => f.path == path).firstOrNull;
   ArtifactFile? get entryFile => file(entry);
+  ArtifactRender get render => artifactRender(entryFile?.mediaType ?? summary.entryMediaType, entry);
 
   static ArtifactRevision? fromJson(dynamic j) {
     final m = asMap(j);

@@ -277,14 +277,16 @@ void main() {
 
   testWidgets('on Apple platforms a fallback for an Office file offers the system preview', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    await viewer(tester, api(entry: 'report.docx', type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'));
+    await viewer(tester, api(entry: 'deck.pptx', type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'));
     await page({'v': 1, 't': 'fallback', 'reason': 'registration-failed'});
     await tester.pump();
     expect(find.descendant(of: find.byType(HostNoticeBar), matching: find.text('Open in system preview')), findsOneWidget);
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('Office documents use the host page; Markdown and PDF stay native', (tester) async {
+  testWidgets('Mac DOCX still uses the host page; Markdown stays native', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     await viewer(tester, api(entry: 'report.docx', type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'));
     expect(find.byType(ArtifactWebHost), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
@@ -292,7 +294,25 @@ void main() {
     await viewer(tester, api(entry: 'notes.md', type: 'text/markdown'));
     expect(find.byType(ArtifactWebHost), findsNothing);
     expect(platform.controllers, hasLength(1));
+    debugDefaultTargetPlatformOverride = null;
   });
+
+  for (final p in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets('${p.name} DOCX never offers another preview, even when too large', (tester) async {
+      debugDefaultTargetPlatformOverride = p;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await viewer(tester, api(entry: 'report.DOCX', type: 'application/octet-stream')..bytes = 24 * 1024 * 1024);
+      expect(find.text('This file is too large to preview here.'), findsOneWidget);
+      expect(platform.controllers, isEmpty);
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open in browser'), findsNothing);
+      expect(find.text('Open in system preview'), findsNothing);
+      expect(find.text('Open with another app'), findsNothing);
+      expect(find.text('Copy link'), findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
 
   // The Mac shares the Apple branch; its menu's labels overflow only in the test font.
   for (final p in [TargetPlatform.android, TargetPlatform.iOS]) {

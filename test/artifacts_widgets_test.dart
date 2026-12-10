@@ -39,6 +39,18 @@ void main() {
     expect(find.text('Document · Newer revision available (r3)'), findsOneWidget);
   });
 
+  testWidgets('a DOCX card offers Download and Copy link', (tester) async {
+    await card(tester, FakeArtifactApi()
+      ..entryInSummary = true
+      ..entry = 'brief.docx'
+      ..entryType = 'application/octet-stream', 2);
+    await tester.longPress(find.text('Q4 sales dashboard'));
+    await tester.pumpAndSettle();
+    expect(find.text('Download'), findsOneWidget);
+    expect(find.text('Copy link'), findsOneWidget);
+    expect(find.text('Open in browser'), findsNothing);
+  });
+
   testWidgets('a card for a revision no longer kept says so', (tester) async {
     await card(tester, FakeArtifactApi()..kept = [3, 2], 1);
     expect(find.text('This revision is no longer kept'), findsOneWidget);

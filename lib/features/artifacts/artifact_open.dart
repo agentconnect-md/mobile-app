@@ -120,6 +120,10 @@ bool openIfArtifactLink(BuildContext context, Uri uri) {
 Future<Uri?> artifactPage(AppState app, String artifactId, {int? revision}) async =>
     artifactConsoleLink(app, await currentOrgSlug(app), artifactId, revision: revision);
 
+/// The Mac keeps the console's Office preview. Phones render DOCX locally.
+ArtifactRender artifactPreviewRender(ArtifactRender render) =>
+    isMacOS && render == ArtifactRender.docx ? ArtifactRender.web : render;
+
 /// Opens the console page in the browser; [inApp] uses Safari View Controller on iOS (§4.9, pages where the web view
 /// is off in this build).
 Future<void> openArtifactInBrowser(BuildContext context, String artifactId, {int? revision, bool inApp = false}) async {
@@ -146,8 +150,8 @@ Future<void> copyArtifactLink(BuildContext context, String artifactId, {int? rev
   messenger?.showSnackBar(SnackBar(content: Text(l.copied)));
 }
 
-/// Downloads a revision: a single file streams to a temporary file and goes to the system share sheet (save to
-/// Files, AirDrop, another app), then is deleted; a multi-file revision is zipped here, named after [title].
+/// Downloads a revision to the share sheet. Mobile DOCX exports the entry file; other multi-file revisions
+/// are zipped here, named after [title].
 Future<void> downloadArtifact(BuildContext context, String artifactId, int revision, {String title = ''}) async {
   final app = AppScope.read(context);
   final l = AppLocalizations.of(context);
@@ -169,7 +173,9 @@ Future<void> downloadArtifact(BuildContext context, String artifactId, int revis
   final files = ArtifactFiles(client: app.client, orgId: org, artifactId: artifactId, revision: revision)
     ..manifest(rev.files);
   try {
-    if (rev.files.length > 1) {
+    if (entry != null && artifactPreviewRender(rev.render) == ArtifactRender.docx) {
+      await downloadArtifactFile(context, files, entry, origin: origin);
+    } else if (rev.files.length > 1) {
       await downloadArtifactZip(context, files, rev.files,
           title: title, origin: origin, inBrowser: () => openArtifactInBrowser(context, artifactId, revision: revision));
     } else {
@@ -452,18 +458,19 @@ Future<File?> _withProgress(BuildContext context, Future<File> Function(Future<v
   }
 }
 
-/// A card's long-press menu (a right-click on the Mac): Share (once [artifact] is read, with write access), Download
-/// and the console link.
+/// A card's long-press menu (a right-click on the Mac), with links and the permitted revision actions.
 Future<void> showArtifactCardMenu(BuildContext context, ArtifactMarker marker,
     {required bool canDownload, Artifact? artifact}) async {
   final l = AppLocalizations.of(context);
   final canShare = canDownload && artifact != null && artifactShareOffered(AppScope.read(context), artifact);
+  final summary = artifact?.revision(shownRevision(artifact, marker.revision).shown);
+  final docx = summary != null && artifactPreviewRender(summary.render) == ArtifactRender.docx;
   Haptics.medium();
   final pick = await showActionMenu<String>(context, cancel: l.cancel, actions: [
     if (canShare) MenuAction('share', AppIcons.iosShare, l.artifactShare),
     if (canDownload) MenuAction('download', AppIcons.download, l.artifactDownload),
     MenuAction('copy', AppIcons.link, l.copyLink),
-    MenuAction('browser', AppIcons.openInNew, l.artifactOpenInBrowser),
+    if (!docx) MenuAction('browser', AppIcons.openInNew, l.artifactOpenInBrowser),
   ]);
   if (!context.mounted) return;
   switch (pick) {
