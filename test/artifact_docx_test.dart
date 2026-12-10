@@ -19,6 +19,7 @@ class _Store extends SignedFetch {
   _Store(this.bytes);
   final List<int> bytes;
   final requests = <Uri>[];
+  final signedPaths = <String>[];
 
   @override
   Future<int> toFile(Uri url, File dest, {void Function(int, int?)? onProgress, Future<void>? cancel}) async {
@@ -33,17 +34,17 @@ void main() {
 
   setUp(() => outside = 0);
 
-  Future<_Store> open(WidgetTester tester, List<int> bytes, {required String path, required String type}) async {
-    final entry = fileOf(path, bytes, type: type);
+  Future<_Store> open(WidgetTester tester, List<int> bytes, ArtifactFile entry) async {
     final revision = ArtifactRevision(
-      summary: ArtifactRevisionSummary(number: 2, entry: path, entryMediaType: type),
+      summary: ArtifactRevisionSummary(number: 2, entry: entry.path, entryMediaType: entry.mediaType),
       latestRevision: 2,
       files: [entry],
     );
     final store = _Store(bytes);
     final files = ArtifactFiles.signedBy(
       RevisionSigner((requested) async {
-        expect(requested, path);
+        expect(requested, entry.path);
+        store.signedPaths.add(requested);
         return ArtifactFileUrl(file: entry, url: Uri.https('store.example.test', '/signed/$requested'));
       }),
       artifactId: id,
@@ -85,7 +86,7 @@ void main() {
       debugDefaultTargetPlatformOverride = platform;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
       final bytes = artifactDocxFixture();
-      final store = await open(tester, bytes, path: path, type: type);
+      final store = await open(tester, bytes, fileOf(path, bytes, type: type));
       await until(
         tester,
         find.byWidgetPredicate((w) => w is SingleChildScrollView && w.scrollDirection == Axis.horizontal),
@@ -111,7 +112,8 @@ void main() {
 
   testWidgets('a corrupt DOCX stays in the app and retry fetches the signed file again', (tester) async {
     final archive = Archive()..add(ArchiveFile.string('word/document.xml', 'invalid XML'));
-    final store = await open(tester, ZipEncoder().encodeBytes(archive), path: 'brief.docx', type: docxMime);
+    final bytes = ZipEncoder().encodeBytes(archive);
+    final store = await open(tester, bytes, fileOf('brief.docx', bytes, type: docxMime));
     final failure = find.text("This file couldn't be previewed");
     await until(tester, failure);
     expect(store.requests, hasLength(1));
@@ -129,10 +131,20 @@ void main() {
     final archive = Archive()..add(ArchiveFile.bytes('word/document.xml', Uint8List(32 * 1024 * 1024 + 1)));
     final bytes = ZipEncoder().encodeBytes(archive);
     expect(bytes.length, lessThan(maxArtifactMemoryBytes));
-    await open(tester, bytes, path: 'brief.docx', type: docxMime);
+    await open(tester, bytes, fileOf('brief.docx', bytes, type: docxMime));
     await until(tester, find.text('This file is too large to preview here.'));
     expect(find.text('Download'), findsOneWidget);
     expect(find.byType(DocxView), findsNothing);
     expect(outside, 0);
+  });
+
+  testWidgets('an oversized manifest entry is neither signed nor fetched', (tester) async {
+    const entry = ArtifactFile(path: 'brief.docx', bytes: maxArtifactMemoryBytes + 1, mediaType: docxMime);
+    final store = await open(tester, const [], entry);
+    await tester.pumpAndSettle();
+    expect(find.text('This file is too large to preview here.'), findsOneWidget);
+    expect(find.text('Download'), findsOneWidget);
+    expect(store.signedPaths, isEmpty);
+    expect(store.requests, isEmpty);
   });
 }

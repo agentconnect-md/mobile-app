@@ -25,9 +25,15 @@ class ArtifactDocx extends StatefulWidget {
 }
 
 class _ArtifactDocxState extends State<ArtifactDocx> {
-  late Future<Uint8List> _document = _load();
+  Future<Uint8List>? _document;
   bool _rendered = false;
   bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.entry.bytes <= maxArtifactMemoryBytes) _document = _load();
+  }
 
   Future<Uint8List> _load() async {
     final entry = widget.entry;
@@ -54,9 +60,9 @@ class _ArtifactDocxState extends State<ArtifactDocx> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return FutureBuilder<Uint8List>(
-      future: widget.entry.bytes > maxArtifactMemoryBytes ? null : _document,
+      future: _document,
       builder: (context, snapshot) {
-        if (widget.entry.bytes > maxArtifactMemoryBytes || snapshot.error is _DocxTooLarge) {
+        if (_document == null || snapshot.error is _DocxTooLarge) {
           return StateView(
             icon: AppIcons.insertDriveFileOutlined,
             title: l.artifactHostTooLarge,
