@@ -362,16 +362,12 @@ List<Entry> groupTools(List<Entry> input) {
   return out;
 }
 
-/// Recover the individual rows when a timeline adds decorations before display.
-Iterable<Entry> ungroupTools(List<Entry> grouped) sync* {
-  for (final entry in grouped) {
-    if (entry is _ToolGroupEntry) {
-      yield* entry.tools;
-    } else {
-      yield entry;
-    }
-  }
-}
+/// Project the selected timeline rows, then form the tool groups for display.
+List<Entry> projectGroupedTimeline(List<Entry> grouped, List<Entry> Function(Iterable<Entry>) project) =>
+    groupTools(project([
+      for (final entry in grouped)
+        if (entry is _ToolGroupEntry) ...entry.tools else entry,
+    ]));
 
 /// Renders one grouped entry.
 class EntryView extends StatelessWidget {

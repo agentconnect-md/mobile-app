@@ -1034,7 +1034,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     List<Widget> rowsOf(List<Entry> grouped) {
       // Project onto the selected timeline parts, after any result ordering
       // and deduplication. Group the remaining tool rows for display.
-      final list = project == null ? grouped : groupTools(project(ungroupTools(grouped)));
+      final list = project == null ? grouped : projectGroupedTimeline(grouped, project);
       return [
         for (final (k, e) in list.indexed)
           row(e,
