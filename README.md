@@ -529,12 +529,10 @@ Build and run: `flutter build macos --debug`, then open `build/macos/Build/Produ
   those behaviors to the app. Sheets are dialogs in the window (a page opened from one, such as a workspace file,
   is a panel over it), Settings is a panel, and content keeps a readable width in a wide pane. Code:
   `lib/features/desktop/`.
-- **Artifacts on the Mac** (artifacts.md §11.2): a card in the conversation opens in the panel's Artifacts tab, one in
-  a thread in the panel opens in the conversation's column; links and other places open a panel over the window.
-  A card that arrives while the conversation is open (not the transcript's first page, nor older pages loaded on
-  demand) opens by itself in the Artifacts tab (D23), unless the person closed that revision during the visit or the
-  viewer already shows that artifact (it then follows the new revision); with a draft in the message box a hidden
-  panel stays hidden and only its tab changes. Phones never open by themselves.
+- **Artifacts on the Mac** (artifacts.md D52, §11.2): opening a card in the conversation shows it in the panel's
+  Artifacts tab. Opening one in a thread in the panel shows it in the conversation's column. Links and other
+  places open a panel over the window. New cards leave the current tab and focus in place. An open viewer follows
+  new revisions while showing the latest and keeps any older revision the person selects.
 - **Menu bar and shortcuts** (`PlatformMenuBar`, `lib/features/desktop/desktop_menus.dart`): Settings… ⌘, · New
   Chat ⌘N · Close Window ⌘W · Edit (undo, cut, copy, paste, select all) · Home / Agents / Sessions / Infra ⌘1–⌘4 ·
   Back ⌘[ · Switch Appearance · full screen · Window (minimize, zoom, AgentConnect ⌘0). In a message box Return
