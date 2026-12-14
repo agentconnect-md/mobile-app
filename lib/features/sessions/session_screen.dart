@@ -835,11 +835,6 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
               model: agent?.model ?? s.model, effort: s.effort, permissionMode: s.permissionMode, agent: agent),
           header: header,
           older: older,
-          // The Mac: a card that arrives while this is open opens in the side panel (D23).
-          onArtifactCards: _panel == null
-              ? null
-              : (cards, composing) => _panel?.cardsArrived(s.sessionId, cards,
-                  composing: composing, app: AppScope.read(context)),
           onAtLatest: (at) {
             _atLatest = at;
             _markRead();

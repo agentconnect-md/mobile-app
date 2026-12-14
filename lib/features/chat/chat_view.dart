@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
-import '../../core/api/artifacts.dart';
 import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/read_state.dart';
@@ -83,13 +82,7 @@ class ChatView extends StatefulWidget {
     this.handle,
     this.draftController,
     this.usage,
-    this.onArtifactCards,
   });
-
-  /// The artifact cards of the transcript's first page and what arrived since (not older pages loaded on
-  /// demand), oldest first, each time they change; [composing] is whether the box holds a draft (Mac: open on
-  /// publish, artifacts.md §11.2).
-  final void Function(List<ArtifactMarker> cards, bool composing)? onArtifactCards;
 
   /// The session's last reported usage: the context ring's numbers until the
   /// live session reports its own.
@@ -476,24 +469,6 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   static const _settleWait = Duration(seconds: 3);
 
   /// [ChatView.header] without the stored copy of the turns shown live.
-  String? _cardsKey;
-
-  /// Tells [ChatView.onArtifactCards] about the cards on screen after the frame, when they changed.
-  void _reportCards(List<Entry> entries) {
-    final report = widget.onArtifactCards;
-    if (report == null) return;
-    final cards = [
-      for (final e in entries)
-        if (e is AgentEntry && e.text.contains('[artifact: ')) ?parseArtifactMarker(e.text)?.artifact,
-    ];
-    final key = cards.map((c) => '${c.artifactId}:${c.revision}').join(',');
-    if (key == _cardsKey) return;
-    _cardsKey = key;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) report(cards, _text.text.trim().isNotEmpty);
-    });
-  }
-
   List<Entry> get _storedShown {
     final mark = _liveMark;
     final c = _chat;
@@ -919,7 +894,6 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final byAuthor = multi || widget.byAuthor;
     final live = c == null ? const <Entry>[] : entriesFromLive(c.items, app.current?.userName, byAgent: byAuthor);
     final entries = groupTools([..._storedShown, ...live]);
-    _reportCards(entries);
     final status = c == null
         ? null
         : c.conn == ChatConn.connecting && c.busy
