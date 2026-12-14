@@ -24,6 +24,7 @@ import '../chat/chat_view.dart';
 import '../chat/mentions.dart';
 import '../chat/run_settings.dart';
 import '../desktop/session_panel.dart';
+import 'coordinator_actions.dart';
 import 'task_widgets.dart';
 import 'thread_screen.dart';
 import 'thread_widgets.dart';
@@ -802,6 +803,17 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           // A merged timeline keeps one chat whichever agent is the focus.
           key: ValueKey(_merged ? 'conversation:${conv.key}' : s.sessionId),
           handle: _chatHandle,
+          coordinatorActions: s.isWebchat && s.coordinator && !s.subsession && conv.sessions.length == 1
+              ? CoordinatorActions(
+                  sessionId: s.sessionId,
+                  agentId: s.agentId,
+                  threads: _threads,
+                  items: _items,
+                  tasks: _tasks,
+                  openThread: (root) => _openThread(root, agent),
+                  openTask: (task) => _openTask(task, agent),
+                )
+              : null,
           agent: agent,
           agentId: s.agentId,
           agentName: s.agentName,

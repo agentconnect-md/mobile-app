@@ -20,6 +20,7 @@ import '../../ui/widgets.dart';
 import '../../core/api/workspace.dart';
 import '../artifacts/artifact_card.dart';
 import '../sessions/task_widgets.dart';
+import '../sessions/coordinator_actions.dart';
 import '../sessions/thread_widgets.dart';
 import 'attachment_views.dart';
 import 'capability_card.dart';
@@ -92,16 +93,18 @@ class AgentEntry extends Entry {
 
 /// The footer under a thread's root: replies, repliers, last reply, task.
 class ThreadFooterEntry extends Entry {
-  const ThreadFooterEntry(this.summary, this.onOpen);
+  const ThreadFooterEntry(this.summary, this.onOpen, {this.repliesOnly = false});
   final ThreadSummary summary;
   final VoidCallback onOpen;
+  final bool repliesOnly;
 }
 
 /// "Replied to a thread: `<task title>`" under a message handed to a task.
 class HandedEntry extends Entry {
-  const HandedEntry(this.title, this.onOpen);
+  const HandedEntry(this.title, this.onOpen, {this.sourceRoot});
   final String? title;
   final VoidCallback onOpen;
+  final String? sourceRoot;
 }
 
 /// "In thread: `<first words of the root>`" where the agent answered in a thread.
@@ -130,6 +133,11 @@ class TaskEntry extends Entry {
   const TaskEntry(this.task, this.onOpen);
   final AgentTask task;
   final VoidCallback? onOpen;
+}
+
+class CoordinatorActionEntry extends Entry {
+  const CoordinatorActionEntry(this.action);
+  final CoordinatorAction action;
 }
 
 class ReasoningEntry extends Entry {
@@ -354,6 +362,13 @@ List<Entry> groupTools(List<Entry> input) {
   return out;
 }
 
+/// Project the selected timeline rows, then form the tool groups for display.
+List<Entry> projectGroupedTimeline(List<Entry> grouped, List<Entry> Function(Iterable<Entry>) project) =>
+    groupTools(project([
+      for (final entry in grouped)
+        if (entry is _ToolGroupEntry) ...entry.tools else entry,
+    ]));
+
 /// Renders one grouped entry.
 class EntryView extends StatelessWidget {
   const EntryView(
@@ -363,11 +378,13 @@ class EntryView extends StatelessWidget {
       this.sessionId,
       this.linkThread,
       this.chat,
+      this.redactTool,
       this.highlight = false,
       this.agentOf,
       this.showAuthor = true});
   final Entry entry;
   final Agent? agent;
+  final bool Function(ToolEntry)? redactTool;
 
   /// A multi-agent room: the agent of a message by its id, so each message shows who wrote it. Null keeps
   /// [agent] for every message.
@@ -443,7 +460,7 @@ class EntryView extends StatelessWidget {
               files: e.files,
               sessionId: sessionId,
               showAuthor: showAuthor)),
-      ThreadFooterEntry() => ThreadFooter(summary: e.summary, agent: agent, onOpen: e.onOpen),
+      ThreadFooterEntry() => ThreadFooter(summary: e.summary, agent: agent, onOpen: e.onOpen, repliesOnly: e.repliesOnly),
       HandedEntry() => ThreadLink(icon: AppIcons.subdirectoryArrowRight, text: l.repliedToThread(e.title ?? l.untitled), onOpen: e.onOpen),
       InThreadEntry() => ThreadLink(icon: AppIcons.forumOutlined, text: l.inThread(e.excerpt ?? '…'), onOpen: e.onOpen),
       ReasoningEntry() => Padding(
@@ -456,7 +473,8 @@ class EntryView extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: p.tertiary, fontStyle: FontStyle.italic, fontSize: 13)),
         ),
-      _ToolGroupEntry() => ToolGroup(tools: e.tools, sessionId: sessionId, by: _runner(e.tools.first.agentId)),
+      _ToolGroupEntry() => ToolGroup(
+          tools: e.tools, sessionId: sessionId, by: _runner(e.tools.first.agentId), redactTool: redactTool),
       NoticeEntry() => Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Center(child: Text(e.text, textAlign: TextAlign.center, style: mono(context, size: 12))),
@@ -475,7 +493,8 @@ class EntryView extends StatelessWidget {
       ElicitEntry() => ElicitCardView(key: ValueKey('elicit:${e.item.requestId}'), item: e.item, chat: chat),
       CapabilityEntry() => CapabilityCardView(key: ValueKey('capability:${e.item.requestId}'), item: e.item),
       TaskEntry() => TaskCard(task: e.task, onOpen: e.onOpen),
-      ToolEntry() => ToolGroup(tools: [e], sessionId: sessionId, by: _runner(e.agentId)),
+      CoordinatorActionEntry() => CoordinatorActionCard(action: e.action, agent: agent),
+      ToolEntry() => ToolGroup(tools: [e], sessionId: sessionId, by: _runner(e.agentId), redactTool: redactTool),
     };
   }
 }
@@ -627,9 +646,10 @@ class _AgentMessage extends StatelessWidget {
 /// "> Ran 2 commands": collapsed by default; each command shows its output
 /// preview; a truncated body loads the rest on demand.
 class ToolGroup extends StatefulWidget {
-  const ToolGroup({super.key, required this.tools, this.sessionId, this.by});
+  const ToolGroup({super.key, required this.tools, this.sessionId, this.by, this.redactTool});
   final List<ToolEntry> tools;
   final String? sessionId;
+  final bool Function(ToolEntry)? redactTool;
 
   /// The agent that ran them, named in a multi-agent room ("Agent B ran 2 commands").
   final String? by;
@@ -675,7 +695,12 @@ class _ToolGroupState extends State<ToolGroup> {
             child: Column(children: [
               for (var i = 0; i < widget.tools.length; i++) ...[
                 if (i > 0) Divider(height: 1, color: p.hairline),
-                _ToolRow(tool: widget.tools[i], sessionId: widget.sessionId),
+                _ToolRow(
+                  key: ValueKey((widget.sessionId, widget.tools[i].toolCallId, i)),
+                  tool: widget.tools[i],
+                  sessionId: widget.sessionId,
+                  redacted: widget.redactTool?.call(widget.tools[i]) ?? false,
+                ),
               ],
             ]),
           ),
@@ -685,9 +710,10 @@ class _ToolGroupState extends State<ToolGroup> {
 }
 
 class _ToolRow extends StatefulWidget {
-  const _ToolRow({required this.tool, this.sessionId});
+  const _ToolRow({super.key, required this.tool, this.sessionId, required this.redacted});
   final ToolEntry tool;
   final String? sessionId;
+  final bool redacted;
   @override
   State<_ToolRow> createState() => _ToolRowState();
 }
@@ -740,7 +766,8 @@ class _ToolRowState extends State<_ToolRow> {
     final l = AppLocalizations.of(context);
     final p = context.pal;
     final t = widget.tool;
-    final preview = _full ?? pretty(t.body);
+    final preview = widget.redacted ? '' : _full ?? pretty(t.body);
+    final title = widget.redacted ? 'sendMessage' : t.title;
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -748,7 +775,7 @@ class _ToolRowState extends State<_ToolRow> {
           Text('>_', style: mono(context, size: 12, color: t.status == 'failed' ? p.error : p.tertiary)),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(t.title.isEmpty ? '…' : t.title,
+            child: Text(title.isEmpty ? '…' : title,
                 maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: p.ink)),
           ),
         ]),
@@ -765,7 +792,7 @@ class _ToolRowState extends State<_ToolRow> {
             ),
           ),
         ],
-        if (t.truncated && _full == null && widget.sessionId != null)
+        if (!widget.redacted && t.truncated && _full == null && widget.sessionId != null)
           Padding(
             padding: const EdgeInsets.only(left: 16),
             child: TextButton(onPressed: _loading ? null : _showFull, child: Text(_loading ? l.loadingShort : l.showFull)),

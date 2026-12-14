@@ -67,7 +67,7 @@ class LiveItem {
   /// `not_connected` when the last answer didn't go out.
   String? elicitError;
 
-  /// The turn this item came in (question cards: a card can't outlive its turn).
+  /// The turn associated with a sent message, a tool call or a question card.
   String? turnId;
 
   /// A capability request card; where it stands is read from the request itself.
@@ -85,6 +85,8 @@ class LiveItem {
   bool steer = false;
   bool steered = false;
   final String? key; // segmentId / toolCallId
+  String? postId; // acknowledged identity of a locally sent user message
+  String? toolSessionId; // the session whose runtime reported the tool
   String? status;
   final String? requestId;
   final String? detail;
@@ -602,6 +604,11 @@ class ChatController extends ChangeNotifier {
   void _onFrame(String raw) {
     final f = decodeFrame(raw);
     if (f == null) return;
+    if (f case AckFrame(accepted: true, turnId: final turn?, postId: final post?) when post.isNotEmpty) {
+      for (final item in items) {
+        if (item.kind == LiveKind.user && item.turnId == turn) item.postId = post;
+      }
+    }
     switch (f) {
       case ReadyFrame():
         roster = f.roster;
@@ -1180,6 +1187,7 @@ class ChatController extends ChangeNotifier {
         }
       case ToolEvent():
         final cur = _tools[e.toolCallId];
+        final toolSession = o.status?.sessionId ?? (multi ? null : run?.sessionId);
         if (cur != null) {
           cur.status = e.status;
           if (e.title != null && e.title!.isNotEmpty) cur.text = e.title!;
@@ -1189,6 +1197,8 @@ class ChatController extends ChangeNotifier {
           items.add(it);
         }
         statusLine = 'tool';
+        if (o.turnId != null) _tools[e.toolCallId]?.turnId = o.turnId;
+        if (toolSession != null) _tools[e.toolCallId]?.toolSessionId = toolSession;
         statusTool = cur?.text ?? e.title;
         lane
           ?..statusLine = 'tool'
@@ -1317,6 +1327,7 @@ class ChatController extends ChangeNotifier {
     final frame = _encode({'text': t, 'turnId': id, 'steer': true});
     _steers[id] = _Steer(item, frame, ++_seq, _socket);
     _steerIds.add(id);
+    item.turnId = id;
     _write(frame);
   }
 
@@ -1347,6 +1358,7 @@ class ChatController extends ChangeNotifier {
     _segments.clear();
     _lanes.removeWhere((_, l) => l.done);
     _turnId = newTurnId();
+    items.last.turnId = _turnId;
     final payload = <String, Object?>{
       'text': t,
       'turnId': _turnId,
@@ -1399,6 +1411,8 @@ class ChatController extends ChangeNotifier {
 
   /// A lane is still being written: an agent-started turn can outlive the person's.
   bool get streaming => _lanes.values.any((l) => !l.done);
+
+  String? get activeTurnId => _turnId;
 
   /// Answers an in-stream approval card.
   void answerPermission(LiveItem item, bool allow) {

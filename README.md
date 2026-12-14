@@ -78,9 +78,11 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   screen with the app in front. `lib/core/last_read_store.dart` keeps only session id and seq (`shared_preferences`,
   the 300 most recently read sessions, cleared when the last account signs out); never message content.
 - **Threads** (coordinator web chats on daemons with `webchat-threads-v1`): the timeline is read with `view=roots`, so
-  thread replies stay off it; each root gets its thread's footer (holding task and state, repliers, reply count, last
-  reply), a message handed to a task shows "Replied to a thread: …", and rows the agent wrote in a thread become one
-  "In thread: …" line. A footer, or long press → Reply in thread, opens the thread full screen (older pages on demand,
+  thread replies stay off it. The coordinator shows **Start a task** or **Started a new task** under the message
+  that started the task. **Sent to task** confirms a handoff to a known task, with its title, state and thread
+  link when readable. The user's prompt stays in the user message. Ordinary replies keep their existing footer
+  and thread link, and rows the agent wrote in a thread become one "In thread: …" line.
+  A footer, or long press → Reply in thread, opens the thread full screen (older pages on demand,
   refreshed on live activity). A task-held thread writes through the task's continuation with `thread` (run settings
   and the task's approvals there too); an unowned thread writes to the coordinator on the conversation's chat. Older
   daemons (409 `DAEMON_FEATURE_MISSING`) keep the flat view and task cards. On a relay with
