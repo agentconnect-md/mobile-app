@@ -13,11 +13,13 @@ import '../../core/webchat/addressing.dart';
 import '../../core/webchat/attach_tray.dart';
 import '../../core/webchat/attachments.dart';
 import '../../core/webchat/chat_controller.dart';
+import '../../core/webchat/frames.dart' show PostFrame;
 import '../../core/webchat/roster_edit.dart';
 import '../../core/coordinator.dart' show roomBlock;
 import '../../l10n/app_localizations.dart';
 import '../../ui/theme.dart';
 import '../home/home_screen.dart' show SendButton;
+import '../sessions/task_results.dart';
 import 'attachment_views.dart';
 import 'bubbles.dart';
 import 'mcp_approval_card.dart';
@@ -68,6 +70,8 @@ class ChatView extends StatefulWidget {
     this.runDefaults,
     this.thread,
     this.anyThread = false,
+    this.results,
+    this.hideTaskPosts = false,
     this.focusSeq,
     this.focusSource,
     this.fillRequestId,
@@ -134,6 +138,9 @@ class ChatView extends StatefulWidget {
 
   /// A task's own continuation (see [ChatController.anyThread]).
   final bool anyThread;
+
+  final CoordinatorResults? results;
+  final bool hideTaskPosts;
 
   /// A message a link names: scrolled to and briefly highlighted once shown.
   final int? focusSeq;
@@ -464,7 +471,50 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     }
     // The session refreshes its transcript when a turn ends; once that holds
     // the live turn, the stored rows take the live copy's place.
+    if (widget.results == null || old.sessionId != widget.sessionId) _pendingResults.clear();
+    if (_pendingResults.isNotEmpty) {
+      for (final e in widget.older.followedBy(widget.header).whereType<AgentEntry>()) {
+        _pendingResults.remove(e.result?.messageId);
+      }
+    }
     _settle();
+  }
+
+  // Independent of the ordinary live tail: dropping a settled turn must
+  // never drop an unsaved publication or resurrect it after a reconnect.
+  final _pendingResults = <String, PostFrame>{};
+
+  void _onTaskPost(PostFrame post) {
+    final reply = post.taskReply!;
+    final results = widget.results;
+    if (results == null || _pendingResults.containsKey(reply.messageId)) return;
+    if (widget.older.followedBy(widget.header).whereType<AgentEntry>().any(
+        (e) => e.result?.messageId == reply.messageId)) {
+      return;
+    }
+    // Refresh even for an unknown task. Only the saved history can admit it.
+    results.onDelivery?.call();
+    if (results.knows(reply)) setState(() => _pendingResults[reply.messageId] = post);
+  }
+
+  Iterable<AgentEntry> _liveResults(CoordinatorResults results) sync* {
+    for (final post in _pendingResults.values) {
+      final (text, files) = splitFilesMarker(post.text);
+      yield AgentEntry(text, postId: post.postId, agentId: post.agentId, images: post.images, files: files,
+          timeUs: post.timeUs, result: results.resolve(post.taskReply!, root: post.thread));
+    }
+  }
+
+  (List<Entry>, List<Entry> Function(List<Entry>)) _transcriptGroups() {
+    final results = widget.results;
+    if (results == null) return (groupTools(widget.older), groupTools);
+    // Deduplicate across earlier and recent rows before grouping adjacent tool calls.
+    final seen = <String>{};
+    final older = groupTools(mergeTaskResults(widget.older, seen));
+    return (
+      older,
+      (rows) => groupTools(mergeTaskResults([...rows, ..._liveResults(results)], seen)),
+    );
   }
 
   /// The last transcript seq stored when the live chat began showing a turn:
@@ -521,6 +571,8 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
       thread: widget.thread,
       anyThread: widget.anyThread,
       continuationThread: widget.continuationThread,
+      onTaskPost: widget.results == null ? null : _onTaskPost,
+      hideTaskPosts: widget.hideTaskPosts,
       newRoster: widget.sessionId == null && widget.conversationId == null ? widget.roster : const [],
     )
       ..attachOnReady = widget.attachOnOpen
@@ -948,6 +1000,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final multi = _multi;
     final byAuthor = multi || widget.byAuthor;
     final live = c == null ? const <Entry>[] : entriesFromLive(c.items, app.current?.userName, byAgent: byAuthor);
+    final (older, groupTools) = _transcriptGroups();
     final entries = groupTools([..._storedShown, ...live]);
     final status = c == null
         ? null
@@ -1031,7 +1084,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
           buildAll: focusing && !_highlight && _focusKey.currentContext == null,
           earlier: [
             ?widget.earlier,
-            ...rowsOf(groupTools(widget.older)),
+            ...rowsOf(older),
           ],
           rows: [
             if (widget.headerSliver != null && live.isEmpty) widget.headerSliver!,

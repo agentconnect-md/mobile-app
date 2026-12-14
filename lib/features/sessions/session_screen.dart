@@ -26,6 +26,7 @@ import '../chat/run_settings.dart';
 import '../desktop/session_panel.dart';
 import 'coordinator_actions.dart';
 import 'task_widgets.dart';
+import 'task_results.dart';
 import 'thread_screen.dart';
 import 'thread_widgets.dart';
 import 'workspace_sheet.dart';
@@ -95,6 +96,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   bool _started = false;
   bool _threadOpened = false;
   List<AgentTask> _tasks = [];
+  Set<String> _hiddenTasks = {};
   int _taskRequest = 0;
 
   /// The session's detail: the conversation it is a task of.
@@ -129,6 +131,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       _session = widget.conversation.sessions.firstWhere((x) => x.sessionId == sessionId);
       _info = null;
       _tasks = [];
+      _hiddenTasks = {};
     });
     if (!_merged) _load();
     _loadInfo();
@@ -411,19 +414,23 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _sub = app.live?.events.listen((e) {
       final ids = widget.conversation.sessions.map((s) => s.sessionId);
       if (e.kind != 'connected' && e.sessionId != null && !ids.contains(e.sessionId)) return;
-      _debounce?.cancel();
-      _debounce = Timer(const Duration(milliseconds: 700), () {
-        if (mounted) {
-          _load(silent: true);
-          _loadTasks();
-        }
-      });
+      _refreshSoon();
     });
     _load();
     _loadTasks();
     _loadInfo();
     _newProbe();
     _publish();
+  }
+
+  void _refreshSoon() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) {
+        _load(silent: true);
+        _loadTasks();
+      }
+    });
   }
 
   Future<void> _loadInfo() async {
@@ -507,6 +514,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     try {
       final rows = await app.client.tasks(app.current!.orgId, _session.agentId, _session.sessionId);
       tasks = rows.where((row) => row.visible).toList();
+      if (!mounted || request != _taskRequest) return;
+      _hiddenTasks = {for (final row in rows) if (!row.visible) ?row.sessionId};
     } catch (_) {
       tasks = [];
     }
@@ -547,7 +556,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final out = <Entry>[];
     for (final e in entries) {
       out.add(e);
-      if (e is AgentEntry && e.postId != null) {
+      if (e is AgentEntry && e.result == null && e.postId != null) {
         for (final t in _tasks.where((t) => t.openedForMessageId == e.postId)) {
           drawn.add(t);
           out.add(TaskEntry(t, t.sessionId == null ? null : () => _openTask(t, agent)));
@@ -709,10 +718,6 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     return ok;
   }
 
-  List<Entry> _entries(List<TranscriptItem> items, Agent? agent) => _threaded
-      ? threadedEntries(items, _threads, (root) => _openThread(root, agent), slack: _session.platform == 'slack')
-      : entriesFromTranscript(items);
-
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -759,6 +764,24 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       final recent = _pager.recent;
       DateTime? startOf(List<TranscriptItem> part) => part.isEmpty ? null : part.first.ts ?? s.lastActivityAt;
       final placed = <AgentTask>{};
+      final results = s.isWebchat && s.coordinator && !s.subsession && _agentIds.length == 1
+          ? CoordinatorResults(
+              threads: _threads.values,
+              tasks: _tasks,
+              hidden: _hiddenTasks,
+              onDelivery: _refreshSoon,
+              openThread: (root) => _openThread(root, agent),
+              openTask: (task) => _openTask(task, agent),
+            )
+          : null;
+      final hideTaskPosts = s.isWebchat && s.subsession;
+      List<Entry> project(List<TranscriptItem> rows) {
+        if (hideTaskPosts) rows = rows.where((i) => i.taskReply == null).toList();
+        return _threaded
+            ? threadedEntries(rows, _threads, (root) => _openThread(root, agent),
+                slack: s.platform == 'slack', results: results)
+            : entriesFromTranscript(rows, results: results);
+      }
       // "New" goes above the first row that arrived since this was last read here.
       final newSeq = newDividerSeq(_items, _readMark);
       final newRow = _merged
@@ -768,11 +791,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         final first = startOf(items);
         final cut = newRow == null ? -1 : items.indexWhere((i) => identical(i, newRow));
         final entries = cut < 0
-            ? _entries(items, agent)
+            ? project(items)
             : [
-                ..._entries(items.sublist(0, cut), agent),
-                const NewDividerEntry(),
-                ..._entries(items.sublist(cut), agent),
+                ...project(items.sublist(0, cut)),
+                NewDividerEntry(timeUs: items[cut].timeUs),
+                ...project(items.sublist(cut)),
               ];
         return [
           // The divider leads when the part starts with the new rows.
@@ -846,6 +869,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           runDefaults: RunDefaults(
               model: agent?.model ?? s.model, effort: s.effort, permissionMode: s.permissionMode, agent: agent),
           header: header,
+          results: results,
+          hideTaskPosts: hideTaskPosts,
           older: older,
           onAtLatest: (at) {
             _atLatest = at;

@@ -33,8 +33,8 @@ int storedBefore(List<Entry> stored, int mark) {
 }
 
 /// What to show of [stored] beside the live copy: everything before the live
-/// turns' stored rows, and after that only messages from people that the
-/// live chat doesn't show itself (someone else writing in the conversation).
+/// turns' stored rows, and after that independent task results and messages
+/// from people that the live chat doesn't show itself.
 List<Entry> storedBesideLive(List<Entry> stored, int mark, List<LiveItem> live) {
   final cut = storedBefore(stored, mark);
   if (cut == stored.length) return stored;
@@ -44,7 +44,8 @@ List<Entry> storedBesideLive(List<Entry> stored, int mark, List<LiveItem> live) 
   };
   return [
     ...stored.take(cut),
-    ...stored.skip(cut).where((e) => e is UserEntry && !sent.contains(e.text.trim())),
+    ...stored.skip(cut).where((e) =>
+        (e is AgentEntry && e.result != null) || (e is UserEntry && !sent.contains(e.text.trim()))),
   ];
 }
 
@@ -57,6 +58,8 @@ List<Entry> storedBesideLive(List<Entry> stored, int mark, List<LiveItem> live) 
 /// sent and something after it. [waited] says the chat has been quiet for a
 /// while: whatever is stored by then is taken as the turn.
 bool liveTurnStored(List<Entry> tail, List<LiveItem> live, {required bool waited}) {
+  // A task may publish while an unrelated turn is still waiting for storage.
+  tail = tail.where((e) => e is! AgentEntry || e.result == null).toList();
   if (tail.isEmpty) return false;
   String? sent;
   String? reply;
@@ -72,4 +75,40 @@ bool liveTurnStored(List<Entry> tail, List<LiveItem> live, {required bool waited
   if (sent == null) return waited;
   final at = tail.lastIndexWhere((e) => e is UserEntry && e.text.trim() == sent);
   return at >= 0 && (waited || at < tail.length - 1);
+}
+
+/// The saved copy wins. Keep ordinary rows in their original order, placing
+/// only timed results by delivery time. Ties retain their arrival order.
+List<Entry> mergeTaskResults(List<Entry> entries, Set<String> seen) {
+  final ordinary = <(int, Entry)>[];
+  final timed = <(int, int, AgentEntry)>[];
+  for (final (index, entry) in entries.indexed) {
+    if (entry is AgentEntry && entry.result != null) {
+      if (!seen.add(entry.result!.messageId)) continue;
+      if (entry.timeUs case final time?) {
+        timed.add((time, index, entry));
+        continue;
+      }
+    }
+    ordinary.add((index, entry));
+  }
+  if (timed.isEmpty) return ordinary.length == entries.length ? entries : [for (final row in ordinary) row.$2];
+  timed.sort((a, b) => a.$1 == b.$1 ? a.$2.compareTo(b.$2) : a.$1.compareTo(b.$1));
+  final out = <Entry>[];
+  var next = 0;
+  for (final (index, e) in ordinary) {
+    final time = e.timeUs;
+    while (next < timed.length) {
+      final (delivery, original, result) = timed[next];
+      // Keep the original position relative to undated or simultaneous rows.
+      if (time == null || time == delivery ? original > index : delivery > time) break;
+      out.add(result);
+      next++;
+    }
+    out.add(e);
+  }
+  for (; next < timed.length; next++) {
+    out.add(timed[next].$3);
+  }
+  return out;
 }

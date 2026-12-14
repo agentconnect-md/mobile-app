@@ -19,6 +19,7 @@ import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../../core/api/workspace.dart';
 import '../artifacts/artifact_card.dart';
+import '../sessions/task_results.dart';
 import '../sessions/task_widgets.dart';
 import '../sessions/coordinator_actions.dart';
 import '../sessions/thread_widgets.dart';
@@ -36,12 +37,17 @@ import '../../ui/platform.dart';
 /// One thing shown in a conversation, from the stored transcript or the live
 /// stream. Consecutive tool calls are grouped into "Ran N commands".
 sealed class Entry {
-  const Entry();
+  const Entry({this.timeUs});
+
+  /// Delivery time for positioning independent task results. Decorations
+  /// without their own timestamp stay with the preceding message.
+  final int? timeUs;
 }
 
 class UserEntry extends Entry {
   const UserEntry(this.text, this.name,
       {this.postId,
+      super.timeUs,
       this.seq,
       this.images = const [],
       this.files = const [],
@@ -71,6 +77,8 @@ class UserEntry extends Entry {
 class AgentEntry extends Entry {
   const AgentEntry(this.text,
       {this.postId,
+      super.timeUs,
+      this.result,
       this.seq,
       this.images = const [],
       this.files = const [],
@@ -78,6 +86,7 @@ class AgentEntry extends Entry {
       this.agentId,
       this.source});
   final String text;
+  final TaskResult? result;
 
   /// The member session it was read from in a merged timeline: its link names that session.
   final String? source;
@@ -109,7 +118,7 @@ class HandedEntry extends Entry {
 
 /// "In thread: `<first words of the root>`" where the agent answered in a thread.
 class InThreadEntry extends Entry {
-  const InThreadEntry(this.excerpt, this.onOpen);
+  const InThreadEntry(this.excerpt, this.onOpen, {super.timeUs});
   final String? excerpt;
   final VoidCallback onOpen;
 }
@@ -141,12 +150,13 @@ class CoordinatorActionEntry extends Entry {
 }
 
 class ReasoningEntry extends Entry {
-  const ReasoningEntry(this.text);
+  const ReasoningEntry(this.text, {super.timeUs});
   final String text;
 }
 
 class ToolEntry extends Entry {
-  const ToolEntry({required this.title, this.status, this.body, this.truncated = false, this.toolCallId, this.agentId});
+  const ToolEntry({required this.title, this.status, this.body, this.truncated = false,
+      this.toolCallId, this.agentId, super.timeUs});
   final String title;
 
   /// The agent that ran it, when known: a group of commands never mixes two agents'.
@@ -174,7 +184,7 @@ class TimeEntry extends Entry {
 /// "New": above the first message that arrived since the conversation was
 /// last read on this device.
 class NewDividerEntry extends Entry {
-  const NewDividerEntry();
+  const NewDividerEntry({super.timeUs});
 }
 
 /// In-stream approval from the live chat (answered with a choice frame).
@@ -236,25 +246,28 @@ class _ToolGroupEntry extends Entry {
   final List<ToolEntry> tools;
 }
 
-List<Entry> entriesFromTranscript(List<TranscriptItem> items) => [
+List<Entry> entriesFromTranscript(List<TranscriptItem> items, {CoordinatorResults? results}) => [
       for (final i in items)
-        switch (i.kind) {
-          ItemKind.user =>
-            UserEntry(i.text, i.senderName,
-                postId: i.postId, seq: i.seq, images: i.images, files: i.files, source: i.source),
-          ItemKind.agent =>
-            AgentEntry(i.text,
-                postId: i.postId, seq: i.seq, images: i.images, files: i.files, agentId: i.sender, source: i.source),
-          ItemKind.reasoning => ReasoningEntry(i.text),
-          ItemKind.tool => ToolEntry(
-              title: i.text,
-              status: i.toolStatus,
-              body: i.body,
-              truncated: i.truncated,
-              toolCallId: i.toolCallId,
-              agentId: i.sender),
-          ItemKind.other => _savedCard(i),
-        },
+        if (results == null || i.taskReply?.internal != true)
+          switch (i.kind) {
+            ItemKind.user =>
+              UserEntry(i.text, i.senderName,
+                  postId: i.postId, seq: i.seq, images: i.images, files: i.files, source: i.source, timeUs: i.timeUs),
+            ItemKind.agent =>
+              AgentEntry(i.text,
+                  result: i.taskReply == null ? null : results?.resolve(i.taskReply!, root: i.thread), timeUs: i.timeUs,
+                  postId: i.postId, seq: i.seq, images: i.images, files: i.files, agentId: i.sender, source: i.source),
+            ItemKind.reasoning => ReasoningEntry(i.text, timeUs: i.timeUs),
+            ItemKind.tool => ToolEntry(
+                timeUs: i.timeUs,
+                title: i.text,
+                status: i.toolStatus,
+                body: i.body,
+                truncated: i.truncated,
+                toolCallId: i.toolCallId,
+                agentId: i.sender),
+            ItemKind.other => _savedCard(i),
+          },
     ];
 
 /// How often [header] holds a user entry with [text].
@@ -273,7 +286,7 @@ bool transcriptHasLiveTurn(List<Entry> header, List<LiveItem> live, {required in
   for (var k = header.length - 1; k >= 0; k--) {
     final e = header[k];
     if (e is UserEntry && e.text.trim() == sent) {
-      return header.skip(k + 1).any((x) => x is AgentEntry);
+      return header.skip(k + 1).any((x) => x is AgentEntry && x.result == null);
     }
   }
   return false;
@@ -294,10 +307,10 @@ List<Entry> entriesFromLive(List<LiveItem> items, String? myName, {bool byAgent 
       for (final i in byAgent ? groupLiveByAgent(items) : items)
         switch (i.kind) {
           LiveKind.user => UserEntry(i.text, myName,
-              images: i.images, files: i.files, steered: i.steer ? i.steered : null),
-          LiveKind.agent => AgentEntry(i.text, images: i.images, files: i.files, agentId: i.agentId),
-          LiveKind.thinking => ReasoningEntry(i.text),
-          LiveKind.tool => ToolEntry(title: i.text, status: i.status, agentId: i.agentId),
+              images: i.images, files: i.files, steered: i.steer ? i.steered : null, timeUs: i.timeUs),
+          LiveKind.agent => AgentEntry(i.text, images: i.images, files: i.files, agentId: i.agentId, timeUs: i.timeUs),
+          LiveKind.thinking => ReasoningEntry(i.text, timeUs: i.timeUs),
+          LiveKind.tool => ToolEntry(title: i.text, status: i.status, agentId: i.agentId, timeUs: i.timeUs),
           LiveKind.notice => NoticeEntry(i.text),
           LiveKind.permission => LivePermissionEntry(i),
           LiveKind.fill => FillEntry(i),
@@ -454,6 +467,7 @@ class EntryView extends StatelessWidget {
       AgentEntry() => _message(context, e.text, e.onReplyInThread,
           _AgentMessage(
               text: e.text,
+              result: e.result,
               agent: _author(e.agentId),
               fallbackName: e.agentId == null || agentOf == null ? null : shortAgentId(e.agentId!),
               images: e.images,
@@ -571,6 +585,7 @@ String shortAgentId(String id) => id.length > 8 ? id.substring(0, 8) : id;
 class _AgentMessage extends StatelessWidget {
   const _AgentMessage(
       {required this.text,
+      this.result,
       required this.agent,
       this.fallbackName,
       this.images = const [],
@@ -578,6 +593,7 @@ class _AgentMessage extends StatelessWidget {
       this.sessionId,
       this.showAuthor = true});
   final String text;
+  final TaskResult? result;
   final Agent? agent;
 
   /// The name shown when [agent] is unknown.
@@ -595,6 +611,12 @@ class _AgentMessage extends StatelessWidget {
     // A publication ends in an artifact marker: the text before it is the caption, the marker a card.
     final published = parseArtifactMarker(text);
     final caption = published == null ? text : published.caption.trimRight();
+    final attachmentCards = AttachmentCards(images: images, files: files);
+    final artifact = published == null ? null : ArtifactCard(
+      key: ValueKey('artifact:${published.artifact.artifactId}:${published.artifact.revision}'),
+      marker: published.artifact,
+      sessionId: sessionId,
+    );
     final name = a?.label ?? fallbackName ?? '';
     return Padding(
       padding: EdgeInsets.only(top: showAuthor ? 6 : 0, bottom: 4),
@@ -610,32 +632,39 @@ class _AgentMessage extends StatelessWidget {
               Text(name, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.agentName)),
               const SizedBox(height: 4),
             ],
-            if (caption.isNotEmpty)
+            if (result case final card?)
               ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: bubbleWidth(context, 0.78)),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: p.agentBubble,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: p.agentBubbleBorder),
-                  ),
-                  child: MessageMarkdown(caption),
-                ),
-              ),
-            if (published != null)
-              Padding(
-                padding: EdgeInsets.only(top: caption.isEmpty ? 0 : 6),
-                child: ConstrainedBox(
+                child: TaskResultCard(result: card, content: [
+                  if (caption.isNotEmpty) MessageMarkdown(caption),
+                  ?artifact,
+                  attachmentCards,
+                ]),
+              )
+            else ...[
+              if (caption.isNotEmpty)
+                ConstrainedBox(
                   constraints: BoxConstraints(maxWidth: bubbleWidth(context, 0.78)),
-                  child: ArtifactCard(
-                    key: ValueKey('artifact:${published.artifact.artifactId}:${published.artifact.revision}'),
-                    marker: published.artifact,
-                    sessionId: sessionId,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: p.agentBubble,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: p.agentBubbleBorder),
+                    ),
+                    child: MessageMarkdown(caption),
                   ),
                 ),
-              ),
-            AttachmentCards(images: images, files: files),
+              if (artifact != null)
+                Padding(
+                  padding: EdgeInsets.only(top: caption.isEmpty ? 0 : 6),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: bubbleWidth(context, 0.78)),
+                    child: artifact,
+                  ),
+                ),
+              attachmentCards,
+            ],
           ]),
         ),
       ]),

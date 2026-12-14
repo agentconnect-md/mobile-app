@@ -6,6 +6,7 @@ import '../../ui/format.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../chat/bubbles.dart';
+import 'task_results.dart';
 import 'transcript.dart';
 import '../../ui/icons.dart';
 
@@ -18,13 +19,23 @@ List<Entry> threadedEntries(
   Map<String, ThreadSummary> threads,
   void Function(String rootId) open, {
   bool slack = false,
+  CoordinatorResults? results,
 }) {
   final out = <Entry>[];
   String? lastThread;
   for (final i in items) {
+    // Published answers belong to the coordinator even when threadPost is
+    // set. They aren't roots and never contribute another thread footer.
+    if (results != null && i.taskReply != null) {
+      if (!i.taskReply!.internal) {
+        lastThread = null;
+        out.addAll(entriesFromTranscript([i], results: results));
+      }
+      continue;
+    }
     final t = i.thread;
     if (t != null) {
-      if (t != lastThread) out.add(InThreadEntry(threads[t]?.rootExcerpt, () => open(t)));
+      if (t != lastThread) out.add(InThreadEntry(threads[t]?.rootExcerpt, () => open(t), timeUs: i.timeUs));
       lastThread = t;
       continue;
     }
@@ -37,9 +48,11 @@ List<Entry> threadedEntries(
     switch (i.kind) {
       case ItemKind.user:
         out.add(UserEntry(i.text, i.senderName,
+            timeUs: i.timeUs,
             postId: root, seq: i.seq, images: i.images, files: i.files, onReplyInThread: reply, source: i.source));
       case ItemKind.agent:
         out.add(AgentEntry(i.text,
+            timeUs: i.timeUs,
             postId: root,
             seq: i.seq,
             images: i.images,

@@ -4,6 +4,7 @@ import '../api/capability_requests.dart';
 import '../api/models.dart';
 import 'attachments.dart';
 import 'elicit.dart';
+import 'task_reply.dart';
 
 /// Decoded server frame for the live chat connection.
 sealed class ChatFrame {
@@ -196,9 +197,24 @@ class RunStatus {
 }
 
 class PostFrame extends ChatFrame {
-  const PostFrame(
-      {this.postId, required this.text, required this.fromAgent, this.agentId, this.thread, this.images = const []});
+  const PostFrame({
+    this.postId,
+    required this.text,
+    required this.fromAgent,
+    this.agentId,
+    this.thread,
+    this.images = const [],
+    this.conversationId,
+    this.at,
+    this.taskReply,
+  });
   final String? postId;
+  final String? conversationId;
+  final TaskReply? taskReply;
+
+  /// Canonical delivery time at the origin, in epoch milliseconds.
+  final int? at;
+  int? get timeUs => at == null ? null : at! * 1000;
 
   /// The agent that wrote it (`author.agentId`).
   final String? agentId;
@@ -556,11 +572,15 @@ ChatFrame? decodeFrame(String raw) {
       );
     case 'post':
       final p = asMap(m['post']);
+      final author = asMap(p['author']);
       return PostFrame(
         postId: asStr(p['postId']),
+        conversationId: asStr(p['conversationId']),
+        at: p['at'] is int ? p['at'] as int : null,
+        taskReply: author['kind'] == 'agent' ? TaskReply.fromEnvelope(p) : null,
         text: asStr(p['text']) ?? '',
-        fromAgent: asStr(asMap(p['author'])['kind']) != 'user',
-        agentId: asStr(asMap(p['author'])['agentId']),
+        fromAgent: asStr(author['kind']) != 'user',
+        agentId: asStr(author['agentId']),
         thread: asStr(p['thread']),
         images: [
           ...ImageAttachment.listFrom(p['attachments']),
