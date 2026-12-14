@@ -69,6 +69,8 @@ void main() {
     expect(theme.appBarTheme.titleTextStyle?.fontSize, 17);
     await tester.tap(find.text('Sessions'));
     expect(picked, 2);
+    await tester.pumpWidget(app((_) => const Spinner(), tab: 3));
+    expect(find.byIcon(CupertinoIcons.layers_fill), findsOneWidget);
   });
 
   on('Android: Material navigation bar, ripple, left 20 pt title', TargetPlatform.android, (tester) async {
@@ -82,6 +84,7 @@ void main() {
     expect(theme.appBarTheme.centerTitle, isFalse);
     expect(theme.appBarTheme.titleTextStyle?.fontSize, 20);
     expect(AppIcons.iosShare, Icons.ios_share);
+    expect(find.byIcon(Icons.layers_outlined), findsOneWidget);
   });
 
   Future<bool?> confirm(BuildContext c) =>

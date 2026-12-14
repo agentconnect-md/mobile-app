@@ -9,16 +9,16 @@ import '../core/auth/qr_link.dart';
 import '../core/share_links.dart';
 import 'agents/agents_screen.dart';
 import 'artifacts/artifact_open.dart';
+import 'artifacts/artifacts_page.dart';
 import 'artifacts/shared_artifact_viewer.dart';
 import 'nav.dart';
 import 'home/home_screen.dart';
-import 'infra/infra_screen.dart';
 import 'sessions/open_link.dart';
 import 'sessions/sessions_screen.dart';
 import '../ui/platform.dart';
 import '../ui/tab_bar.dart';
 
-/// Home · Agents · Sessions · Infra, as in the design.
+/// Home · Agents · Sessions · Artifacts.
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
   @override
@@ -26,7 +26,9 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
+  static const _artifactsTab = 3;
   int _tab = 0;
+  bool _openedArtifacts = false;
   StreamSubscription<String>? _links;
   StreamSubscription<OpenTarget>? _opens;
 
@@ -95,14 +97,21 @@ class _HomeShellState extends State<HomeShell> {
     // for simulator screenshots.
     if (kDebugMode) {
       Native.debugTab().then((t) {
-        if (mounted && t != null && t >= 0 && t < 4) setState(() => _tab = t);
+        if (mounted && t != null && t >= 0 && t <= _artifactsTab) _selectTab(t);
       });
     }
   }
 
   void _go(int i) {
     if (i != _tab) Haptics.selection();
-    setState(() => _tab = i);
+    _selectTab(i);
+  }
+
+  void _selectTab(int i) {
+    setState(() {
+      _tab = i;
+      if (i == _artifactsTab) _openedArtifacts = true;
+    });
   }
 
   @override
@@ -116,7 +125,7 @@ class _HomeShellState extends State<HomeShell> {
         HomeScreen(key: ValueKey('h$account'), onTab: _go),
         AgentsScreen(key: ValueKey('a$account')),
         SessionsScreen(key: ValueKey('s$account')),
-        InfraScreen(key: ValueKey('i$account')),
+        _openedArtifacts ? ArtifactsPage(key: ValueKey('r$account'), root: true) : const SizedBox.shrink(),
       ]),
       bottomNavigationBar: ListenableBuilder(
         listenable: Listenable.merge([approvals, app.orgData, app.reads]),
