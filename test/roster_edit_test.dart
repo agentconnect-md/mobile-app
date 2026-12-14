@@ -46,7 +46,7 @@ class _Api extends ApiClient {
   String? refuse;
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     if (path.endsWith('/token')) throw ApiException(503);
     return null;
   }
@@ -101,7 +101,8 @@ class _App extends AppState {
       ..agents = _agents
       ..machines = [_daemon('d-new'), _daemon('d-old', multi: false), _daemon('d-down', status: 'offline')]
       ..recent = const []
-      ..myChats = const [];
+      ..myChats = const []
+      ..homePage = const ConversationPage(conversations: []);
   }
 
   @override

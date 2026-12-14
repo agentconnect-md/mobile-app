@@ -31,7 +31,7 @@ class _Tokens implements TokenProvider {
 class _Api extends ApiClient {
   _Api() : super('https://api.example.test/v1', _Tokens());
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     if (method == 'GET' && path.endsWith('/agents')) return [];
     return null;
   }
@@ -54,7 +54,8 @@ class _App extends AppState {
       ]
       ..machines = [Machine(id: 'd1', name: 'd1', status: 'ready', health: 'ok', cloud: false, features: const {})]
       ..recent = const []
-      ..myChats = const [];
+      ..myChats = const []
+      ..homePage = const ConversationPage(conversations: []);
   }
 
   @override

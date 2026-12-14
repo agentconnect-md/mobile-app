@@ -86,7 +86,7 @@ class _Api extends ApiClient {
   final bool deferGrant;
   int? threadError;
   final grants = <Completer<Object?>>[];
-  final calls = <(String, Map<String, String?>?)>[];
+  final calls = <(String, ApiQuery?)>[];
 
   Future<Object?> _grant() {
     if (!deferGrant) throw ApiException(403);
@@ -99,7 +99,7 @@ class _Api extends ApiClient {
   Future<dynamic> request(
     String method,
     String path, {
-    Map<String, String?>? query,
+    ApiQuery? query,
     Object? body,
   }) async {
     calls.add((path, query));

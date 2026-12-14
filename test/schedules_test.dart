@@ -107,7 +107,7 @@ class _FixtureClient extends ApiClient {
   Iterable<(String, String, Object?)> writes() => calls.where((c) => c.$1 != 'GET');
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     calls.add((method, path, body));
     if (method == 'GET') {
       if (path == '/orgs/org/crons') return listError != null ? throw listError! : crons;

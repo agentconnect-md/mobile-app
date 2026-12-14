@@ -22,7 +22,7 @@ class _SessionApi extends FakeArtifactApi {
   int memberReads = 0;
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {Map<String, Object?>? query, Object? body}) async {
     if (path == '/orgs') {
       return [
         {'id': 'org', 'name': 'Org', 'slug': 'org', 'role': 'member'},

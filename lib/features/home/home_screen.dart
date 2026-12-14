@@ -250,12 +250,13 @@ class _HomeScreenState extends State<HomeScreen> {
           final pending = (approvals?.pending ?? const [])
               .where((a) => !(approvals?.dismissedOnHome.contains(a.id) ?? false))
               .toList();
-          // My chats (the member's own web chats, as the console's Home) or
-          // All; unread first within what was loaded, as the console does.
-          final mine = app.recentScope == RecentScope.mine && acc.userId.isNotEmpty;
-          final source = mine ? data?.myChats : data?.recent;
-          final sourceError = mine ? data?.myChatsError : data?.recentError;
-          final unread = data?.unread ?? (Conversation c) => false;
+          // Home includes named shares in My chats. Its activity and badge
+          // feeds have different scopes, even when the same chat is in both.
+          final mine = data?.homeMine ?? false;
+          final page = data?.homePage;
+          final source = page?.conversations;
+          final sourceError = data?.homeError;
+          final unread = data?.homeUnread ?? (Conversation c) => false;
           final recent = unreadFirst(source ?? const <Conversation>[], unread).take(3).toList();
           final offline = data?.offlineMachines ?? const <Machine>[];
           return RefreshIndicator.adaptive(
@@ -345,9 +346,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       SessionTile(
                           conversation: c, unread: unread(c), onTap: () => openConversation(context, c)),
                   ]),
-                // About the org-wide list only: the member's own web chats have no access checks.
-                if (!mine && data?.degraded == true)
-                  for (final line in accessNoticeLines(l, data!.accessIssues))
+                if (page?.degraded == true)
+                  for (final line in accessNoticeLines(l, page!.accessIssues))
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: Text(line, style: TextStyle(color: p.paused, fontSize: 13)),

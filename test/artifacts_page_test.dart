@@ -42,13 +42,13 @@ class _PageApi extends FakeArtifactApi {
     rowJson('a-3', 'Logo', kind: 'image', permissions: _none),
     rowJson('a-4', 'Ops runbook', kind: 'code'),
   ];
-  final calls = <({String method, String path, Map<String, String?>? query, Object? body})>[];
+  final calls = <({String method, String path, Map<String, Object?>? query, Object? body})>[];
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {Map<String, Object?>? query, Object? body}) async {
     calls.add((method: method, path: path, query: query, body: body));
     if (path == '/orgs/org/artifacts' && method == 'GET') {
-      final limit = int.parse(query?['limit'] ?? '25');
+      final limit = int.parse(query?['limit'] as String? ?? '25');
       return {'artifacts': rows.take(limit).toList(), 'nextCursor': null};
     }
     final m = RegExp(r'^/orgs/org/artifacts/([^/]+)$').firstMatch(path);

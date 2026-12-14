@@ -73,6 +73,9 @@ Future<T> retryingTransient<T>(Future<T> Function() call,
   }
 }
 
+/// A string, a repeated key (`Iterable<String>`), or null per parameter.
+typedef ApiQuery = Map<String, Object?>;
+
 /// Thin HTTP client. It never logs URLs, headers or bodies.
 class ApiClient {
   ApiClient(this.apiBase, this.tokens, {this.onUnauthorized}) : anonymous = false {
@@ -98,11 +101,19 @@ class ApiClient {
   final void Function()? onUnauthorized;
   final HttpClient _http = HttpClient();
 
-  Uri uri(String path, [Map<String, String?>? query]) {
+  Uri uri(String path, [ApiQuery? query]) {
     final base = Uri.parse(apiBase);
-    final q = <String, String>{};
+    final q = <String, Object>{};
     query?.forEach((k, v) {
-      if (v != null && v.isNotEmpty) q[k] = v;
+      if (v == null || v == '') return;
+      if (v is String) {
+        q[k] = v;
+      } else if (v is Iterable<String>) {
+        final values = v.where((s) => s.isNotEmpty).toList();
+        if (values.isNotEmpty) q[k] = values;
+      } else {
+        throw ArgumentError('Expected a string or strings for query parameter $k');
+      }
     });
     final basePath = base.path.endsWith('/')
         ? base.path.substring(0, base.path.length - 1)
@@ -135,7 +146,7 @@ class ApiClient {
   Future<dynamic> request(
     String method,
     String path, {
-    Map<String, String?>? query,
+    ApiQuery? query,
     Object? body,
   }) async {
     final bytes = await _send(method, path, query: query, body: body);
@@ -148,13 +159,13 @@ class ApiClient {
   }
 
   /// A raw response body (file downloads); errors as [request].
-  Future<Uint8List> requestBytes(String path, {Map<String, String?>? query}) =>
+  Future<Uint8List> requestBytes(String path, {ApiQuery? query}) =>
       _send('GET', path, query: query, accept: '*/*', timeout: const Duration(seconds: 90));
 
   Future<Uint8List> _send(
     String method,
     String path, {
-    Map<String, String?>? query,
+    ApiQuery? query,
     Object? body,
     String accept = 'application/json',
     Duration timeout = const Duration(seconds: 30),

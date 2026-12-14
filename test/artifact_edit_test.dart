@@ -43,7 +43,7 @@ class _EditApi extends FakeArtifactApi {
   List<Map> get forkBodies => [for (final c in calls) if (c.method == 'POST' && c.path.endsWith('/forks')) c.body! as Map];
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     calls.add((method: method, path: path, body: body));
     if (path == '/orgs/org/artifacts/$id' && method == 'GET') return {...artifactJson(), 'edit': edit};
     if (path == '/orgs/org/artifacts/$id/forks' && method == 'POST') {
@@ -509,7 +509,7 @@ class _PageApi extends _EditApi {
       };
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     if (path == '/orgs/org/artifacts' && method == 'GET') {
       return {
         'artifacts': [

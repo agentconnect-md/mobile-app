@@ -21,11 +21,11 @@ class _Tokens implements TokenProvider {
 /// Records the requests it is sent and answers from [answer].
 class _Api extends ApiClient {
   _Api([this.answer]) : super('https://example.test/v1', _Tokens());
-  final Object? Function(String method, String path, Map<String, String?> query)? answer;
-  final calls = <(String, String, Map<String, String?>, Object?)>[];
+  final Object? Function(String method, String path, ApiQuery query)? answer;
+  final calls = <(String, String, ApiQuery, Object?)>[];
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     calls.add((method, path, query ?? const {}, body));
     return answer?.call(method, path, query ?? const {});
   }
@@ -78,8 +78,12 @@ void main() {
       expect(SessionRow.fromJson({'sessionId': 's', 'unread': 'yes'}).unread, isFalse);
     });
 
-    test('My chats is the console\'s filter: web chats the member started, no tasks', () {
-      expect(SessionFilters.myChats('u1').query, {'tasks': 'exclude', 'platform': 'webchat', 'triggeredBy': 'u1'});
+    test('only Home asks for named shares and retains triggeredBy for older servers', () {
+      const own = {
+        'kind': ['conversation'], 'tasks': 'exclude', 'dreams': 'exclude', 'platform': 'webchat', 'triggeredBy': 'u1',
+      };
+      expect(SessionFilters.ownChats('u1').query, own);
+      expect(SessionFilters.myChats('u1').query, {...own, 'mine': 'true'});
     });
 
     test('unread rows go first, each group keeping the list order', () {

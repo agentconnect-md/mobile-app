@@ -29,7 +29,7 @@ class _Api extends FakeArtifactApi {
       };
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {Map<String, Object?>? query, Object? body}) async {
     calls.add((method: method, path: path, body: body));
     if (path == '/orgs/org/artifacts/$id') {
       if (method == 'PATCH') {

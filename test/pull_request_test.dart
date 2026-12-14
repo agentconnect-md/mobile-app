@@ -78,9 +78,9 @@ class _Tokens implements TokenProvider {
 class _Api extends ApiClient {
   _Api(this.answer) : super('https://example.test/v1', _Tokens());
   final Object? Function() answer;
-  final calls = <(String, Map<String, String?>?)>[];
+  final calls = <(String, ApiQuery?)>[];
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     calls.add((path, query));
     final a = answer();
     if (a is Exception) throw a;

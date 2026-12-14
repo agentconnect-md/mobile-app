@@ -43,10 +43,10 @@ class _Api extends ApiClient {
 
   /// What `GET /runtime-config` says about video.
   bool appVideo = false;
-  final viewerQueries = <Map<String, String?>?>[];
+  final viewerQueries = <ApiQuery?>[];
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     if (path == '/orgs/org/computers/c1' && method == 'GET') return row;
     if (path == '/runtime-config') {
       return {

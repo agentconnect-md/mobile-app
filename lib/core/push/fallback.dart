@@ -311,7 +311,7 @@ class FallbackPoller {
         List<WatchedConversation>? chats;
         if (a.userId.isNotEmpty) {
           try {
-            final page = await c.conversations(a.orgId, limit: 50, filters: SessionFilters.myChats(a.userId));
+            final page = await c.conversations(a.orgId, limit: 50, filters: SessionFilters.ownChats(a.userId));
             chats = [
               for (final conv in page.conversations)
                 WatchedConversation(

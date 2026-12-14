@@ -239,9 +239,17 @@ From `packages/control-plane/src/http/routes/crons.ts` and the console's `lib/ap
   name}]}]`); the channel id is shown when that fails.
 - Created / modified by are user ids. The app says "You" for its own; it has no member list to name anyone else.
 
-## My chats and read state (2026-12-02; from agentconnect PRs #4449 and #4451, not yet run live from the app)
-- **My chats** is no new endpoint: `GET /orgs/{org}/sessions?platform=webchat&triggeredBy=<userId>&tasks=exclude`
-  (both existing list filters), as the console's Home asks it. `userId` is `GET /me`'s, kept with the account.
+## Session kinds, My chats and read state (agentconnect #4449, #4451, #4780 and #4781)
+- `GET /orgs/{org}/sessions` and `/sessions/facets` take the same repeated keys, for example
+  `kind=conversation&kind=task`. The server applies them to rows, totals and facets. Sessions starts with
+  `kind=conversation`. Selecting all three types omits `kind`, as do the activity feed, flat and key lookups.
+- Both Home scopes use `kind=conversation`. **My chats** adds `platform=webchat&mine=true` for web chats started
+  by the member or shared with them by name. Organization visibility alone does not qualify. The current
+  Control Plane gives `mine` precedence over the accompanying `triggeredBy=<userId>` from the account.
+- Older servers ignore the new keys. They honor `triggeredBy` (own chats only) and `tasks=exclude` and
+  `dreams=exclude` for each unselected type. They cannot exclude ordinary conversations, so selections without
+  Conversations may include those rows in the list, total and facets. The client keeps server pagination intact.
+- Badges and notifications still use the member's own web chats (`triggeredBy` without `mine`).
 - **`unread`** on session rows (flat and grouped `GET /sessions`): `true` on a webchat session whose `lastActivityAt`
   is after the caller's watermark; absent otherwise. A coordinator also counts its tasks' activity
   (`taskParentSessionId`), though its own `lastActivityAt` does not move. A session the member never opened has
@@ -311,8 +319,8 @@ no new server route.
   `PUT …/me/push-devices/…` not answering `delivery: on` (`off`, an older server, no answer yet). Accounts that
   answered `on` are not checked. Decided in the app (launch, resume, a registration answer, the switch, sign-in
   and sign-out) and again at the start of every check, from what is stored.
-- **Requests per check and account** (all GETs): My chats as Home reads it
-  (`/orgs/{org}/sessions?platform=webchat&triggeredBy=<userId>&tasks=exclude&limit=50`, the rows' `unread`), the
+- **Requests per check and account** (all GETs): the member's own chats
+  (`/orgs/{org}/sessions?platform=webchat&triggeredBy=<userId>&kind=conversation&tasks=exclude&dreams=exclude&limit=50`, the rows' `unread`), the
   pending approval requests as the Approvals screen reads them (`/sessions?view=flat&activityState=awaiting_permission`
   then each agent's or web chat's `permission-requests`), and `/orgs/{org}/me/attention` for the count. A server
   without push answers `/me/attention` with zeros, so the lists decide what is news and the badge is the larger
