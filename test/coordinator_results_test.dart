@@ -95,7 +95,7 @@ class _Api extends FakeArtifactApi {
   final bool roots;
   bool fallback = false;
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {Map<String, Object?>? query, Object? body}) async {
     if (path == '/orgs/org/sessions/parent/messages') {
       if (!roots && query?['view'] == 'roots') {
         fallback = true;
@@ -116,7 +116,8 @@ class _Api extends FakeArtifactApi {
       };
     }
     if (path.endsWith('/webchat/token')) throw ApiException(403);
-    return super.request(method, path, query: query, body: body);
+    // The artifact fake matches routes independently of the query.
+    return super.request(method, path, body: body);
   }
 }
 
