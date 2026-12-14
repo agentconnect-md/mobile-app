@@ -17,6 +17,7 @@ import '../../ui/platform.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../desktop/desktop_nav.dart';
+import 'artifact_access_label.dart';
 import 'artifact_body.dart';
 import 'artifact_card.dart';
 import 'artifact_edit.dart';
@@ -356,7 +357,10 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
         ? null
         : [
             ?rev?.agentName,
-            _audience(l, a.visibility),
+            if (a.sharing case final sharing?)
+              artifactAccessLabel(l, sharing.generalAccess.tier, sharing.conversation, AppScope.read(context).current?.orgName)
+            else
+              _audience(l, a.visibility),
             if (a.updatedAt != null) l.artifactUpdated(agoText(l, a.updatedAt!)),
           ].join(' · ');
     // A page or Office file on a phone in landscape gets the screen: the bar gives way to a slim rail with Close and

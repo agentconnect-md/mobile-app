@@ -52,7 +52,7 @@ class _ShareApi extends FakeArtifactApi {
 }
 
 class _App extends FakeArtifactApp {
-  _App(super.client, {this.writable = true});
+  _App(super.client, {this.writable = true}) : super(consoleOrigin: 'https://console.example.test');
   final bool writable;
   @override
   bool get canWrite => writable;
@@ -70,13 +70,13 @@ void main() {
   });
 
   Future<_ShareApi> sheet(WidgetTester tester, {Artifact? artifact, List<Map<String, Object?>> shares = const [],
-      String role = 'member', int revision = 3, bool newest = true}) async {
+      String role = 'member'}) async {
     final api = _ShareApi()
       ..shares = shares
       ..role = role;
     await tester.pumpWidget(wrapArtifactApp(
       _App(api),
-      Scaffold(body: ArtifactShareSheet(artifact: artifact ?? _artifact(), revision: revision, newest: newest)),
+      Scaffold(body: ArtifactShareSheet(artifact: artifact ?? _artifact())),
     ));
     await tester.pumpAndSettle();
     return api;
@@ -87,7 +87,7 @@ void main() {
         (tester) async {
       final api = await sheet(tester, artifact: _artifact(owner: true));
       expect(find.text('Latest revision link'), findsOneWidget);
-      expect(find.text("Use r3's own link instead"), findsOneWidget);
+      expect(find.text("Use r3's own link instead"), findsNothing);
       expect(find.text('Everyone in Org'), findsOneWidget);
       expect(find.text('Anyone with the link'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Share'));
@@ -98,13 +98,15 @@ void main() {
       expect(find.text('Who can open it'), findsOneWidget);
     });
 
-    testWidgets('choosing Anyone shows both warnings first, and shares publicly', (tester) async {
+    testWidgets('choosing Anyone asks once, then shares publicly', (tester) async {
       final api = await sheet(tester, artifact: _artifact(owner: true));
       await tester.tap(find.text('Anyone with the link'));
       await tester.pumpAndSettle();
-      expect(find.textContaining("Copies already downloaded can't be recalled"), findsOneWidget);
-      expect(find.textContaining('will also see future revisions'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Share publicly'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('latest and future revisions'), findsOneWidget);
+      expect(api.calls.where((c) => c.method == 'POST'), isEmpty);
+      await tester.tap(find.text('Make public'));
       await tester.pumpAndSettle();
       expect(api.calls.where((c) => c.method == 'POST').single.body, {'audience': 'public'});
     });
@@ -116,6 +118,8 @@ void main() {
       await tester.tap(find.text('Anyone with the link'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Share publicly'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Make public'));
       await tester.pumpAndSettle();
       expect(api.calls.where((c) => c.method == 'POST'), hasLength(2));
       expect(find.text('https://console.example.test/share/tok-s-new'), findsOneWidget);
@@ -134,18 +138,28 @@ void main() {
       expect(find.text('https://console.example.test/share/tok-s-new'), findsOneWidget);
     });
 
-    testWidgets("a revision's own link warns about copies only", (tester) async {
-      final api = await sheet(tester, artifact: _artifact(owner: true));
-      await tester.tap(find.text("Use r3's own link instead"));
+    testWidgets('sharing from history ignores an off revision link and creates only latest', (tester) async {
+      final api = _ShareApi()..shares = [shareJson('old', kind: 'revision', revision: 2, live: false)];
+      await tester.pumpWidget(wrapArtifactApp(_App(api), Scaffold(body: Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showArtifactShareSheet(context, artifact: _artifact(owner: true), revision: 2, newest: false),
+          child: const Text('open'),
+        ),
+      ))));
+      await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
-      expect(find.text('Link to revision 3'), findsOneWidget);
-      await tester.tap(find.text('Anyone with the link'));
+      expect(find.text('Always opens the newest revision (now r3).'), findsOneWidget);
+      expect(find.textContaining('same address'), findsNothing);
+      await tester.tap(find.widgetWithText(FilledButton, 'Share'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('download this revision'), findsOneWidget);
-      expect(find.textContaining('future revisions'), findsNothing);
-      await tester.tap(find.widgetWithText(FilledButton, 'Share publicly'));
-      await tester.pumpAndSettle();
-      expect(api.calls.where((c) => c.method == 'POST').single.body, {'revision': 3, 'audience': 'public'});
+      expect(api.calls.where((c) => c.method == 'POST').single.body, {'audience': 'org'});
+    });
+
+    testWidgets('an explicit share refusal prevents writes even when sharing metadata is missing', (tester) async {
+      final api = await sheet(tester, artifact: _artifact(owner: true, permissions: {'share': false, 'sharePublic': true}));
+      expect(find.text('Only the owner can change who has access.'), findsOneWidget);
+      expect(find.text('Share'), findsNothing);
+      expect(api.calls.where((c) => c.method != 'GET'), isEmpty);
     });
 
     testWidgets('a member who may not share publicly sees Anyone disabled, with the reason', (tester) async {
@@ -192,14 +206,13 @@ void main() {
       expect(find.text('Reset link'), findsNothing);
     });
 
-    testWidgets('the owner switches a live link to Anyone after both warnings', (tester) async {
+    testWidgets('the owner switches a live link to Anyone after confirmation', (tester) async {
       final api = await sheet(tester, artifact: _artifact(owner: true), shares: [shareJson('s-1')]);
       expect(find.text('Reset link'), findsOneWidget);
       expect(find.text('Turn off'), findsOneWidget);
       await tester.tap(find.text('Anyone'));
       await tester.pumpAndSettle();
       expect(find.text('Make this link public?'), findsOneWidget);
-      expect(find.textContaining("can't be recalled"), findsOneWidget);
       expect(find.textContaining('future revisions'), findsOneWidget);
       await tester.tap(find.text('Make public'));
       await tester.pumpAndSettle();
@@ -214,6 +227,9 @@ void main() {
         shareJson('s-2', kind: 'revision', revision: 2, audience: 'public'),
         shareJson('s-old', kind: 'revision', revision: 1, legacy: true),
       ]);
+      expect(find.text('Copy'), findsOneWidget);
+      expect(find.text('Reset link'), findsOneWidget);
+      expect(find.text('Turn off'), findsNWidgets(3));
       expect(find.text('Other open links (1)'), findsOneWidget);
       expect(find.text('Revision 2 · Anyone with the link'), findsOneWidget);
       expect(find.text('Older links (1)'), findsOneWidget);

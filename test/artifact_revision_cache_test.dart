@@ -55,6 +55,17 @@ void main() {
 
   ArtifactRevisionCache cache({int cap = artifactCacheCapBytes}) => ArtifactRevisionCache(dir, capBytes: cap, now: now);
 
+  test('offline labels retain inherited access without saving the folder token or mutating the live response', () async {
+    final c = cache();
+    final general = {'tier': 'link', 'inherited': true, 'linkPath': '/share/folders/secret?artifact=$id'};
+    final artifact = {...artifactJson(), 'sharing': {'generalAccess': general}};
+    await c.putMeta(me, artifact, revisionBody(1, [fileOf('a.txt', [1])]));
+    final saved = await c.read(me, id);
+    expect(saved!.artifact.sharing!.generalAccess.inherited, isTrue);
+    expect(saved.artifact.sharing!.generalAccess.linkPath, isNull);
+    expect(general['linkPath'], isNotNull);
+  });
+
   test('a saved file is checked against the manifest and found again by a later run', () async {
     final body = utf8.encode('# Notes\n');
     final f = fileOf('notes.md', body);

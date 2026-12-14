@@ -20,21 +20,16 @@ import '../../ui/icons.dart';
 import '../../ui/platform.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
+import 'artifact_access_label.dart';
 import 'artifact_open.dart' show artifactPage;
 
-// The share panel on the sharing model (artifacts.md §6.4, §8.3; agentconnect#4747 phase 4): People with access with
-// role menus, general access and its role, Copy link, and the links fixed to a revision, listed apart. It matches the
-// console's Share dialog (agentconnect#4756). Read-only without `permissions.share` (or with a view-only sign-in): only
-// the owner (and organization owners) change who has access, never an editor. A write the CP answers with 204 means the person can no longer
-// view the artifact: the panel closes and says so to its caller. An artifact in a folder also shows what its folders give
-// it (artifacts.md §6.1 rule 9, §6.4; agentconnect#4772), greyed and marked "From <folder>": that can be raised here but
-// only lowered on the folder. Without folders on the CP, or when a folder can't be read, nothing is inherited.
+// D44–55: one effective General access, plus named grants from visible ancestors.
+// A write returning 204 closes the panel because the caller lost access.
 
 /// The share panel for [artifact], which carries `sharing`; true once the person can no longer view it.
 Future<bool> showArtifactSharePanel(
   BuildContext context, {
   required Artifact artifact,
-  required int revision,
   required bool newest,
 }) async {
   final app = AppScope.read(context);
@@ -45,18 +40,16 @@ Future<bool> showArtifactSharePanel(
     isScrollControlled: true,
     builder: (_) => AppScope(
       state: app,
-      child: ArtifactSharePanel(artifact: artifact, revision: revision, newest: newest),
+      child: ArtifactSharePanel(artifact: artifact, newest: newest),
     ),
   );
   return lost ?? false;
 }
 
 class ArtifactSharePanel extends StatefulWidget {
-  const ArtifactSharePanel({super.key, required this.artifact, required this.revision, required this.newest});
+  const ArtifactSharePanel({super.key, required this.artifact, required this.newest});
   final Artifact artifact;
 
-  /// The revision the viewer shows, which a new fixed-revision link stays on, and whether it is the newest.
-  final int revision;
   final bool newest;
 
   @override
@@ -82,19 +75,15 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
   String? _chainFor;
   ({_Where where, String folder})? _held;
 
-  // The links fixed to a revision.
-  late bool _fixedOpen = !widget.newest;
-  String _newAudience = 'org';
-  bool _creating = false;
-  String? _createError;
+  int _shareRead = 0;
   String? _busyShare;
   ({String shareId, String message})? _rowError;
-  String? _copiedShare;
 
   AppState get _app => AppScope.read(context);
   String get _org => _app.current!.orgId;
   ApiClient get _client => _app.client;
   ArtifactSharing get _sharing => _a.sharing!;
+  bool get _writing => _busy != null || _busyShare != null;
   bool get _canShare => _app.canWrite && (_a.permissions?.share ?? false);
 
   @override
@@ -115,16 +104,17 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
   }
 
   Future<void> _loadShares() async {
+    final read = ++_shareRead;
     try {
       final shares = await _client.artifactShares(_org, _a.id);
-      if (mounted) {
+      if (mounted && read == _shareRead) {
         setState(() {
           _shares = shares;
           _listFailed = false;
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _listFailed = true);
+      if (mounted && read == _shareRead) setState(() => _listFailed = true);
     }
   }
 
@@ -150,7 +140,10 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
     try {
       final nearest = await _client.artifactFolder(_org, folderId);
       final above = await Future.wait(nearest.path.reversed.map((ref) => _client.artifactFolder(_org, ref.id)));
-      if (mounted && _chainFor == folderId) setState(() => _inherited = inheritedFrom([nearest, ...above]));
+      if (mounted && _chainFor == folderId) {
+        setState(() => _inherited = inheritedFrom([nearest, ...above],
+            legacyGeneralAccess: _sharing.generalAccess.inherited == null));
+      }
     } catch (_) {
       if (mounted && _chainFor == folderId) setState(() => _inherited = Inherited.nothing);
     }
@@ -166,11 +159,6 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
     return (a?.orgName.isNotEmpty ?? false) ? a!.orgName : AppLocalizations.of(context).shareYourOrg;
   }
 
-  String _place(AppLocalizations l) {
-    final c = _sharing.conversation;
-    return c == null ? '' : sourceName(l, c.provider);
-  }
-
   String _refusal(AppLocalizations l, Object e) {
     if (e is NetworkException) return l.errNetwork;
     if (e is! ApiException) return l.shareFailed;
@@ -184,6 +172,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
           'not-a-member' => l.sharePanelErrNotMember(_orgName),
           'identity-shape' => l.sharePanelErrIdentityShape,
           'unknown-conversation' => l.sharePanelErrUnknownConversation,
+          'general-access-only' => l.sharePanelGeneralOnly,
           'agent-editors-fixed' => l.sharePanelErrAgentEditorsFixed,
           _ => l.shareFailed,
         };
@@ -199,8 +188,8 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
 
   /// One sharing write: its answer replaces the panel's artifact and every view of it; none means the person lost
   /// their view, and the panel closes.
-  Future<void> _run(_Where where, String key, Future<Artifact?> Function() call, {bool linksChange = false}) async {
-    if (_busy != null) return;
+  Future<void> _run(_Where where, String key, Future<Artifact?> Function() call) async {
+    if (!_canShare || _writing) return;
     final l = AppLocalizations.of(context);
     setState(() {
       _busy = key;
@@ -215,7 +204,16 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
         Navigator.of(context).pop(true);
         return;
       }
-      setState(() => _a = next.keeping(_a));
+      final updated = next.keeping(_a);
+      final linksChange = where == _Where.access || updated.sharing?.generalAccess != _sharing.generalAccess;
+      setState(() {
+        _a = updated;
+        if (linksChange) {
+          _copied = false;
+          _shares = null;
+          _listFailed = false;
+        }
+      });
       ArtifactCache.changed(_a.id, _a);
       if (linksChange) unawaited(_loadShares());
       if (_a.folder?.id != _chainFor) unawaited(_loadChain());
@@ -246,7 +244,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
       case IdentityPrincipal(:final identity, :final person, :final isMember):
         if (!isMember) return (name: identity, detail: l.sharePanelNotLinked, icon: AppIcons.chatBubbleOutline, self: false);
         final p = person ?? ArtifactSharePerson(userId: (e.principal as IdentityPrincipal).userId);
-        final self = _isMe(p);
+        final self = _isMe(p) || identity == 'user:${_app.current?.userId}';
         final name = _personName(l, p);
         return (name: self ? l.sharePanelYouName(name) : name, detail: p.email, icon: AppIcons.personOutline, self: self);
       case OrganizationPrincipal():
@@ -274,11 +272,12 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
   Future<void> _entryMenu(ArtifactAccessEntry e) async {
     final l = AppLocalizations.of(context);
     final d = _describe(l, e);
+    final canEdit = e.principal is IdentityPrincipal || e.principal is AgentEditorsPrincipal;
     final target = (_a.permissions?.transferOwnership ?? false) ? transferTargetOf(e, _members?.map((m) => m.userId).toSet()) : null;
     Haptics.medium();
     final pick = await showActionMenu<String>(context, cancel: l.cancel, actions: [
-      MenuAction('viewer', e.role == ArtifactGrantRole.viewer ? AppIcons.check : AppIcons.visibilityOutlined, l.sharePanelViewer),
-      MenuAction('editor', e.role == ArtifactGrantRole.editor ? AppIcons.check : AppIcons.editSquare, l.sharePanelEditor),
+      if (canEdit) MenuAction('viewer', e.role == ArtifactGrantRole.viewer ? AppIcons.check : AppIcons.visibilityOutlined, l.sharePanelViewer),
+      if (canEdit) MenuAction('editor', e.role == ArtifactGrantRole.editor ? AppIcons.check : AppIcons.editSquare, l.sharePanelEditor),
       if (target != null) MenuAction('transfer', AppIcons.swapVert, l.sharePanelTransfer),
       MenuAction('remove', AppIcons.deleteOutline, l.sharePanelRemove),
     ]);
@@ -296,20 +295,23 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
           body: _a.viewerIsOwner || _a.role == 'owner' ? l.sharePanelTransferBody : l.sharePanelTransferOtherBody,
           cancel: l.cancel,
           confirm: l.sharePanelTransferAction,
+          destructive: true,
         );
         if (ok != true || !mounted) return;
         Haptics.medium();
         await _run(_Where.people, e.key, () => _client.transferArtifactOwnership(_org, _a.id, target));
       case 'remove':
-        final ok = await confirmDialog(
-          context,
-          title: l.sharePanelRemoveTitle(d.name),
-          body: d.self ? l.sharePanelRemoveSelfBody : l.sharePanelRemoveBody(d.name),
-          cancel: l.cancel,
-          confirm: l.sharePanelRemove,
-          destructive: true,
-        );
-        if (ok != true || !mounted) return;
+        if (d.self) {
+          final ok = await confirmDialog(
+            context,
+            title: l.sharePanelRemoveSelfTitle,
+            body: l.sharePanelRemoveSelfBody,
+            cancel: l.cancel,
+            confirm: l.sharePanelRemove,
+            destructive: true,
+          );
+          if (ok != true || !mounted) return;
+        }
         await _run(_Where.people, e.key, () => _client.removeArtifactAccess(_org, _a.id, e.key));
     }
   }
@@ -337,16 +339,11 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
   }
 
   Future<void> _add() async {
-    final l = AppLocalizations.of(context);
-    final listed = _sharing.listedKeys;
+    final listed = {..._sharing.listedKeys, ..._inherited.entries.keys};
     final options = <_AddOption>[
       for (final m in _members ?? const <Member>[])
         if (!listed.contains(IdentityPrincipal.member(m.userId).key))
           _AddOption(IdentityPrincipal.member(m.userId), m.label ?? m.userId, m.email ?? '', AppIcons.personOutline),
-      if (!listed.contains(const OrganizationPrincipal().key))
-        _AddOption(const OrganizationPrincipal(), l.sharePanelOrganization(_orgName), l.sharePanelGroup, AppIcons.businessOutlined),
-      if (_sharing.conversation case final c? when !listed.contains(c.principal.key))
-        _AddOption(c.principal, l.sharePanelConversation(_place(l)), l.sharePanelConversationHint, AppIcons.forumOutlined),
     ];
     final picked = await showAppSheet<({ArtifactPrincipal principal, ArtifactGrantRole role})>(
       context: context,
@@ -362,13 +359,8 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
 
   // ── General access ──
 
-  String _tierLabel(AppLocalizations l, GeneralAccessTier t, {ArtifactConversation? conversation}) => switch (t) {
-        GeneralAccessTier.restricted => l.sharePanelTierRestricted,
-        GeneralAccessTier.conversation =>
-          l.sharePanelTierConversation(conversation == null ? _place(l) : sourceName(l, conversation.provider)),
-        GeneralAccessTier.organization => l.sharePanelTierOrganization(_orgName),
-        GeneralAccessTier.link => l.sharePanelTierLink,
-      };
+  String _tierLabel(AppLocalizations l, GeneralAccessTier tier) =>
+      artifactAccessLabel(l, tier, _sharing.conversation, _orgName);
 
   String _tierHint(AppLocalizations l, GeneralAccessTier t) => switch (t) {
         GeneralAccessTier.restricted => l.sharePanelTierRestrictedHint,
@@ -384,16 +376,6 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
         GeneralAccessTier.link => AppIcons.public,
       };
 
-  String? _lossText(AppLocalizations l, AccessLoss? loss) => switch (loss) {
-        AccessLoss.conversationToRestricted => l.sharePanelLoseConversationToRestricted(_place(l)),
-        AccessLoss.organizationToRestricted => l.sharePanelLoseOrganizationToRestricted(_orgName),
-        AccessLoss.organizationToConversation => l.sharePanelLoseOrganizationToConversation(_orgName, _place(l)),
-        AccessLoss.linkToRestricted => l.sharePanelLoseLinkToRestricted,
-        AccessLoss.linkToConversation => l.sharePanelLoseLinkToConversation(_place(l)),
-        AccessLoss.linkToOrganization => l.sharePanelLoseLinkToOrganization(_orgName),
-        null => null,
-      };
-
   Future<void> _tierMenu() async {
     final l = AppLocalizations.of(context);
     final current = _sharing.generalAccess;
@@ -404,31 +386,21 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
     if (pick == null || pick == current.tier || !mounted) return;
     final next = nextGeneralAccess(current, pick);
     if (_heldByFolder(next)) return;
-    // Going public and narrowing are confirmed first (§6.4, §8.3).
     if (pick == GeneralAccessTier.link) {
+      final name = current.tier == GeneralAccessTier.conversation ? artifactConversationName(_sharing.conversation) : null;
       final ok = await confirmDialog(
         context,
         title: l.sharePanelPublicTitle,
-        body: '${l.sharePanelPublicRecall}\n\n${l.sharePanelPublicLatest}',
+        body: name == null ? l.sharePanelPublicBody : l.sharePanelPublicFromConversation(name),
         cancel: l.cancel,
         confirm: l.sharePanelPublicAction,
-      );
-      if (ok != true || !mounted) return;
-    } else if (narrowsAccess(current.tier, pick)) {
-      final lose = _lossText(l, accessLoss(current.tier, pick));
-      final ok = await confirmDialog(
-        context,
-        title: l.sharePanelNarrowTitle,
-        body: [?lose, if (current.tier == GeneralAccessTier.link) l.sharePanelLinkStops].join('\n\n'),
-        cancel: l.cancel,
-        confirm: l.sharePanelNarrowAction,
         destructive: true,
       );
       if (ok != true || !mounted) return;
     } else {
       Haptics.selection();
     }
-    await _run(_Where.access, 'general', () => _client.setArtifactGeneralAccess(_org, _a.id, next), linksChange: true);
+    await _run(_Where.access, 'general', () => _client.setArtifactGeneralAccess(_org, _a.id, next));
   }
 
   Future<void> _tierRoleMenu() async {
@@ -459,7 +431,9 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
 
   // ── Copy link ──
 
-  Uri? get _address => copyLinkAddress(_sharing.generalAccess.tier, _shares, _consoleAddress, consoleOrigin(_app));
+  Uri? get _address => _busy == 'general'
+      ? null
+      : copyLinkAddress(_sharing.generalAccess, _shares, _consoleAddress, consoleOrigin(_app), artifactId: _a.id);
 
   Future<void> _copy(Uri link) async {
     await Clipboard.setData(ClipboardData(text: link.toString()));
@@ -471,16 +445,6 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
     });
   }
 
-  Future<void> _copyShare(ArtifactShare s, Uri link) async {
-    await Clipboard.setData(ClipboardData(text: link.toString()));
-    if (!mounted) return;
-    _copiedTimer?.cancel();
-    setState(() => _copiedShare = s.id);
-    _copiedTimer = Timer(const Duration(seconds: 2), () {
-      if (mounted) setState(() => _copiedShare = null);
-    });
-  }
-
   void _systemShare(BuildContext button, Uri link) {
     // iPad and the Mac anchor the share sheet on the button.
     final box = button.findRenderObject() as RenderBox?;
@@ -488,98 +452,30 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
     unawaited(SharePlus.instance.share(ShareParams(uri: link, sharePositionOrigin: origin)));
   }
 
-  // ── Links fixed to a revision ──
-
-  String _linkRefusal(AppLocalizations l, Object e) {
-    if (e is NetworkException) return l.errNetwork;
-    if (e is ApiException) {
-      if (e.readOnlyGrant) return l.readOnlyGrant;
-      if (e.code == artifactShareForbidden) return l.sharePanelErrForbidden;
-      if (e.code == artifactRevisionNotReady) return l.shareNotReady;
-      if (e.code == artifactShareLegacy) return l.shareLegacyReset;
-      if (e.status == 404) return l.shareGone;
-    }
-    return l.shareFailed;
-  }
-
-  Future<void> _createLink() async {
-    if (_creating) return;
+  // Old servers may still list live links that can be revoked.
+  Future<void> _turnOffLink(ArtifactShare s) async {
     final l = AppLocalizations.of(context);
-    setState(() {
-      _creating = true;
-      _createError = null;
-    });
-    try {
-      final created = await _client.createArtifactShare(_org, _a.id, revision: widget.revision, audience: _newAudience);
-      if (!mounted) return;
-      Haptics.medium();
-      setState(() => _shares = upsertShare(_shares ?? const [], created.share));
-    } catch (e) {
-      if (mounted) setState(() => _createError = _linkRefusal(l, e));
-    } finally {
-      if (mounted) setState(() => _creating = false);
-    }
-  }
-
-  Future<void> _onLink(ArtifactShare s, Future<void> Function() body) async {
-    final l = AppLocalizations.of(context);
+    final ok = await confirmDialog(context,
+        title: l.shareTurnOffTitle,
+        body: s.legacy || !s.isLatest ? l.shareTurnOffLegacyBody : l.shareTurnOffBody,
+        cancel: l.cancel,
+        confirm: l.shareTurnOff,
+        destructive: true);
+    if (ok != true || !mounted || !_canShare || _writing) return;
     setState(() {
       _busyShare = s.id;
       _rowError = null;
     });
     try {
-      await body();
+      await _client.revokeArtifactShare(_org, _a.id, s.id);
+      if (mounted) setState(() => _shares = turnedOffShare(_shares ?? const [], s, DateTime.now()));
     } catch (e) {
       if (!mounted) return;
-      setState(() => _rowError = (shareId: s.id, message: _linkRefusal(l, e)));
+      setState(() => _rowError = (shareId: s.id, message: _refusal(l, e)));
       if (e is ApiException && e.status == 404) unawaited(_loadShares());
     } finally {
       if (mounted) setState(() => _busyShare = null);
     }
-  }
-
-  Future<void> _switchLinkAudience(ArtifactShare s, String audience) async {
-    final l = AppLocalizations.of(context);
-    if (audience == 'public') {
-      final ok = await confirmDialog(
-        context,
-        title: l.shareMakePublicTitle,
-        body: l.shareRecallNotice,
-        cancel: l.cancel,
-        confirm: l.shareMakePublic,
-      );
-      if (ok != true || !mounted) return;
-    }
-    await _onLink(s, () async {
-      final updated = await _client.updateArtifactShare(_org, _a.id, s.id, audience);
-      if (mounted) setState(() => _shares = upsertShare(_shares ?? const [], updated));
-    });
-  }
-
-  Future<void> _resetLink(ArtifactShare s) async {
-    final l = AppLocalizations.of(context);
-    final ok = await confirmDialog(context,
-        title: l.shareResetTitle, body: l.shareResetBody, cancel: l.cancel, confirm: l.shareReset, destructive: true);
-    if (ok != true || !mounted) return;
-    await _onLink(s, () async {
-      final updated = await _client.resetArtifactShare(_org, _a.id, s.id);
-      if (mounted) setState(() => _shares = upsertShare(_shares ?? const [], updated));
-    });
-  }
-
-  Future<void> _turnOffLink(ArtifactShare s) async {
-    final l = AppLocalizations.of(context);
-    final ok = await confirmDialog(context,
-        title: l.shareTurnOffTitle,
-        body: s.legacy ? l.shareTurnOffLegacyBody : l.shareTurnOffBody,
-        cancel: l.cancel,
-        confirm: l.shareTurnOff,
-        destructive: true);
-    if (ok != true || !mounted) return;
-    await _onLink(s, () async {
-      await _client.revokeArtifactShare(_org, _a.id, s.id);
-      if (mounted) setState(() => _shares = turnedOffShare(_shares ?? const [], s, DateTime.now()));
-    });
   }
 
   String _linkPerson(AppLocalizations l, ArtifactSharePerson by) => _isMe(by) ? l.shareYou : _personName(l, by);
@@ -633,6 +529,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
     final p = context.pal;
     final s = _sharing;
     final general = s.generalAccess;
+    final oldLinks = _shares == null ? const <ArtifactShare>[] : linksApart(_shares!);
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       child: Column(
@@ -646,12 +543,16 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 16),
+          if (!widget.newest) ...[
+            Text(l.shareLatestHint(_a.latestRevision), style: TextStyle(fontSize: 13, color: p.secondary)),
+            const SizedBox(height: 16),
+          ],
           if (canShare)
             GroupCard(children: [
               _Row(
                 icon: AppIcons.personAddAlt1Outlined,
                 title: l.sharePanelAdd,
-                onTap: _busy != null ? null : _add,
+                onTap: _writing || (_members == null && !_membersFailed) ? null : _add,
                 trailing: _busy == 'add'
                     ? const SizedBox.square(dimension: 16, child: Spinner(strokeWidth: 2))
                     : Icon(AppIcons.chevronRight, size: 18, color: p.tertiary),
@@ -679,7 +580,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
               icon: _tierIcon(general.tier),
               title: _tierLabel(l, general.tier),
               subtitle: _tierHint(l, general.tier),
-              onTap: canShare && _busy == null ? _tierMenu : null,
+              onTap: canShare && !_writing ? _tierMenu : null,
               chevron: canShare,
               trailing: _busy == 'general'
                   ? const SizedBox.square(dimension: 16, child: Spinner(strokeWidth: 2))
@@ -688,13 +589,13 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
                       : _RoleButton(
                           label: _roleLabel(l, general.role),
                           tooltip: l.sharePanelTierRole,
-                          onPressed: canShare && _busy == null ? _tierRoleMenu : null,
+                          onPressed: canShare && !_writing ? _tierRoleMenu : null,
                         ),
             ),
-            if (_inherited.generalAccess case final from?)
+            if (_inherited.generalAccess case final from? when general.inherited == null)
               _Row(
                 icon: _tierIcon(from.access.tier),
-                title: _tierLabel(l, from.access.tier, conversation: from.conversation),
+                title: artifactAccessLabel(l, from.access.tier, from.conversation, _orgName),
                 subtitle: l.sharePanelInherited(from.folder.name),
                 dimmed: true,
                 trailing: from.access.tier == GeneralAccessTier.restricted
@@ -702,12 +603,21 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
                     : Text(_roleLabel(l, from.access.role), style: TextStyle(fontSize: 13, color: p.tertiary)),
               ),
           ]),
+          if (general.inherited == true && general.sourceFolderId != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(l.sharePanelInheritedGeneral, style: TextStyle(fontSize: 13, color: p.secondary)),
+            ),
           if (_held?.where == _Where.access) _heldText(l, _held!.folder),
           if (_error?.where == _Where.access) _errorText(_error!.message),
-          const SizedBox(height: 24),
-          _fixedLinks(l, canShare),
-          if (_listFailed) _errorText(l.shareListFailed),
-          if (general.tier == GeneralAccessTier.link && address == null && (_shares != null || _listFailed))
+          if (oldLinks.isNotEmpty && canShare) ...[
+            const SizedBox(height: 24),
+            _heading(l.shareOlderLinks(oldLinks.length)),
+            GroupCard(children: [for (final link in oldLinks) _linkRow(l, link)]),
+          ],
+          if (_listFailed && general.inherited != true) _errorText(l.shareListFailed),
+          if (general.tier == GeneralAccessTier.link && address == null && _busy != 'general' &&
+              (general.inherited == true || _shares != null || _listFailed))
             _errorText(l.sharePanelLinkUnavailable),
         ],
       ),
@@ -767,7 +677,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
               ? _RoleButton(
                   label: _roleLabel(l, e.role),
                   tooltip: l.sharePanelRoleOf(d.name),
-                  onPressed: _busy == null ? () => _entryMenu(e) : null,
+                  onPressed: !_writing ? () => _entryMenu(e) : null,
                 )
               : Text(_roleLabel(l, e.role), style: TextStyle(fontSize: 13, color: context.pal.tertiary)),
     );
@@ -783,73 +693,19 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
       dimmed: true,
       trailing: _busy == from.key
           ? const SizedBox.square(dimension: 16, child: Spinner(strokeWidth: 2))
-          : canShare
+          : canShare && (from.principal is IdentityPrincipal ||
+                  (from.principal is AgentEditorsPrincipal && _sharing.listedKeys.contains(from.key)))
               ? _RoleButton(
                   label: _roleLabel(l, from.role),
                   tooltip: l.sharePanelRoleOf(d.name),
-                  onPressed: _busy == null ? () => _inheritedMenu(from) : null,
+                  onPressed: !_writing ? () => _inheritedMenu(from) : null,
                 )
               : Text(_roleLabel(l, from.role), style: TextStyle(fontSize: 13, color: context.pal.tertiary)),
     );
   }
 
-  Widget _fixedLinks(AppLocalizations l, bool canShare) {
+  Widget _linkRow(AppLocalizations l, ArtifactShare s) {
     final p = context.pal;
-    final shares = _shares;
-    if (shares == null) return const SizedBox.shrink();
-    final apart = linksApart(shares);
-    final count = apart.fixed.length + apart.legacy.length;
-    final hasShownLink = apart.fixed.any((s) => s.kind == 'revision' && s.revision == widget.revision);
-    final offerNew = canShare && !hasShownLink;
-    if (count == 0 && !offerNew) return const SizedBox.shrink();
-    final rights = ArtifactRights.of(_a, userId: _app.current?.userId);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Semantics(
-        button: true,
-        expanded: _fixedOpen,
-        child: InkWell(
-          onTap: () => setState(() => _fixedOpen = !_fixedOpen),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 44),
-            child: Row(children: [
-              Icon(AppIcons.history, size: 18, color: p.secondary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(l.sharePanelFixedLinks(count),
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.secondary)),
-              ),
-              AnimatedRotation(
-                turns: _fixedOpen ? 0.5 : 0,
-                duration: const Duration(milliseconds: 150),
-                child: Icon(AppIcons.expandMore, size: 20, color: p.tertiary),
-              ),
-            ]),
-          ),
-        ),
-      ),
-      if (_fixedOpen) ...[
-        Text(l.sharePanelFixedHint, style: TextStyle(fontSize: 12.5, color: p.secondary, height: 1.35)),
-        const SizedBox(height: 8),
-        if (apart.fixed.isNotEmpty) ...[
-          GroupCard(children: [for (final s in apart.fixed) _linkRow(l, s, rights, canShare)]),
-          const SizedBox(height: 12),
-        ],
-        if (offerNew) _newLink(l),
-        if (apart.legacy.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Text(l.shareOlderLinks(apart.legacy.length), style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 2),
-          Text(l.shareOlderHint, style: TextStyle(fontSize: 12.5, color: p.secondary, height: 1.35)),
-          const SizedBox(height: 8),
-          GroupCard(children: [for (final s in apart.legacy) _linkRow(l, s, rights, canShare)]),
-        ],
-      ],
-    ]);
-  }
-
-  Widget _linkRow(AppLocalizations l, ArtifactShare s, ArtifactRights rights, bool canShare) {
-    final p = context.pal;
-    final link = shareAddress(s, consoleOrigin(_app));
     final busy = _busyShare == s.id;
     final kind = s.isLatest ? l.shareKindLatest : l.shareKindRevision(s.revision ?? 0);
     final audience = s.isPublic ? l.shareAudiencePublic : l.shareAudienceOrg(_orgName);
@@ -870,57 +726,13 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
         ]),
         Wrap(alignment: WrapAlignment.end, spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
           if (busy) const SizedBox.square(dimension: 16, child: Spinner(strokeWidth: 2)),
-          if (link != null)
-            TextButton(onPressed: () => _copyShare(s, link), child: Text(_copiedShare == s.id ? l.copied : l.shareCopy)),
-          if (canShare && s.kind == 'revision' && !s.legacy)
+          if (ArtifactRights.of(_a, userId: _app.current?.userId).canTurnOff(s))
             TextButton(
-              onPressed: busy ? null : () => _switchLinkAudience(s, s.isPublic ? 'org' : 'public'),
-              child: Text(s.isPublic ? l.sharePanelMembersOnly : l.shareMakePublic),
-            ),
-          // A view-only sign-in changes nothing here, whatever the account may do elsewhere.
-          if (_app.canWrite && rights.canReset(s)) TextButton(onPressed: busy ? null : () => _resetLink(s), child: Text(l.shareReset)),
-          if (_app.canWrite && rights.canTurnOff(s))
-            TextButton(
-              onPressed: busy ? null : () => _turnOffLink(s),
+              onPressed: _writing ? null : () => _turnOffLink(s),
               child: Text(l.shareTurnOff, style: TextStyle(color: busy ? null : p.error)),
             ),
         ]),
         if (_rowError?.shareId == s.id) _errorText(_rowError!.message),
-      ]),
-    );
-  }
-
-  Widget _newLink(AppLocalizations l) {
-    final p = context.pal;
-    final n = widget.revision;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), border: Border.all(color: p.border)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(l.shareRevisionHeading(n), style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 2),
-        Text(l.shareRevisionHint(n), style: TextStyle(fontSize: 12.5, color: p.secondary, height: 1.35)),
-        const SizedBox(height: 10),
-        Segmented<String>(
-          items: [('org', l.shareSegmentOrg), ('public', l.shareSegmentPublic)],
-          value: _newAudience,
-          disabled: _creating ? const {'org', 'public'} : const {},
-          onChanged: (v) => setState(() {
-            _newAudience = v;
-            _createError = null;
-          }),
-        ),
-        if (_newAudience == 'public') ...[const SizedBox(height: 10), _Warning(text: l.shareRecallNotice)],
-        if (_createError != null) _errorText(_createError!),
-        const SizedBox(height: 10),
-        Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: OutlinedButton.icon(
-            onPressed: _creating ? null : _createLink,
-            icon: _creating ? const SizedBox.square(dimension: 16, child: Spinner(strokeWidth: 2)) : Icon(AppIcons.link, size: 16),
-            label: Text(l.sharePanelCreateLink),
-          ),
-        ),
       ]),
     );
   }
@@ -1011,26 +823,6 @@ class _RoleButton extends StatelessWidget {
   }
 }
 
-/// The notice before something becomes public (§8.3), with a warning icon, never color alone.
-class _Warning extends StatelessWidget {
-  const _Warning({required this.text});
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      decoration: BoxDecoration(color: p.pausedSoft, borderRadius: BorderRadius.circular(8), border: Border.all(color: p.hairline)),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(padding: const EdgeInsets.only(top: 1), child: Icon(AppIcons.warningAmberRounded, size: 16, color: p.paused)),
-        const SizedBox(width: 8),
-        Expanded(child: Text(text, style: TextStyle(fontSize: 12.5, color: p.ink, height: 1.4))),
-      ]),
-    );
-  }
-}
-
 /// One thing that can be put on the list.
 class _AddOption {
   const _AddOption(this.principal, this.label, this.detail, this.icon);
@@ -1040,7 +832,7 @@ class _AddOption {
   final IconData icon;
 }
 
-/// "Add people or groups": a search over the members and groups not on the list yet, a typed chat identity, and the
+/// Search members not on the list yet or type a chat identity, then choose the
 /// role they get; the pick, or null.
 class _AddPeopleSheet extends StatefulWidget {
   const _AddPeopleSheet({required this.options, required this.listed, required this.membersFailed});

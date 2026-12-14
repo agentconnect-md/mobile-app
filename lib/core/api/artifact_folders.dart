@@ -91,7 +91,7 @@ class Inherited {
 /// What the folders above an artifact give it (rule 9), [chain] nearest folder first: each list entry, each folder's
 /// owner (as an Editor, rule 10), and the widest general access. A principal keeps its highest role; between equals,
 /// the nearest folder, which is the one to change.
-Inherited inheritedFrom(List<ArtifactFolder> chain) {
+Inherited inheritedFrom(List<ArtifactFolder> chain, {bool legacyGeneralAccess = true}) {
   final entries = <String, InheritedEntry>{};
   InheritedGeneralAccess? general;
   void keep(InheritedEntry next) {
@@ -109,6 +109,8 @@ Inherited inheritedFrom(List<ArtifactFolder> chain) {
     for (final e in s.entries) {
       keep(InheritedEntry(key: e.key, principal: e.principal, role: e.role, folder: ref));
     }
+    // D53: newer servers already resolved the tier, even when it is Restricted.
+    if (!legacyGeneralAccess) continue;
     final g = s.generalAccess;
     if (g.tier != GeneralAccessTier.restricted &&
         (general == null || _accessRank(g.tier, g.role) > _accessRank(general.access.tier, general.access.role))) {
@@ -158,7 +160,7 @@ bool lowersInherited(ArtifactGrantRole role, InheritedEntry inherited) => _roleR
 /// Whether lowering general access from [current] to [next] changes nothing because a folder above already gives the
 /// current access (rule 9).
 bool generalAccessHeldByFolder(GeneralAccess current, GeneralAccess next, InheritedGeneralAccess? inherited) {
-  if (inherited == null) return false;
+  if (current.inherited != null || inherited == null) return false;
   final lowers = narrowsAccess(current.tier, next.tier) ||
       (current.tier == next.tier &&
           current.tier != GeneralAccessTier.restricted &&
