@@ -15,7 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'artifact_fakes.dart';
 import 'artifacts_test.dart' show artifactJson, id, revisionJson;
 
-// Edit with agent and Fork (artifacts.md §11.7; mobile-artifacts.md §3, §5.1, §6, phase 3).
+// Open session and Fork (artifacts.md §11.7; mobile-artifacts.md §3, §5.1, §6, phase 3).
 
 const _agent = '7d0c6c1e-3f0a-4b8e-9f51-0a1b2c3d4e5f';
 const forkId = '5a1c2b3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
@@ -81,6 +81,13 @@ void main() {
       expect(artifactEditButton(_edit(session: 'session-1'), 3, 3),
           const ArtifactEditEdit(agentId: _agent, sessionId: 'session-1'));
       expect(artifactEditButton(_edit(), 3, 3), const ArtifactEditEdit(agentId: _agent));
+    });
+
+    test('prefers the session when the producer is gone and ignores a blank session ID', () {
+      final edit = _edit(reason: 'agent-deleted', agentId: null, session: 'session-1');
+      expect(artifactEditButton(edit, 3, 3), const ArtifactEditEdit(agentId: null, sessionId: 'session-1'));
+      expect(artifactEditButton(edit, 3, 2), const ArtifactEditFork(reason: ArtifactForkReason.older));
+      expect(artifactEditButton(_edit(session: ' '), 3, 3), const ArtifactEditEdit(agentId: _agent));
     });
 
     test('is Fork on an older revision for everyone, with the producing agent', () {
@@ -239,16 +246,16 @@ void main() {
             .title! as Text)
         .data)!;
 
-    testWidgets("the viewer's More starts with Edit with agent on the latest revision", (tester) async {
+    testWidgets("the viewer's More starts with Open session on the latest revision", (tester) async {
       await viewer(tester);
-      expect(firstMenuItem(tester), 'Edit with agent');
+      expect(firstMenuItem(tester), 'Open session');
       expect(find.text('Fork'), findsNothing);
     });
 
     testWidgets('an older revision is Fork', (tester) async {
       await viewer(tester, revision: 2);
       expect(firstMenuItem(tester), 'Fork');
-      expect(find.text('Edit with agent'), findsNothing);
+      expect(find.text('Open session'), findsNothing);
     });
 
     testWidgets("the CP's fork verdict is Fork", (tester) async {
@@ -259,28 +266,29 @@ void main() {
     testWidgets("the CP's none is neither", (tester) async {
       await viewer(tester, edit: _editJson(action: 'none', agentId: null, session: null));
       expect(find.text('Fork'), findsNothing);
-      expect(find.text('Edit with agent'), findsNothing);
+      expect(find.text('Open session'), findsNothing);
       expect(find.text('Copy link'), findsOneWidget);
     });
 
     testWidgets('a view-only sign-in gets neither, and the view-only notice', (tester) async {
       await viewer(tester, writable: false);
-      expect(find.text('Edit with agent'), findsNothing);
+      expect(find.text('Open session'), findsNothing);
       expect(find.text('Fork'), findsNothing);
       expect(find.textContaining('View only.'), findsOneWidget);
     });
 
-    testWidgets("Edit reopens the person's own web conversation", (tester) async {
-      final api = await viewer(tester);
-      await tester.tap(find.text('Edit with agent'));
+    testWidgets("Open session uses the person's own web conversation after the producer was deleted", (tester) async {
+      final api = await viewer(tester, edit: _editJson(reason: 'agent-deleted', agentId: null));
+      await tester.tap(find.text('Open session'));
       await tester.pumpAndSettle();
       expect(api.calls.any((c) => c.method == 'GET' && c.path == '/orgs/org/sessions/s-1'), isTrue);
+      expect(api.calls.any((c) => c.path == '/orgs/org/agents' || c.method == 'POST'), isFalse);
       expect(find.byType(NewChatScreen), findsNothing);
     });
 
     testWidgets('Edit without a session opens a new chat with the draft, not sent', (tester) async {
       final api = await viewer(tester, edit: _editJson(session: null));
-      await tester.tap(find.text('Edit with agent'));
+      await tester.tap(find.text('Open session'));
       await tester.pumpAndSettle();
       final chat = tester.widget<NewChatScreen>(find.byType(NewChatScreen));
       expect(chat.agent.id, 'a-1');
@@ -294,7 +302,7 @@ void main() {
     testWidgets("Edit with an agent missing from the person's list asks for another", (tester) async {
       final api = _EditApi()..agentRows = [_agentJson('a-2', 'helper')];
       await viewer(tester, edit: _editJson(session: null), api: api);
-      await tester.tap(find.text('Edit with agent'));
+      await tester.tap(find.text('Open session'));
       await tester.pumpAndSettle();
       expect(find.text('Edit “Q4 sales dashboard” with an agent'), findsOneWidget);
       expect(find.text('You can’t use the agent that created this artifact. Choose another agent to edit it with.'),
@@ -308,9 +316,9 @@ void main() {
 
     testWidgets('Edit with the producing agent deleted: Edit, an agent picked, a new chat with the draft', (tester) async {
       final api = await viewer(tester, edit: _editJson(reason: 'agent-deleted', agentId: null, session: null));
-      expect(firstMenuItem(tester), 'Edit with agent');
+      expect(firstMenuItem(tester), 'Open session');
       expect(find.text('Fork'), findsNothing);
-      await tester.tap(find.text('Edit with agent'));
+      await tester.tap(find.text('Open session'));
       await tester.pumpAndSettle();
       expect(find.text('The agent that created this artifact was deleted. Choose another agent to edit it with.'),
           findsOneWidget);
@@ -329,7 +337,7 @@ void main() {
     testWidgets('Edit with no agents to pick says so, and Cancel opens nothing', (tester) async {
       final api = _EditApi()..agentRows = [];
       await viewer(tester, edit: _editJson(reason: 'agent-unavailable', agentId: null, session: null), api: api);
-      await tester.tap(find.text('Edit with agent'));
+      await tester.tap(find.text('Open session'));
       await tester.pumpAndSettle();
       expect(find.text('You don’t have any agents available to edit it with.'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
@@ -460,7 +468,7 @@ void main() {
       testWidgets("a row's menu starts with its verdict: Edit, Fork or neither", (tester) async {
         await page(tester);
         await menu(tester, 'Editable');
-        expect(firstMenuItem(tester), 'Edit with agent');
+        expect(firstMenuItem(tester), 'Open session');
         await tester.tapAt(const Offset(10, 10));
         await tester.pumpAndSettle();
         await menu(tester, 'Forkable');
@@ -470,13 +478,13 @@ void main() {
         await menu(tester, 'Neither');
         expect(firstMenuItem(tester), 'Open');
         expect(find.text('Fork'), findsNothing);
-        expect(find.text('Edit with agent'), findsNothing);
+        expect(find.text('Open session'), findsNothing);
       });
 
       testWidgets('a view-only sign-in gets neither', (tester) async {
         await page(tester, writable: false);
         await menu(tester, 'Editable');
-        expect(find.text('Edit with agent'), findsNothing);
+        expect(find.text('Open session'), findsNothing);
         expect(find.text('Open'), findsOneWidget);
         expect(find.textContaining('View only.'), findsWidgets);
       });

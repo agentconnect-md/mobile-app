@@ -807,6 +807,17 @@ class ApiClient {
     return r;
   }
 
+  /// Publishes a kept older revision as the new latest. A retry sends the same base and key.
+  Future<ArtifactRestore> restoreArtifactRevision(String org, String artifactId, int revision,
+      {required int baseRevision, required String idempotencyKey}) async {
+    final restored = ArtifactRestore.fromJson(await request(
+      'POST', '${_artifact(org, artifactId)}/revisions/$revision/restore',
+      body: {'baseRevision': baseRevision, 'idempotencyKey': idempotencyKey},
+    ));
+    if (restored == null || restored.artifact.id != artifactId) throw BadResponseException();
+    return restored;
+  }
+
   /// A short-lived signed GET for one manifest path of a revision. The URL is a credential of its own: it is never
   /// logged or shown.
   Future<ArtifactFileUrl> artifactFileUrl(String org, String artifactId, int revision, String path) async {

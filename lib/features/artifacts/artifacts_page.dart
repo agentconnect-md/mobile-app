@@ -101,13 +101,15 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
   }
 
   void _changed(ArtifactChange c) {
+    if (!mounted) return;
+    if (c.revisionChanged) unawaited(_load());
     final i = _rows.indexWhere((r) => r.id == c.artifactId);
-    if (i < 0 || !mounted) return;
+    if (i < 0) return;
     final a = c.artifact;
     setState(() {
       if (a == null) {
         _rows.removeAt(i);
-      } else {
+      } else if (a.latestRevision >= _rows[i].latestRevision) {
         _rows[i] = a.keeping(_rows[i]);
       }
     });
@@ -455,7 +457,7 @@ class _RecentArtifactsState extends State<RecentArtifacts> {
       final a = c.artifact;
       setState(() => _rows = [
             for (final (j, r) in rows.indexed)
-              if (j != i) r else if (a != null) a.keeping(r),
+              if (j != i) r else if (a != null) a.latestRevision >= r.latestRevision ? a.keeping(r) : r,
           ]);
     }
     unawaited(_load());

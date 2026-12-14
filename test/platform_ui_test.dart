@@ -5,6 +5,7 @@ import 'package:agentconnect/core/auth/app_state.dart';
 import 'package:agentconnect/core/auth/native.dart';
 import 'package:agentconnect/core/auth/oauth_session.dart';
 import 'package:agentconnect/core/auth/token_store.dart';
+import 'package:agentconnect/core/share_links.dart' show ConsoleLink;
 import 'package:agentconnect/features/desktop/desktop_nav.dart';
 import 'package:agentconnect/features/desktop/desktop_shell.dart';
 import 'package:agentconnect/features/desktop/session_panel.dart';
@@ -458,6 +459,18 @@ void main() {
     nav.back();
     expect(nav.sessionsDetail, isNull);
     nav.dispose();
+  });
+
+  on('macOS: Open session returns to the mounted composer from Artifacts', TargetPlatform.macOS, (tester) async {
+    final nav = DesktopNav();
+    addTearDown(nav.dispose);
+    const link = ConsoleLink(slug: '-', sessionId: 's1');
+    nav.showLink(link);
+    final mountedDetail = nav.sessionsDetail;
+    nav.go(DesktopNav.artifacts);
+    nav.showLink(link, reuseOpen: true);
+    expect(nav.tab, DesktopNav.sessions);
+    expect(nav.sessionsDetail, same(mountedDetail));
   });
 
   on('macOS: the side panel has Sessions, Files, Git and Tasks, with running tasks counted',

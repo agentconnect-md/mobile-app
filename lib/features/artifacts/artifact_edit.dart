@@ -13,7 +13,7 @@ import '../../ui/widgets.dart';
 import '../nav.dart';
 import 'artifact_open.dart';
 
-// Edit with agent and Fork (artifacts.md §11.7, D29; mobile-artifacts.md §3, §5.1): the viewer's More and the Artifacts
+// Open session and Fork (artifacts.md §11.7, D49; mobile-artifacts.md §3, §5.1): the viewer's More and the Artifacts
 // page's row menu. A share-link viewer never offers either (P13), and a view-only sign-in neither (mobile-artifacts.md §6).
 
 /// The button [a] gets at [shown] for the open account: none without write access.
@@ -23,7 +23,7 @@ ArtifactEditButton artifactEditButtonFor(AppState app, Artifact a, int shown) =>
 /// The menu entry for [b], or null where neither button shows.
 MenuAction<T>? artifactEditMenuAction<T>(AppLocalizations l, ArtifactEditButton b, T value) => switch (b) {
       ArtifactEditNone() => null,
-      ArtifactEditEdit() => MenuAction(value, AppIcons.autoAwesomeOutlined, l.artifactEditWithAgent),
+      ArtifactEditEdit() => MenuAction(value, AppIcons.forumOutlined, l.artifactOpenSession),
       ArtifactEditFork() => MenuAction(value, AppIcons.forkRight, l.artifactFork),
     };
 
@@ -48,8 +48,8 @@ Future<bool> beginArtifactEdit(BuildContext context, Artifact a, int shown) asyn
     case ArtifactEditNone():
       return false;
     case ArtifactEditEdit(:final sessionId?):
-      // The person's own web conversation that published the latest revision (P12).
-      await openSessionPage(context, sessionId);
+      // The server found the person's own last conversation on this artifact (D49).
+      await openSessionPage(context, sessionId, reuseOpen: true);
       return false;
     case ArtifactEditEdit(:final agentId, :final pick):
       final agents = await _agents(app);

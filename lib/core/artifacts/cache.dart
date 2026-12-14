@@ -64,8 +64,8 @@ class ArtifactsAvailability {
   }
 }
 
-/// A rename, an audience change ([artifact] as the CP answered it) or a delete ([artifact] null), made in the app.
-typedef ArtifactChange = ({String artifactId, Artifact? artifact});
+/// A change made in the app. A new revision can also change an item's sort order and kind filter.
+typedef ArtifactChange = ({String artifactId, Artifact? artifact, bool revisionChanged});
 
 /// What a card knows about its artifact.
 enum ArtifactLookupState { loading, ready, unavailable, notEnabled, failed }
@@ -87,6 +87,7 @@ class ArtifactCache extends ChangeNotifier {
   final Future<Artifact> Function(String artifactId) _load;
   final Map<String, ArtifactLookup> _entries = {};
   final Map<String, Future<void>> _inFlight = {};
+  final Set<String> _changedDuringRead = {};
 
   /// The artifact as known now; reads it when it hasn't been, or when [minRevision] is newer than what was read.
   ArtifactLookup lookup(String artifactId, {int minRevision = 0}) {
@@ -113,14 +114,24 @@ class ArtifactCache extends ChangeNotifier {
     } finally {
       _inFlight.remove(artifactId);
     }
+    final changed = _changedDuringRead.remove(artifactId);
     if (_disposed) return;
-    _entries[artifactId] = next;
+    // A read begun before an app write may finish after it. Keep the write unless the read found a newer revision.
+    final known = _entries[artifactId]?.artifact;
+    final read = next.artifact;
+    final older = known != null && read != null && read.latestRevision < known.latestRevision;
+    if (!older && (!changed || (known != null && read != null && read.latestRevision > known.latestRevision))) {
+      _entries[artifactId] = next;
+    }
     notifyListeners();
   });
+
+  bool isRefreshing(String artifactId) => _inFlight.containsKey(artifactId);
 
   /// An artifact read elsewhere (the viewer, a list): the cards follow it.
   void put(Artifact a) {
     final have = _entries[a.id]?.artifact;
+    if (have != null && have.latestRevision > a.latestRevision) return;
     // A list row carries only its latest revision: keep the full list read before when it is as new.
     if (a.revisions == null && have?.revisions != null && have!.latestRevision >= a.latestRevision) return;
     _entries[a.id] = ArtifactLookup(ArtifactLookupState.ready, a);
@@ -132,6 +143,8 @@ class ArtifactCache extends ChangeNotifier {
     final have = _entries[artifactId];
     if (have == null || _disposed) return;
     final old = have.artifact;
+    if (a != null && old != null && a.latestRevision < old.latestRevision) return;
+    if (isRefreshing(artifactId)) _changedDuringRead.add(artifactId);
     _entries[artifactId] = a == null
         ? const ArtifactLookup(ArtifactLookupState.unavailable)
         : ArtifactLookup(ArtifactLookupState.ready, old == null ? a : a.keeping(old));
@@ -168,11 +181,11 @@ class ArtifactCache extends ChangeNotifier {
   static Stream<ArtifactChange> get changes => _changes.stream;
 
   /// A change made here ([a] null: deleted): every kept cache that read the artifact follows it, and [changes] says so.
-  static void changed(String artifactId, Artifact? a) {
-    for (final c in [..._sessions.values]) {
+  static void changed(String artifactId, Artifact? a, {bool revisionChanged = false, ArtifactCache? source}) {
+    for (final c in {..._sessions.values, ?source}) {
       c.apply(artifactId, a);
     }
-    _changes.add((artifactId: artifactId, artifact: a));
+    _changes.add((artifactId: artifactId, artifact: a, revisionChanged: revisionChanged));
   }
 
   @visibleForTesting

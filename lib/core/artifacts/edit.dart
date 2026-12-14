@@ -3,7 +3,7 @@ import '../api/api_client.dart';
 import '../api/artifacts.dart';
 import '../webchat/chat_controller.dart' show newTurnId;
 
-// Edit with agent and Fork (artifacts.md §11.7, D29; mobile-artifacts.md §3): ported from the console's `lib/artifact-edit.ts`.
+// Open session and Fork (artifacts.md §11.7, D49; mobile-artifacts.md §3).
 
 /// Why the button is Fork: an older revision is shown, the producing agent is gone or not the person's to use, or they may not change it.
 enum ArtifactForkReason { older, agentDeleted, agentUnavailable, noChange }
@@ -70,12 +70,16 @@ ArtifactEditButton artifactEditButton(ArtifactEdit edit, int latestRevision, int
   }
   // An editor whose producing agent is gone or not theirs still edits, with an agent they pick.
   final agentId = edit.agentId;
+  final sessionId = edit.sessionId;
+  if (sessionId != null && sessionId.trim().isNotEmpty) {
+    return ArtifactEditEdit(agentId: agentId, sessionId: sessionId);
+  }
   if (agentId == null || agentId.isEmpty) {
     return ArtifactEditEdit(
         agentId: null,
         pick: edit.reason == 'agent-deleted' ? ArtifactPickReason.agentDeleted : ArtifactPickReason.agentUnavailable);
   }
-  return ArtifactEditEdit(agentId: agentId, sessionId: edit.sessionId);
+  return ArtifactEditEdit(agentId: agentId);
 }
 
 /// The draft of a new chat, from the id and latest revision number only, never from a title or a link's text.
