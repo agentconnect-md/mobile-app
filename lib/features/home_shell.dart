@@ -32,7 +32,7 @@ class _HomeShellState extends State<HomeShell> {
 
   /// A console link (universal link / App Link): a session, an artifact or a share link.
   void _onLink(String raw) {
-    if (!mounted) return;
+    if (!mounted || isFolderShareAddress(raw)) return;
     final app = AppScope.read(context);
     final link = parseConsoleLink(raw, app.currentEnv);
     if (link != null) {
@@ -84,7 +84,7 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     _links = Native.links.listen(_onLink);
-    Native.initialLink(where: (l) => !isQrLink(l)).then((l) {
+    Native.initialLink(where: (l) => !isQrLink(l) && !isFolderShareAddress(l)).then((l) {
       if (l != null) _onLink(l);
     });
     _opens = Native.opens.listen(_onOpen);

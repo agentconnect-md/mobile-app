@@ -2,6 +2,7 @@ import 'api/artifact_shares.dart';
 import 'api/artifacts.dart';
 import 'auth/app_state.dart';
 import 'auth/native.dart';
+import 'auth/qr_link.dart' show sameOrigin;
 import 'console_links.dart';
 
 /// A console session URL: `/<org>/sessions/<id>[?thread=<root>][?fill=<id>][#msg=<seq>]`.
@@ -96,13 +97,36 @@ class ShareLink {
 
 /// Parses a share link of this build's console (or of [hosts], the consoles accounts here came from); null otherwise.
 ShareLink? parseShareLink(String raw, AppEnv env, {Iterable<String> hosts = const []}) {
+  if (isFolderShareAddress(raw)) return null;
   final u = Uri.tryParse(raw);
   if (u == null || u.scheme != 'https') return null;
   final host = u.host.toLowerCase();
   if (host != env.callbackHost.toLowerCase() && !hosts.any((h) => h.toLowerCase() == host)) return null;
   final segs = u.pathSegments.where((s) => s.isNotEmpty).toList();
-  if (segs.length != 2 || segs[0] != 'share') return null;
+  if (segs.length != 2 || segs[0] != 'share' || segs[1] == 'folders') return null;
   final token = shareTokenOf(segs[1]);
   return token == null ? null : ShareLink(token: token, uri: u);
+}
+
+/// The folder share namespace, including incomplete addresses that must stay out of the artifact share viewer.
+bool isFolderShareAddress(String raw) => _folderShareNamespace.hasMatch(_rawLinkPath(raw));
+
+final _linkPath = RegExp(r'^[a-z][a-z0-9+.-]*://[^/?#]*([^?#]*)', caseSensitive: false);
+final _folderShareNamespace = RegExp(r'^/+share/+folders(?:/|$)');
+final _folderSharePath = RegExp(r'^/share/folders/[A-Za-z0-9_-]{43}$');
+
+// Inspect the raw path before Uri normalizes dot segments.
+String _rawLinkPath(String raw) => _linkPath.firstMatch(raw)?.group(1) ?? '';
+
+/// A folder's public page or an item in it. Return the entire URI so the browser receives
+/// `artifact`, `folder` and any other query parameters unchanged.
+Uri? parseFolderShareLink(String raw, {required Iterable<String> consoleOrigins}) {
+  final path = _rawLinkPath(raw);
+  if (!_folderSharePath.hasMatch(path)) return null;
+  final uri = Uri.tryParse(raw);
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty || uri.path != path) {
+    return null;
+  }
+  return consoleOrigins.any((origin) => sameOrigin(origin, uri.origin)) ? uri : null;
 }
 

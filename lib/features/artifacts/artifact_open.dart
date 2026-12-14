@@ -27,6 +27,7 @@ import '../desktop/session_panel.dart';
 import '../nav.dart';
 import 'artifact_share_sheet.dart';
 import 'artifact_viewer.dart';
+import 'folder_share_link.dart';
 import 'shared_artifact_viewer.dart';
 
 /// Opens an artifact's viewer: a page of its own (full screen on a phone, a panel over the window on the Mac).
@@ -105,9 +106,10 @@ Future<void> openArtifactLink(BuildContext context, ArtifactLink link) async {
   await openArtifact(target, link.artifactId, revision: link.revision);
 }
 
-/// Opens [uri] in the app when it is an artifact link or a share link of a console here; false when it is neither.
-bool openIfArtifactLink(BuildContext context, Uri uri) {
+/// Routes [uri] when it is an artifact or share link of a console here; false for other links.
+bool openIfArtifactLink(BuildContext context, Uri uri, {String? raw}) {
   final app = AppScope.read(context);
+  if (openIfFolderShareLink(context, raw ?? uri.toString())) return true;
   if (app.current == null) return false;
   if (openIfShareLink(context, uri)) return true;
   final link = parseArtifactLink(uri.toString(), app.currentEnv, hosts: knownConsoleHosts(app));

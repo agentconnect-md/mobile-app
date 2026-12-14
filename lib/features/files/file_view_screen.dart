@@ -12,6 +12,7 @@ import '../../core/auth/app_state.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
+import '../artifacts/folder_share_link.dart';
 import '../nav.dart';
 import 'code_view.dart';
 import 'file_kind.dart';
@@ -401,6 +402,7 @@ class _FileViewScreenState extends State<FileViewScreen> {
     if (href == null || href.isEmpty) return;
     final uri = Uri.tryParse(href);
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https' || uri.scheme == 'mailto')) {
+      if (openIfFolderShareLink(context, href)) return;
       await launchUrl(uri, mode: LaunchMode.externalApplication);
       return;
     }
