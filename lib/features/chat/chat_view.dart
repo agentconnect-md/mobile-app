@@ -13,11 +13,13 @@ import '../../core/webchat/addressing.dart';
 import '../../core/webchat/attach_tray.dart';
 import '../../core/webchat/attachments.dart';
 import '../../core/webchat/chat_controller.dart';
+import '../../core/webchat/legacy_task_calls.dart';
 import '../../core/webchat/roster_edit.dart';
 import '../../core/coordinator.dart' show roomBlock;
 import '../../l10n/app_localizations.dart';
 import '../../ui/theme.dart';
 import '../home/home_screen.dart' show SendButton;
+import '../sessions/coordinator_actions.dart';
 import 'attachment_views.dart';
 import 'bubbles.dart';
 import 'mcp_approval_card.dart';
@@ -59,6 +61,7 @@ class ChatView extends StatefulWidget {
     this.firstMessage,
     this.draft,
     this.onTurnDone,
+    this.coordinatorActions,
     this.model,
     this.hint,
     this.footnote,
@@ -198,6 +201,7 @@ class ChatView extends StatefulWidget {
   /// Text the message box opens with, not sent (ignored with [draftController]).
   final String? draft;
   final VoidCallback? onTurnDone;
+  final CoordinatorActions? coordinatorActions;
   final String? model;
 
   @override
@@ -429,6 +433,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _taskCalls?.dispose();
     widget.handle?._detach(_sendStandalone);
     _reads?.hide(this);
     _quiet?.cancel();
@@ -449,6 +454,12 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(ChatView old) {
     super.didUpdateWidget(old);
+    if (old.coordinatorActions?.sessionId != widget.coordinatorActions?.sessionId ||
+        old.coordinatorActions?.agentId != widget.coordinatorActions?.agentId) {
+      _taskCalls?.dispose();
+      _taskCalls = null;
+      _observedReady = _coordinatorReady = false;
+    }
     if (old.handle != widget.handle) {
       old.handle?._detach(_sendStandalone);
       _attachHandle(widget.handle);
@@ -498,7 +509,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final mark = _liveMark;
     final c = _chat;
     if (mark == null || c == null || c.items.isEmpty) return widget.header;
-    return storedBesideLive(widget.header, mark, c.items);
+    return storedBesideLive(widget.header, mark, c.items, matchUserPostId: widget.coordinatorActions != null);
   }
 
   /// Lets the live copy of finished turns go once the stored transcript
@@ -508,7 +519,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final mark = _liveMark;
     if (c == null || mark == null || c.busy || c.streaming || c.items.isEmpty) return;
     final tail = widget.header.sublist(storedBefore(widget.header, mark));
-    if (!liveTurnStored(tail, c.items, waited: _waited)) return;
+    if (!liveTurnStored(tail, c.items, waited: _waited, matchUserPostId: widget.coordinatorActions != null)) return;
     c.dropSettled();
     _quiet?.cancel();
     _liveMark = null;
@@ -542,8 +553,32 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   /// A new chat: its read state, once the chat has a conversation.
   ReadState? _reads;
 
+  LegacyTaskCalls? _taskCalls;
+  bool _observedReady = false;
+  bool _coordinatorReady = false;
+
+  void _observeTaskCalls(ChatController chat) {
+    final actions = widget.coordinatorActions;
+    if (actions == null || chat.multi || chat.sessionId != actions.sessionId) return;
+    final app = AppScope.read(context);
+    final org = app.current!.orgId;
+    final probes = _taskCalls ??= LegacyTaskCalls(
+      actions.sessionId,
+      (id, offset) => app.client.toolBody(org, actions.sessionId, id, offset: offset),
+      () {
+        if (mounted) setState(() {});
+      },
+    );
+    final ready = chat.conn == ChatConn.ready;
+    if (ready && !_coordinatorReady && _observedReady) widget.onTurnDone?.call();
+    _observedReady |= ready;
+    _coordinatorReady = ready;
+    probes.observe(tools: actions.liveTools(chat.items), working: chat.busy || chat.streaming, ready: ready);
+  }
+
   void _onChat() {
     final c = _chat!;
+    _observeTaskCalls(c);
     // A refused multi-agent creation sent nothing: its text and attachments go back into the box.
     if (c.takeUnsent() case final back?) {
       if (back.text.isNotEmpty) _text.text = _text.text.trim().isEmpty ? back.text : '${back.text}\n\n${_text.text}';
@@ -918,8 +953,13 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final multi = _multi;
     final byAuthor = multi || widget.byAuthor;
     final live = c == null ? const <Entry>[] : entriesFromLive(c.items, app.current?.userName, byAgent: byAuthor);
-    final entries = groupTools([..._storedShown, ...live]);
+    final timeline = [..._storedShown, ...live];
+    final actions = multi ? null : widget.coordinatorActions?.project(widget.older, timeline, _taskCalls?.evidence ?? const {});
+    final entries = groupTools(actions?.recent ?? timeline);
     _reportCards(entries);
+    final toolTitle = c?.statusTool;
+    final hideToolTitle = actions != null && c != null &&
+        widget.coordinatorActions!.liveTools(c.items).any((tool) => tool.title == toolTitle);
     final status = c == null
         ? null
         : c.conn == ChatConn.connecting && c.busy
@@ -929,7 +969,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
                 : c.waitingApproval
                     ? l.statusWaitingApproval
                     : c.statusLine == 'tool'
-                        ? l.usingTool(c.statusTool ?? '')
+                        ? l.usingTool(hideToolTitle ? 'sendMessage' : toolTitle ?? '')
                         : c.statusLine == 'thinking'
                             ? l.statusThinking
                             : null;
@@ -986,7 +1026,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
           buildAll: focusing && !_highlight && _focusKey.currentContext == null,
           earlier: [
             ?widget.earlier,
-            ...rowsOf(groupTools(widget.older)),
+            ...rowsOf(groupTools(actions?.older ?? widget.older)),
           ],
           rows: [
             if (widget.headerSliver != null && live.isEmpty) widget.headerSliver!,

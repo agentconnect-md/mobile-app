@@ -53,7 +53,7 @@ List<Entry> threadedEntries(
     final handed = i.handedTo;
     if (handed != null) {
       final s = threads[handed];
-      out.add(HandedEntry(s?.task?.title ?? s?.rootExcerpt, () => open(handed)));
+      out.add(HandedEntry(s?.task?.title ?? s?.rootExcerpt, () => open(handed), sourceRoot: root));
     }
     final footer = threads[root];
     if (footer != null && (footer.replies > 0 || footer.task != null)) {
@@ -73,17 +73,18 @@ String threadTaskStateLabel(AppLocalizations l, ThreadTask t) =>
 /// Under a root: the holding task (state · title), repliers, "N replies",
 /// last reply time and the latest reply's first words.
 class ThreadFooter extends StatelessWidget {
-  const ThreadFooter({super.key, required this.summary, required this.agent, required this.onOpen});
+  const ThreadFooter({super.key, required this.summary, required this.agent, required this.onOpen, this.repliesOnly = false});
   final ThreadSummary summary;
   final Agent? agent;
   final VoidCallback onOpen;
+  final bool repliesOnly;
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
     final s = summary;
-    final task = s.task;
+    final task = repliesOnly ? null : s.task;
     final last = s.lastReply;
     final lastText = [
       if (last != null && (last.name ?? '').isNotEmpty) '${last.name}:',
@@ -140,7 +141,7 @@ class ThreadFooter extends StatelessWidget {
                   ),
                 ],
               ]),
-              if (s.readable && lastText.isNotEmpty)
+              if (!repliesOnly && s.readable && lastText.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(lastText,

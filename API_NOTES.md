@@ -173,6 +173,14 @@ All with existing endpoints / frames:
   `{parentSessionId: parent.sessionId}` to `/orgs/{org}/agents/{agentId}/assistant/follow-ups/{followUp.id}/stop`.
   The server returns `{result: stopped|not_running}` and requires permission to continue the parent conversation.
   A follow-up outside that conversation returns 404. Rows without `kind` read as before.
+- **Coordinator actions** (agentconnect#4843, #4848, #4850, #4851): in a Web coordinator session, a user root's
+  `handedTo` names an existing thread. Its task summary supplies the handoff card. For creation, a trusted
+  `sendMessage` tool row names its source via `delegateTask` and `messageId: "msg-<postId>"`; an accepted relay
+  `ack.postId` matches the optimistically shown user message. The card shows a start during `in_progress` or
+  `running`. A `completed` tool requires `rawOutput.ok: true` and a non-empty `taskId` (directly or in MCP
+  result content). That key does not address a session. Existing readable thread or task metadata supplies the
+  link. The legacy socket supplies call status, so the app reads bounded `/sessions/{id}/tool-body` slices for
+  eligible calls. When the detail is unavailable, a confirmed task summary can still supply the card.
 - **Run settings**: the web chat socket takes `{type:'set_model', model}`, `{type:'set_effort', effort}`,
   `{type:'set_permission_mode', permissionMode}` (also `set_fast`), as the console does; the daemon confirms with
   `output.status {model, effort, permissionMode, models[], efforts[], permissionModes[]}`. Earlier builds parsed

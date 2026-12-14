@@ -1078,13 +1078,16 @@ class ThreadPage {
 }
 
 class ToolBodyChunk {
-  const ToolBodyChunk(this.data, this.nextOffset);
+  const ToolBodyChunk(this.data, this.nextOffset, {this.sessionId, this.toolCallId});
   final String data;
   final int? nextOffset;
+  final String? sessionId;
+  final String? toolCallId;
   factory ToolBodyChunk.fromJson(dynamic j) {
     final m = asMap(j);
     final n = m['nextOffset'];
-    return ToolBodyChunk(asStr(m['data']) ?? '', n is num ? n.toInt() : null);
+    return ToolBodyChunk(asStr(m['data']) ?? '', n is num ? n.toInt() : null,
+        sessionId: asStr(m['sessionId']), toolCallId: asStr(m['toolCallId']));
   }
 }
 

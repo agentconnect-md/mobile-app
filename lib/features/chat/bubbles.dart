@@ -20,6 +20,7 @@ import '../../ui/widgets.dart';
 import '../../core/api/workspace.dart';
 import '../artifacts/artifact_card.dart';
 import '../sessions/task_widgets.dart';
+import '../sessions/coordinator_actions.dart';
 import '../sessions/thread_widgets.dart';
 import 'attachment_views.dart';
 import 'capability_card.dart';
@@ -92,16 +93,18 @@ class AgentEntry extends Entry {
 
 /// The footer under a thread's root: replies, repliers, last reply, task.
 class ThreadFooterEntry extends Entry {
-  const ThreadFooterEntry(this.summary, this.onOpen);
+  const ThreadFooterEntry(this.summary, this.onOpen, {this.repliesOnly = false});
   final ThreadSummary summary;
   final VoidCallback onOpen;
+  final bool repliesOnly;
 }
 
 /// "Replied to a thread: `<task title>`" under a message handed to a task.
 class HandedEntry extends Entry {
-  const HandedEntry(this.title, this.onOpen);
+  const HandedEntry(this.title, this.onOpen, {this.sourceRoot});
   final String? title;
   final VoidCallback onOpen;
+  final String? sourceRoot;
 }
 
 /// "In thread: `<first words of the root>`" where the agent answered in a thread.
@@ -130,6 +133,11 @@ class TaskEntry extends Entry {
   const TaskEntry(this.task, this.onOpen);
   final AgentTask task;
   final VoidCallback? onOpen;
+}
+
+class CoordinatorActionEntry extends Entry {
+  const CoordinatorActionEntry(this.action);
+  final CoordinatorAction action;
 }
 
 class ReasoningEntry extends Entry {
@@ -286,10 +294,10 @@ List<Entry> entriesFromLive(List<LiveItem> items, String? myName, {bool byAgent 
       for (final i in byAgent ? groupLiveByAgent(items) : items)
         switch (i.kind) {
           LiveKind.user => UserEntry(i.text, myName,
-              images: i.images, files: i.files, steered: i.steer ? i.steered : null),
+              postId: i.postId, images: i.images, files: i.files, steered: i.steer ? i.steered : null),
           LiveKind.agent => AgentEntry(i.text, images: i.images, files: i.files, agentId: i.agentId),
           LiveKind.thinking => ReasoningEntry(i.text),
-          LiveKind.tool => ToolEntry(title: i.text, status: i.status, agentId: i.agentId),
+          LiveKind.tool => ToolEntry(title: i.text, status: i.status, agentId: i.agentId, toolCallId: i.key),
           LiveKind.notice => NoticeEntry(i.text),
           LiveKind.permission => LivePermissionEntry(i),
           LiveKind.fill => FillEntry(i),
@@ -443,7 +451,7 @@ class EntryView extends StatelessWidget {
               files: e.files,
               sessionId: sessionId,
               showAuthor: showAuthor)),
-      ThreadFooterEntry() => ThreadFooter(summary: e.summary, agent: agent, onOpen: e.onOpen),
+      ThreadFooterEntry() => ThreadFooter(summary: e.summary, agent: agent, onOpen: e.onOpen, repliesOnly: e.repliesOnly),
       HandedEntry() => ThreadLink(icon: AppIcons.subdirectoryArrowRight, text: l.repliedToThread(e.title ?? l.untitled), onOpen: e.onOpen),
       InThreadEntry() => ThreadLink(icon: AppIcons.forumOutlined, text: l.inThread(e.excerpt ?? '…'), onOpen: e.onOpen),
       ReasoningEntry() => Padding(
@@ -475,6 +483,7 @@ class EntryView extends StatelessWidget {
       ElicitEntry() => ElicitCardView(key: ValueKey('elicit:${e.item.requestId}'), item: e.item, chat: chat),
       CapabilityEntry() => CapabilityCardView(key: ValueKey('capability:${e.item.requestId}'), item: e.item),
       TaskEntry() => TaskCard(task: e.task, onOpen: e.onOpen),
+      CoordinatorActionEntry() => CoordinatorActionCard(action: e.action, agent: agent),
       ToolEntry() => ToolGroup(tools: [e], sessionId: sessionId, by: _runner(e.agentId)),
     };
   }
@@ -675,7 +684,11 @@ class _ToolGroupState extends State<ToolGroup> {
             child: Column(children: [
               for (var i = 0; i < widget.tools.length; i++) ...[
                 if (i > 0) Divider(height: 1, color: p.hairline),
-                _ToolRow(tool: widget.tools[i], sessionId: widget.sessionId),
+                _ToolRow(
+                  key: ValueKey((widget.sessionId, widget.tools[i].toolCallId, i)),
+                  tool: widget.tools[i],
+                  sessionId: widget.sessionId,
+                ),
               ],
             ]),
           ),
@@ -685,7 +698,7 @@ class _ToolGroupState extends State<ToolGroup> {
 }
 
 class _ToolRow extends StatefulWidget {
-  const _ToolRow({required this.tool, this.sessionId});
+  const _ToolRow({super.key, required this.tool, this.sessionId});
   final ToolEntry tool;
   final String? sessionId;
   @override

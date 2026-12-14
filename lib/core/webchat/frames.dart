@@ -52,9 +52,10 @@ class PromptSuggestionFrame extends ChatFrame {
 }
 
 class AckFrame extends ChatFrame {
-  const AckFrame({required this.accepted, this.turnId, this.agentId, this.reason, this.steered = false});
+  const AckFrame({required this.accepted, this.turnId, this.agentId, this.reason, this.steered = false, this.postId});
   final bool accepted;
   final String? turnId;
+  final String? postId;
 
   /// The participant this verdict is from: a multi-target turn gets one per target.
   final String? agentId;
@@ -106,6 +107,7 @@ class OutputFrame extends ChatFrame {
 /// Lists are null when the runtime offers no selector.
 class RunStatus {
   const RunStatus({
+    this.sessionId,
     this.model,
     this.effort,
     this.permissionMode,
@@ -121,6 +123,8 @@ class RunStatus {
     this.costAmount,
     this.costCurrency,
   });
+
+  final String? sessionId;
 
   /// The running turn takes a message sent meanwhile (`steer: true`) instead
   /// of it having to wait. Belongs to that turn only.
@@ -153,6 +157,7 @@ class RunStatus {
     if (j is! Map) return null;
     final m = asMap(j);
     return RunStatus(
+      sessionId: asStr(m['sessionId']),
       model: asStr(m['model']),
       effort: asStr(m['effort']),
       permissionMode: asStr(m['permissionMode']),
@@ -172,6 +177,7 @@ class RunStatus {
 
   /// A later partial snapshot only replaces the fields it carries.
   RunStatus merge(RunStatus o) => RunStatus(
+        sessionId: o.sessionId ?? sessionId,
         model: o.model ?? model,
         effort: o.effort ?? effort,
         permissionMode: o.permissionMode ?? permissionMode,
@@ -514,6 +520,7 @@ ChatFrame? decodeFrame(String raw) {
           accepted: a['accepted'] != false,
           turnId: asStr(a['turnId']),
           agentId: asStr(a['agentId']),
+          postId: asStr(a['postId']),
           reason: asStr(a['reason']),
           steered: a['steered'] == true);
     case 'resumed':

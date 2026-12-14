@@ -35,16 +35,21 @@ int storedBefore(List<Entry> stored, int mark) {
 /// What to show of [stored] beside the live copy: everything before the live
 /// turns' stored rows, and after that only messages from people that the
 /// live chat doesn't show itself (someone else writing in the conversation).
-List<Entry> storedBesideLive(List<Entry> stored, int mark, List<LiveItem> live) {
+List<Entry> storedBesideLive(List<Entry> stored, int mark, List<LiveItem> live, {bool matchUserPostId = false}) {
   final cut = storedBefore(stored, mark);
   if (cut == stored.length) return stored;
   final sent = {
     for (final i in live)
-      if (i.kind == LiveKind.user) i.text.trim(),
+      if (i.kind == LiveKind.user && (!matchUserPostId || i.postId == null)) i.text.trim(),
+  };
+  final postIds = {
+    if (matchUserPostId)
+      for (final i in live)
+        if (i.kind == LiveKind.user) ?i.postId,
   };
   return [
     ...stored.take(cut),
-    ...stored.skip(cut).where((e) => e is UserEntry && !sent.contains(e.text.trim())),
+    ...stored.skip(cut).where((e) => e is UserEntry && !postIds.contains(e.postId) && !sent.contains(e.text.trim())),
   ];
 }
 
@@ -56,8 +61,11 @@ List<Entry> storedBesideLive(List<Entry> stored, int mark, List<LiveItem> live) 
 /// reply (stopped, or answered in a thread) is in when [tail] has the message
 /// sent and something after it. [waited] says the chat has been quiet for a
 /// while: whatever is stored by then is taken as the turn.
-bool liveTurnStored(List<Entry> tail, List<LiveItem> live, {required bool waited}) {
+bool liveTurnStored(List<Entry> tail, List<LiveItem> live, {required bool waited, bool matchUserPostId = false}) {
   if (tail.isEmpty) return false;
+  final postId = matchUserPostId ? lastTurnMessage(live)?.postId : null;
+  final rootIndex = postId == null ? null : tail.indexWhere((e) => e is UserEntry && e.postId == postId);
+  if (rootIndex == -1) return false;
   String? sent;
   String? reply;
   for (final i in live) {
@@ -70,6 +78,6 @@ bool liveTurnStored(List<Entry> tail, List<LiveItem> live, {required bool waited
   }
   if (reply != null) return waited || tail.any((e) => e is AgentEntry && e.text.trim() == reply);
   if (sent == null) return waited;
-  final at = tail.lastIndexWhere((e) => e is UserEntry && e.text.trim() == sent);
+  final at = rootIndex ?? tail.lastIndexWhere((e) => e is UserEntry && e.text.trim() == sent);
   return at >= 0 && (waited || at < tail.length - 1);
 }
