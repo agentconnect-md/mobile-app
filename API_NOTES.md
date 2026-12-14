@@ -163,6 +163,13 @@ All with existing endpoints / frames:
   (no task cards then). `openedForMessageId` matches a transcript message's `postId`, so the card goes under it.
   A task thread is the task's own session: its messages via `/sessions/{taskSessionId}/messages`, replies via
   that session's continuation token.
+- **Published Web coordinator results** (agentconnect#4825, #4843, #4848) carry the same `taskReply` in an
+  agent post and in a saved text row's JSON `body`. The required fields are `taskId` (internal task key),
+  `messageId` (result identity within the session) and `inReplyTo` (request). Only the optional `sessionId`
+  identifies a task session. Live posts need a known task in the current coordinator. Saved results can
+  stand alone with their optional `title`. A `sessionMessage` report stays internal. A published `threadPost`
+  belongs on the main timeline, with thread counts supplied by the daemon. Post `at` is epoch milliseconds,
+  while history uses `eventTimeUs` in microseconds or the row's `ts`.
 - **Follow-ups and reminders in that list** (agentconnect#4588, #4590, #4622): a row with `kind: 'follow-up'`
   carries `followUp {id?, status waiting|checking|paused|done|stopped, nextCheck, once?: do|remind,
   gettingToKnow?, recentChecks[{at, …}], …}` and `parent {sessionId, …}`. One-off reminders (`once: 'remind'`)

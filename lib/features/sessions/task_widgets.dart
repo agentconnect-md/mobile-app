@@ -271,11 +271,12 @@ class _TaskThreadState extends State<TaskThread> {
         agentName: widget.agentName,
         sessionId: t.sessionId,
         anyThread: true,
+        hideTaskPosts: true,
         hint: l.replyInTask,
         footnote: l.replyInTaskNote,
         // A task's own thread mirrors nowhere: it takes images and files.
         attachPolicy: AttachPolicy.imagesAndFiles,
-        header: entriesFromTranscript(_items),
+        header: entriesFromTranscript(_items.where((i) => i.taskReply == null).toList()),
         onTurnDone: () => _load(silent: true),
       );
     }

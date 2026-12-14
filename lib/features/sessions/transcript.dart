@@ -1,5 +1,6 @@
 import '../../core/api/models.dart';
 import '../../core/webchat/attachments.dart';
+import '../../core/webchat/task_reply.dart';
 
 enum ItemKind { user, agent, reasoning, tool, other }
 
@@ -22,7 +23,10 @@ class TranscriptItem {
     this.files = const [],
     this.rawKind,
     this.eventTimeUs,
+    this.taskReply,
   });
+
+  final TaskReply? taskReply;
 
   /// The row's own kind, for an [ItemKind.other] row a card can be drawn for.
   final String? rawKind;
@@ -92,6 +96,7 @@ List<TranscriptItem> buildTranscript(
       toolCallId: m.toolCallId,
       toolStatus: m.toolStatus,
       body: m.body,
+      taskReply: k == ItemKind.agent ? TaskReply.fromBody(m.body) : null,
       truncated: m.bodyTruncated,
       senderName: m.senderName,
       ts: m.ts,
