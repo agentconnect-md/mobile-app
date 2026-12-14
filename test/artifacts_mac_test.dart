@@ -44,7 +44,7 @@ class _SessionApi extends FakeArtifactApi {
   }
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {Map<String, Object?>? query, Object? body}) async {
     if (path == '/orgs/org/artifacts/$id') {
       paths.add(path);
       return {
@@ -60,7 +60,7 @@ class _SessionApi extends FakeArtifactApi {
       };
     }
     if (path == '/orgs/org/sessions/s-1/pull-request') throw ApiException(404);
-    return super.request(method, path, query: query, body: body);
+    return super.request(method, path, body: body);
   }
 }
 
