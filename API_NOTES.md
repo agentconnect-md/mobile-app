@@ -360,8 +360,10 @@ no new server route.
 ## Artifact share links (2026-12-04; from agentconnect `artifacts.ts`, `artifact-shares.ts` and `dto/index.ts`, not yet run live)
 - Org routes (`mcp:write` for every write; a view-only grant gets 403 "read-only"): `GET /orgs/{org}/artifacts/{id}/shares`
   → `{shares: [...]}` (live and off links, then live legacy ones; `token`/`linkPath`/`link` only for a caller who can
-  view the artifact, never for a legacy link). `POST …/shares` `{revision?, audience: public|org}` → the link plus
+  view the artifact, never for a legacy link). `POST …/shares` `{audience: public|org}` → the link plus
   `turnedOn` (201 when this request turned it on, 200 when it was live already with the audience it keeps).
+  D45 (agentconnect#4783) makes this latest only. Sending `revision` returns 410 `ARTIFACT_REVISION_LINKS_REMOVED`.
+  Old revision tokens return 410 `ARTIFACT_SHARE_REVOKED`. The optional file read revision still pins the manifest.
   `PATCH …/shares/{shareId}` `{audience}` (owner or organization owner), `POST …/shares/{shareId}/reset` (409
   `ARTIFACT_SHARE_LEGACY` for a legacy link), `DELETE …/shares/{shareId}` (204). Refusals: 403
   `ARTIFACT_SHARE_FORBIDDEN`, 404 when the caller can't view (or manage) the artifact, 409
@@ -426,11 +428,14 @@ no new server route.
 
 ## Artifact sharing model (2026-12-08; agentconnect#4747 phases 1–2: #4752, #4756, #4757; live on test from rc.97)
 - `getArtifact` and list rows carry `role` (`owner|editor|viewer`) and `sharing: {owner: person|null, generalAccess:
-  {tier: restricted|conversation|organization|link, role: viewer|editor, listed}, editorsCanShare, conversation:
-  {provider, scopeId}|null, entries: [{key, role, principal}]}`; a principal is `identity` (`user:<id>` or
+  {tier: restricted|conversation|organization|link, role: viewer|editor, listed, inherited?, sourceFolderId?, linkPath?}, editorsCanShare, conversation:
+  {provider, scopeId, displayName?}|null, entries: [{key, role, principal}]}`; a principal is `identity` (`user:<id>` or
   `<platform>:<workspace>:<uid>`, with `person`), `organization`, `conversation {provider, scopeId}` or `agentEditors
   {agentId, agentName}`. `permissions` adds `share`, `transferOwnership`, `setEditorsCanShare`, `delete`,
-  `moderateLinks`. No channel name is sent for the conversation.
+  `moderateLinks`. Only a nonempty `conversation.displayName` authorizes showing a channel name.
+- Only identities may be added. Existing agent editors can change role. The server rejects organization and
+  conversation principals with `general-access-only`. Confirmed open-channel defaults are decided by the server
+  (D55, Organization Viewer). Clients never infer a public link from a channel.
 - 2026-12-09 (owner decision): "Editors can change permissions and share" is gone. Only the owner (and organization
   owners) change People with access and general access; an Editor's `permissions.share` is false. The CP keeps sending
   `editorsCanShare` (always false) so older builds don't break; the app reads neither it nor `setEditorsCanShare`, and
@@ -440,7 +445,7 @@ no new server route.
   builds; the app doesn't read it. `PUT /general-access` still takes `listed`, defaults it to **false** when left out
   (`SetArtifactGeneralAccessBody`) and keeps it on `organization` only, so the app always sends `listed: true`.
 - Writes under `/orgs/{org}/artifacts/{id}`: `PUT /access {principal, role}` (400 `ARTIFACT_ACCESS_PRINCIPAL_INVALID`
-  with `details.reason`: owner, not-a-member, identity-shape, unknown-conversation, agent-editors-fixed), `DELETE
+  with `details.reason`: owner, not-a-member, identity-shape, general-access-only, agent-editors-fixed), `DELETE
   /access?key=`, `PUT /general-access {tier, role, listed}` (link turns the public `latest` link on at its old address,
   leaving it turns it off; 409 `ARTIFACT_NO_CONVERSATION`), `POST /transfer
   {userId}` (409 `ARTIFACT_TRANSFER_TARGET_INVALID` or `ARTIFACT_CHANGED`; 403 `ARTIFACT_TRANSFER_FORBIDDEN`). Each
@@ -455,13 +460,14 @@ no new server route.
   createdAt, updatedAt, permissions}`; `sharing` is shaped as an artifact's, `path` the folders above it the caller can
   view, top first (stopping below the first one they can't). 404 when the caller has no role on it, 409
   `ARTIFACTS_NOT_ENABLED`.
-- An artifact's `sharing` covers only the artifact. What its folders give it (rule 9) is not in the read: the console
-  reads the folder and each folder of its `path`, nearest first, and works it out (`inheritedFrom`, `shareRows`,
-  `lowersInherited`, `generalAccessHeldByFolder` in `lib/artifact-share.ts`); the app does the same
-  (`lib/core/api/artifact_folders.dart`). A folder's owner counts as an Editor (rule 10). Any failed folder read leaves
-  nothing inherited, so the panel reads as it does outside a folder.
-- Lowering an artifact's own entry or general access below what a folder gives changes no one's access (an item can
-  grant more than its folder, never less). The panel, like the console, doesn't send it and says "This access comes from <folder>. Change it on the folder."
+- D53 (agentconnect 623c9bca) returns the effective tier and role. An explicit override can be Restricted.
+  Only a server that omits `inherited` uses the old additive tier fallback. The app still reads visible folders for
+  named grants, keeping the highest role per principal and counting each folder owner as Editor. A lower inherited
+  role must be set on the granting folder.
+- For `tier=link` and `inherited=true`, both sharing actions require the server's
+  `/share/folders/<token>?artifact=<id>` on the trusted console origin. Standalone public links use the live
+  public latest entry from `/shares`. All other tiers use the member page without a revision.
+  New offline metadata omits `generalAccess.linkPath` because it carries a folder token.
 
 ## Session shared with members (2026-12-09; from agentconnect `sessions.ts` and the console's `SessionShareDialog.tsx` at c76736f, not yet run live)
 - `GET /orgs/{org}/sessions/{id}` adds `sharedWith: string[]` (members beside the owner, never the owner; kept while

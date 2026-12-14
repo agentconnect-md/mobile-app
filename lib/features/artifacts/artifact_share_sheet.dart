@@ -35,7 +35,7 @@ Future<bool> showArtifactShareSheet(
   required bool newest,
 }) async {
   if (artifact.sharing != null) {
-    return showArtifactSharePanel(context, artifact: artifact, revision: revision, newest: newest);
+    return showArtifactSharePanel(context, artifact: artifact, newest: newest);
   }
   final app = AppScope.read(context);
   await showAppSheet<void>(
@@ -45,7 +45,7 @@ Future<bool> showArtifactShareSheet(
     isScrollControlled: true,
     builder: (_) => AppScope(
       state: app,
-      child: ArtifactShareSheet(artifact: artifact, revision: revision, newest: newest),
+      child: ArtifactShareSheet(artifact: artifact),
     ),
   );
   return false;
@@ -55,23 +55,17 @@ Future<bool> showArtifactShareSheet(
 /// share, as the console does); before it, only with write access.
 bool artifactShareOffered(AppState app, Artifact a) => app.canWrite || a.sharing != null;
 
-/// The Share sheet before the sharing model (artifacts.md §6.3, §8.3; `mobile-artifacts.md` §5.1): the link it gives
-/// (the artifact's `latest` link, or the shown revision's own), who can open it, copy and the system share sheet,
-/// turning it off and resetting it, then the artifact's other open links and older links. Needs write access.
+/// Older servers without the sharing model still use the latest link and its audience controls.
+/// Any previous revision links are listed only for revocation.
 class ArtifactShareSheet extends StatefulWidget {
-  const ArtifactShareSheet({super.key, required this.artifact, required this.revision, required this.newest});
+  const ArtifactShareSheet({super.key, required this.artifact});
   final Artifact artifact;
-
-  /// The revision the viewer shows, and whether it is the newest one.
-  final int revision;
-  final bool newest;
 
   @override
   State<ArtifactShareSheet> createState() => _ArtifactShareSheetState();
 }
 
 class _ArtifactShareSheetState extends State<ArtifactShareSheet> {
-  late ShareTarget _target = defaultShareTarget(widget.revision, newest: widget.newest);
   List<ArtifactShare>? _shares;
   bool _listFailed = false;
   ArtifactRights? _rights;
@@ -119,6 +113,9 @@ class _ArtifactShareSheetState extends State<ArtifactShareSheet> {
     }
   }
 
+  // A legacy server may omit share entirely. Never override an explicit refusal.
+  bool get _canWrite => AppScope.read(context).canWrite && widget.artifact.permissions?.share != false;
+
   bool get _publicAllowed => (_rights?.sharePublic ?? false) && !_publicRefused;
 
   String _refusal(AppLocalizations l, Object e) {
@@ -138,24 +135,27 @@ class _ArtifactShareSheetState extends State<ArtifactShareSheet> {
     if (e is ApiException && e.status == 404) unawaited(_load());
   }
 
-  void _switchTarget(ShareTarget next) => setState(() {
-        _target = next;
-        _alreadyOn = null;
-        _error = null;
-      });
-
   Future<void> _share() async {
-    if (_creating) return;
+    if (_creating || !_canWrite) return;
     final l = AppLocalizations.of(context);
+    if (_audience == 'public') {
+      final ok = await confirmDialog(
+        context,
+        title: l.shareMakePublicTitle,
+        body: l.sharePanelPublicBody,
+        cancel: l.cancel,
+        confirm: l.shareMakePublic,
+        destructive: true,
+      );
+      if (ok != true || !mounted || !_canWrite) return;
+    }
     setState(() {
       _creating = true;
       _error = null;
       _alreadyOn = null;
     });
     try {
-      final t = _target;
-      final created = await _client.createArtifactShare(_org, widget.artifact.id,
-          revision: t is RevisionTarget ? t.revision : null, audience: _audience);
+      final created = await _client.createArtifactShare(_org, widget.artifact.id, audience: _audience);
       if (!mounted) return;
       Haptics.medium();
       setState(() {
@@ -178,6 +178,7 @@ class _ArtifactShareSheetState extends State<ArtifactShareSheet> {
   }
 
   Future<void> _run(ArtifactShare s, Future<void> Function() body) async {
+    if (!_canWrite) return;
     final l = AppLocalizations.of(context);
     setState(() {
       _busyShare = s.id;
@@ -204,7 +205,8 @@ class _ArtifactShareSheetState extends State<ArtifactShareSheet> {
       final ok = await confirmDialog(
         context,
         title: l.shareMakePublicTitle,
-        body: _publicWarnings(l, s.isLatest),
+        body: l.sharePanelPublicBody,
+        destructive: true,
         cancel: l.cancel,
         confirm: l.shareMakePublic,
       );
@@ -226,7 +228,7 @@ class _ArtifactShareSheetState extends State<ArtifactShareSheet> {
     final ok = await confirmDialog(
       context,
       title: l.shareTurnOffTitle,
-      body: s.legacy ? l.shareTurnOffLegacyBody : l.shareTurnOffBody,
+      body: s.legacy || !s.isLatest ? l.shareTurnOffLegacyBody : l.shareTurnOffBody,
       cancel: l.cancel,
       confirm: l.shareTurnOff,
       destructive: true,
@@ -277,10 +279,6 @@ class _ArtifactShareSheetState extends State<ArtifactShareSheet> {
     unawaited(SharePlus.instance.share(ShareParams(uri: link, sharePositionOrigin: origin)));
   }
 
-  /// §8.3: before a link goes `public`, copies can't be recalled; a `latest` link also shows every later revision.
-  String _publicWarnings(AppLocalizations l, bool latest) =>
-      latest ? '${l.shareRecallNoticeLatest}\n\n${l.shareLatestNotice}' : l.shareRecallNotice;
-
   String _audienceLabel(AppLocalizations l, String audience) =>
       audience == 'public' ? l.shareAudiencePublic : l.shareAudienceOrg(_orgName);
 
@@ -310,10 +308,17 @@ class _ArtifactShareSheetState extends State<ArtifactShareSheet> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
+    if (!_canWrite) {
+      return SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(AppScope.read(context).canWrite ? l.sharePanelReadOnly : l.readOnlyGrant),
+        ),
+      );
+    }
     final shares = _shares;
-    final groups = groupShares(shares ?? const [], _target);
+    final groups = groupShares(shares ?? const []);
     final current = groups.target?.live ?? false ? groups.target : null;
-    final t = _target;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
       child: Column(
@@ -328,23 +333,14 @@ class _ArtifactShareSheetState extends State<ArtifactShareSheet> {
           ),
           const SizedBox(height: 16),
           Text(
-            t is RevisionTarget ? l.shareRevisionHeading(t.revision) : l.shareLatestHeading,
+            l.shareLatestHeading,
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 2),
           Text(
-            t is RevisionTarget ? l.shareRevisionHint(t.revision) : l.shareLatestHint(widget.revision),
+            l.shareLatestHint(widget.artifact.latestRevision),
             style: TextStyle(fontSize: 12.5, color: p.secondary, height: 1.35),
           ),
-          if (widget.newest)
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton(
-                style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                onPressed: () => _switchTarget(t is LatestTarget ? RevisionTarget(widget.revision) : const LatestTarget()),
-                child: Text(t is LatestTarget ? l.shareUseRevision(widget.revision) : l.shareUseLatest),
-              ),
-            ),
           const SizedBox(height: 8),
           if (shares == null && !_listFailed)
             const Padding(padding: EdgeInsets.all(16), child: Center(child: Spinner()))
@@ -450,7 +446,6 @@ class _ArtifactShareSheetState extends State<ArtifactShareSheet> {
   /// No live link yet, or an off one: choose who can open it, then Share turns it on.
   Widget _off(BuildContext context, AppLocalizations l, ArtifactShare? before) {
     final p = context.pal;
-    final latest = _target is LatestTarget;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _AudienceChoice(
         icon: AppIcons.groupOutlined,
@@ -475,10 +470,6 @@ class _ArtifactShareSheetState extends State<ArtifactShareSheet> {
                   _error = null;
                 }),
       ),
-      if (_audience == 'public') ...[
-        const SizedBox(height: 10),
-        _Warning(text: _publicWarnings(l, latest)),
-      ],
       if (before != null)
         Padding(
           padding: const EdgeInsets.only(top: 8),
@@ -496,10 +487,9 @@ class _ArtifactShareSheetState extends State<ArtifactShareSheet> {
     ]);
   }
 
-  /// One of the other live links, or an older one: what it is, copy, reset and turn off.
+  /// Previously issued links may still be turned off on older servers.
   Widget _row(BuildContext context, AppLocalizations l, ArtifactShare s) {
     final p = context.pal;
-    final link = shareAddress(s, consoleOrigin(AppScope.read(context)));
     final busy = _busyShare == s.id;
     final rights = _rights;
     return Padding(
@@ -525,10 +515,6 @@ class _ArtifactShareSheetState extends State<ArtifactShareSheet> {
         ]),
         Wrap(alignment: WrapAlignment.end, spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
           if (busy) const SizedBox.square(dimension: 16, child: Spinner(strokeWidth: 2)),
-          if (link != null)
-            TextButton(onPressed: () => _copy(s, link), child: Text(_copied == s.id ? l.copied : l.shareCopy)),
-          if (rights?.canReset(s) ?? false)
-            TextButton(onPressed: busy ? null : () => _reset(s), child: Text(l.shareReset)),
           if (rights?.canTurnOff(s) ?? false)
             TextButton(
               onPressed: busy ? null : () => _turnOff(s),
@@ -601,30 +587,6 @@ class _AudienceChoice extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// The notices shown before a link goes `public` (§8.3), with a warning icon, never color alone.
-class _Warning extends StatelessWidget {
-  const _Warning({required this.text});
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.pal;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      decoration: BoxDecoration(
-        color: p.pausedSoft,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: p.hairline),
-      ),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(padding: const EdgeInsets.only(top: 1), child: Icon(AppIcons.warningAmberRounded, size: 16, color: p.paused)),
-        const SizedBox(width: 8),
-        Expanded(child: Text(text, style: TextStyle(fontSize: 12.5, color: p.ink, height: 1.4))),
-      ]),
     );
   }
 }

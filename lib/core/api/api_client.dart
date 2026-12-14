@@ -870,7 +870,7 @@ class ApiClient {
     return a;
   }
 
-  /// Adds a person or group to People with access with [role], or changes their role (`setArtifactAccess`). 400
+  /// Adds an identity or changes an identity or existing agent editors entry to [role] (`setArtifactAccess`). 400
   /// `ARTIFACT_ACCESS_PRINCIPAL_INVALID` with `details.reason`, 403 `ARTIFACT_SHARE_FORBIDDEN`.
   Future<Artifact?> setArtifactAccess(String org, String artifactId, ArtifactPrincipal principal, ArtifactGrantRole role) async =>
       _sharingAnswer(await request('PUT', '${_artifact(org, artifactId)}/access',
@@ -901,25 +901,25 @@ class ApiClient {
 
   String _shares(String org, String artifactId) => '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}/shares';
 
-  /// An artifact's links: its `latest` link and each revision's, live or off, then the live legacy ones. 404 when the
-  /// caller can neither view nor manage the artifact.
+  /// The latest link and any older links the server still lists. 404 when the caller can neither view nor
+  /// manage the artifact.
   Future<List<ArtifactShare>> artifactShares(String org, String artifactId) async =>
       asList(asMap(await request('GET', _shares(org, artifactId)))['shares'])
           .map(ArtifactShare.fromJson)
           .whereType<ArtifactShare>()
           .toList();
 
-  /// Turns on, or gets, the `latest` link (no [revision]) or a revision's own; a live link keeps its audience.
+  /// Turns on, or gets, the latest link. A live link keeps its audience.
   /// 403 `ARTIFACT_SHARE_FORBIDDEN`, 409 `ARTIFACT_REVISION_NOT_READY`.
   ///
   /// The server gives the same link every time, so a request lost on the way (a dropped connection, a gateway's
   /// 502/503/504) is sent once more. A link that answer finds on with the audience asked for counts as turned on
   /// here: the lost request may well have been the one that did it.
   Future<CreatedArtifactShare> createArtifactShare(String org, String artifactId,
-      {int? revision, required String audience}) async {
+      {required String audience}) async {
     var resent = false;
     final m = asMap(await retryingTransient(
-        () => request('POST', _shares(org, artifactId), body: {'revision': ?revision, 'audience': audience}),
+        () => request('POST', _shares(org, artifactId), body: {'audience': audience}),
         onRetry: () => resent = true));
     final s = ArtifactShare.fromJson(m);
     if (s == null) throw BadResponseException();

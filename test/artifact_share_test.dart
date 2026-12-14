@@ -178,7 +178,16 @@ void main() {
       expect(s.isPublic, isTrue);
       expect(s.live, isTrue);
       expect(s.enabledBy.userId, 'u-1');
-      expect(shareAddress(s, null).toString(), 'https://console.example.test/share/tok-s-1');
+      final origin = Uri.parse('https://console.example.test');
+      expect(shareAddress(s, origin), isNull, reason: 'fixed links are only revocable');
+      expect(shareAddress(ArtifactShare.fromJson(shareJson('s-1'))!, null), isNull);
+      final absolute = ArtifactShare.fromJson({...shareJson('s-1'), 'linkPath': null})!;
+      expect(shareAddress(absolute, origin).toString(), 'https://console.example.test/share/tok-s-1');
+      expect(shareAddress(absolute, Uri.parse('https://other.example.test')), isNull);
+      expect(shareAddress(absolute, Uri.parse('https://console.example.test:8443')), isNull);
+      for (final path in ['//evil.example/share/x', '/share/../outside', '/share/a%2Fb']) {
+        expect(shareAddress(ArtifactShare.fromJson({...shareJson('s-1'), 'linkPath': path})!, origin), isNull);
+      }
       // Without the CP's absolute link, the path on the console origin.
       final pathOnly = ArtifactShare.fromJson({...shareJson('s-1'), 'link': null})!;
       expect(shareAddress(pathOnly, Uri.parse('https://console.example.test')).toString(),
@@ -197,21 +206,11 @@ void main() {
         ArtifactShare.fromJson(shareJson('r1-off', kind: 'revision', revision: 1, live: false))!,
         ArtifactShare.fromJson(shareJson('old', kind: 'revision', revision: 1, legacy: true))!,
       ];
-      final latest = groupShares(shares, const LatestTarget());
+      final latest = groupShares(shares);
       expect(latest.target?.id, 'latest');
       expect(latest.others.map((s) => s.id), ['r2']);
       expect(latest.legacy.map((s) => s.id), ['old']);
-      final r1 = groupShares(shares, const RevisionTarget(1));
-      expect(r1.target?.id, 'r1-off', reason: 'an off link is the target, turned on again with the same address');
-      expect(r1.others.map((s) => s.id), ['latest', 'r2']);
-      expect(groupShares(shares, const RevisionTarget(3)).target, isNull);
-    });
-
-    test('the default target is the latest link while the newest revision shows', () {
-      expect(defaultShareTarget(3, newest: true), const LatestTarget());
-      expect(defaultShareTarget(2, newest: false), const RevisionTarget(2));
-      expect(shareRequest(const LatestTarget(), 'org'), {'audience': 'org'});
-      expect(shareRequest(const RevisionTarget(2), 'public'), {'revision': 2, 'audience': 'public'});
+      expect(groupShares(shares.skip(1).toList()).target, isNull);
     });
 
     test('a link turned off stays listed as off; an off legacy link leaves the list', () {
@@ -337,9 +336,9 @@ void main() {
       expect(latest.turnedOn, isTrue);
       expect(latest.share.kind, 'latest');
       expect(s.requests.last.body, {'audience': 'org'});
-      final r2 = await c.createArtifactShare('o', id, revision: 2, audience: 'public');
-      expect(r2.share.revision, 2);
-      expect(s.requests.last.body, {'revision': 2, 'audience': 'public'});
+      final public = await c.createArtifactShare('o', id, audience: 'public');
+      expect(public.share.kind, 'latest');
+      expect(s.requests.last.body, {'audience': 'public'});
 
       expect((await c.updateArtifactShare('o', id, 's-1', 'public')).audience, 'public');
       expect(s.requests.last.method, 'PATCH');

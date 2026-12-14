@@ -2,9 +2,7 @@ import 'api_client.dart';
 import 'artifacts.dart';
 import 'models.dart';
 
-// Share links (agentconnect `artifacts.md` §6.3, §8.3; `mobile-artifacts.md` §5.1, §5.3): one `latest` link and one link
-// per revision, `public` or `org`, as the CP's `artifacts.ts` / `artifact-shares.ts` routes send them. Ported from the
-// console's `lib/artifact-share.ts`.
+// D45: share only the latest revision. Older servers can still return fixed links for revocation.
 
 /// §6.3 refused the share action (403).
 const artifactShareForbidden = 'ARTIFACT_SHARE_FORBIDDEN';
@@ -136,51 +134,11 @@ class ArtifactShare {
   }
 }
 
-/// The link a share sheet gives: the artifact's `latest` link, or one revision's own.
-sealed class ShareTarget {
-  const ShareTarget();
-}
-
-class LatestTarget extends ShareTarget {
-  const LatestTarget();
-  @override
-  bool operator ==(Object other) => other is LatestTarget;
-  @override
-  int get hashCode => 0;
-}
-
-class RevisionTarget extends ShareTarget {
-  const RevisionTarget(this.revision);
-  final int revision;
-  @override
-  bool operator ==(Object other) => other is RevisionTarget && other.revision == revision;
-  @override
-  int get hashCode => revision;
-}
-
-/// The latest link while the newest revision is shown; the shown revision's own link otherwise (§8.3).
-ShareTarget defaultShareTarget(int shown, {required bool newest}) => newest ? const LatestTarget() : RevisionTarget(shown);
-
-bool isTargetShare(ArtifactShare s, ShareTarget target) {
-  if (s.legacy) return false;
-  return switch (target) {
-    LatestTarget() => s.kind == 'latest',
-    RevisionTarget(:final revision) => s.kind == 'revision' && s.revision == revision,
-  };
-}
-
-/// The create body for a target: no revision asks for the `latest` link.
-Map<String, Object> shareRequest(ShareTarget target, String audience) => switch (target) {
-      LatestTarget() => {'audience': audience},
-      RevisionTarget(:final revision) => {'revision': revision, 'audience': audience},
-    };
-
-/// The sheet's groups: the target link (live or off), the other live links, and the live links made before D27.
-({ArtifactShare? target, List<ArtifactShare> others, List<ArtifactShare> legacy}) groupShares(
-    List<ArtifactShare> shares, ShareTarget target) {
+/// The latest link (live or off), plus any old links still available for revocation.
+({ArtifactShare? target, List<ArtifactShare> others, List<ArtifactShare> legacy}) groupShares(List<ArtifactShare> shares) {
   return (
-    target: shares.where((s) => isTargetShare(s, target)).firstOrNull,
-    others: [for (final s in shares) if (s.live && !s.legacy && !isTargetShare(s, target)) s],
+    target: shares.where((s) => s.isLatest && !s.legacy).firstOrNull,
+    others: [for (final s in shares) if (s.live && !s.legacy && !s.isLatest) s],
     legacy: [for (final s in shares) if (s.live && s.legacy) s],
   );
 }
@@ -195,14 +153,23 @@ List<ArtifactShare> turnedOffShare(List<ArtifactShare> shares, ArtifactShare sha
     ? [for (final s in shares) if (s.id != share.id) s]
     : upsertShare(shares, share.copyWith(live: false, revokedAt: at));
 
-/// A link's absolute address: the CP's when it knows the console origin, else [origin] + its path; null when it is
-/// not shown to the caller.
+/// Only the account's trusted console can receive the token. Prefer the CP's relative path.
 Uri? shareAddress(ArtifactShare s, Uri? origin) {
-  final link = s.link == null ? null : Uri.tryParse(s.link!);
-  if (link != null && link.scheme == 'https' && link.host.isNotEmpty) return link;
-  final path = s.linkPath;
-  if (path == null || origin == null || !path.startsWith('/')) return null;
-  return origin.resolve(path);
+  if (!s.isLatest || !s.live || s.legacy || origin == null || origin.scheme != 'https' ||
+      origin.host.isEmpty || origin.userInfo.isNotEmpty) {
+    return null;
+  }
+  var address = s.linkPath;
+  if (address == null) {
+    final link = Uri.tryParse(s.link ?? '');
+    if (link == null || link.scheme != 'https' || link.userInfo.isNotEmpty ||
+        link.host != origin.host || link.port != origin.port || link.hasQuery || link.hasFragment) {
+      return null;
+    }
+    address = link.path;
+  }
+  if (!RegExp(r'^/share/[A-Za-z0-9_-]{1,256}$').hasMatch(address)) return null;
+  return origin.resolve(address);
 }
 
 /// What the caller may do with an artifact and its links (§6.3). The CP's `permissions` decide where it sends them;
@@ -257,7 +224,7 @@ class ArtifactRights {
   bool canTurnOff(ArtifactShare s) => manageLinks || (userId != null && userId!.isNotEmpty && s.enabledBy.userId == userId);
 
   /// A legacy link's address was never stored, so it has nothing to reset.
-  bool canReset(ArtifactShare s) => !s.legacy && manageLinks;
+  bool canReset(ArtifactShare s) => s.isLatest && !s.legacy && manageLinks;
 }
 
 /// `POST /artifacts/:id/shares`: the link, and whether this request turned it on (false: it was live already, with

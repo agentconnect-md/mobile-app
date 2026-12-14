@@ -1,9 +1,7 @@
 import 'artifact_shares.dart';
 import 'models.dart';
 
-// An artifact's sharing (agentconnect `artifacts.md` §6.1–§6.4, D30–D35): the owner, People with access, general
-// access and "editors can share", as `getArtifact` sends them under `sharing`. Ported from the console's
-// `lib/artifact.ts` and `lib/artifact-share.ts` (agentconnect#4756).
+// The control plane returns effective General access (artifacts.md D53–55). Named grants still accumulate separately.
 
 /// The CP's refusals of the sharing routes.
 const artifactAccessPrincipalInvalid = 'ARTIFACT_ACCESS_PRINCIPAL_INVALID';
@@ -135,32 +133,46 @@ class ArtifactAccessEntry {
 /// General access: its tier and the role the last three give. There is no "listed" setting any more: whoever has
 /// access finds the artifact under Artifacts, so the CP's `generalAccess.listed` is not read.
 class GeneralAccess {
-  const GeneralAccess({required this.tier, this.role = ArtifactGrantRole.viewer});
+  const GeneralAccess({
+    required this.tier,
+    this.role = ArtifactGrantRole.viewer,
+    this.inherited,
+    this.sourceFolderId,
+    this.linkPath,
+  });
+
+  /// Null only on older servers where ancestor access was additive.
+  final bool? inherited;
+  final String? sourceFolderId;
+  final String? linkPath;
+
   final GeneralAccessTier tier;
 
   /// Meaningless for [GeneralAccessTier.restricted].
   final ArtifactGrantRole role;
 
-  GeneralAccess copyWith({ArtifactGrantRole? role}) => GeneralAccess(tier: tier, role: role ?? this.role);
+  GeneralAccess copyWith({ArtifactGrantRole? role}) => GeneralAccess(
+        tier: tier, role: role ?? this.role, inherited: inherited, sourceFolderId: sourceFolderId, linkPath: linkPath);
 
   /// `PUT /general-access`'s body. `listed` is always true: the CP still takes it, defaults it to false when it is
   /// left out, and keeps it on the organization tier only, so nothing this app writes becomes unlisted.
   Map<String, Object> toJson() => {'tier': tier.name, 'role': role.name, 'listed': true};
 
   @override
-  bool operator ==(Object other) => other is GeneralAccess && other.tier == tier && other.role == role;
+  bool operator ==(Object other) => other is GeneralAccess && other.tier == tier && other.role == role &&
+      other.inherited == inherited && other.sourceFolderId == sourceFolderId && other.linkPath == linkPath;
   @override
-  int get hashCode => Object.hash(tier, role);
+  int get hashCode => Object.hash(tier, role, inherited, sourceFolderId, linkPath);
   @override
   String toString() => 'GeneralAccess(${tier.name}, ${role.name})';
 }
 
-/// The conversation "Anyone in the conversation" refers to, recorded at creation. The CP names no channel, only the
-/// platform.
+/// The effective scope. Only the server can authorize disclosing its name.
 class ArtifactConversation {
-  const ArtifactConversation({required this.provider, required this.scopeId});
+  const ArtifactConversation({required this.provider, required this.scopeId, this.displayName});
   final String provider;
   final String scopeId;
+  final String? displayName;
 
   ConversationPrincipal get principal => ConversationPrincipal(provider: provider, scopeId: scopeId);
 }
@@ -192,8 +204,16 @@ class ArtifactSharing {
     final scopeId = asStr(c['scopeId']);
     return ArtifactSharing(
       owner: m['owner'] is Map ? ArtifactSharePerson.fromJson(m['owner']) : null,
-      generalAccess: GeneralAccess(tier: tier, role: _role(g['role'])),
-      conversation: provider != null && scopeId != null ? ArtifactConversation(provider: provider, scopeId: scopeId) : null,
+      generalAccess: GeneralAccess(
+        tier: tier,
+        role: _role(g['role']),
+        inherited: g['inherited'] is bool ? g['inherited'] as bool : null,
+        sourceFolderId: asStr(g['sourceFolderId']),
+        linkPath: asStr(g['linkPath']),
+      ),
+      conversation: provider != null && scopeId != null
+          ? ArtifactConversation(provider: provider, scopeId: scopeId, displayName: asStr(c['displayName']))
+          : null,
       entries: asList(m['entries']).map(ArtifactAccessEntry.fromJson).whereType<ArtifactAccessEntry>().toList(),
     );
   }
@@ -210,7 +230,7 @@ class ArtifactSharing {
       : const [GeneralAccessTier.restricted, GeneralAccessTier.organization, GeneralAccessTier.link];
 }
 
-/// Whether moving general access from [from] to [to] takes it away from someone, which is confirmed first.
+/// Used only for the additive folder model on older servers.
 bool narrowsAccess(GeneralAccessTier from, GeneralAccessTier to) => to.index < from.index;
 
 /// The general access a tier picked from the menu sets: the role carries over between the wider tiers (the console's
@@ -221,19 +241,6 @@ GeneralAccess nextGeneralAccess(GeneralAccess current, GeneralAccessTier tier) =
           ? ArtifactGrantRole.viewer
           : current.role,
     );
-
-/// Who loses access when general access narrows from [from] to [to].
-enum AccessLoss { conversationToRestricted, organizationToRestricted, organizationToConversation, linkToRestricted, linkToConversation, linkToOrganization }
-
-AccessLoss? accessLoss(GeneralAccessTier from, GeneralAccessTier to) => switch ((from, to)) {
-      (GeneralAccessTier.conversation, GeneralAccessTier.restricted) => AccessLoss.conversationToRestricted,
-      (GeneralAccessTier.organization, GeneralAccessTier.restricted) => AccessLoss.organizationToRestricted,
-      (GeneralAccessTier.organization, GeneralAccessTier.conversation) => AccessLoss.organizationToConversation,
-      (GeneralAccessTier.link, GeneralAccessTier.restricted) => AccessLoss.linkToRestricted,
-      (GeneralAccessTier.link, GeneralAccessTier.conversation) => AccessLoss.linkToConversation,
-      (GeneralAccessTier.link, GeneralAccessTier.organization) => AccessLoss.linkToOrganization,
-      _ => null,
-    };
 
 // The CP's chat identity shape: a platform, then at least a workspace and a user id, no colon or whitespace inside.
 final _chatIdentity = RegExp(r'^[a-z][a-z0-9_-]*(?::[^:\s]+){2,}$');
@@ -258,20 +265,31 @@ String? transferTargetOf(ArtifactAccessEntry entry, Set<String>? memberIds) {
 ArtifactShare? publicLatestShare(List<ArtifactShare> shares) =>
     shares.where((s) => s.kind == 'latest' && s.live && !s.legacy && s.audience == 'public').firstOrNull;
 
-/// What Copy link copies: the public share page under Anyone with the link, the console address otherwise; null
-/// while the links are not read, or none is live.
-Uri? copyLinkAddress(GeneralAccessTier tier, List<ArtifactShare>? shares, Uri? consoleAddress, Uri? origin) {
-  if (tier != GeneralAccessTier.link) return consoleAddress;
+/// Copy and system share use the same latest address. Never substitute a standalone token
+/// for a folder link, even while its path is unavailable.
+Uri? copyLinkAddress(GeneralAccess general, List<ArtifactShare>? shares, Uri? consoleAddress, Uri? origin,
+    {required String artifactId}) {
+  if (general.tier != GeneralAccessTier.link) return consoleAddress;
+  if (general.inherited == true) {
+    final path = general.linkPath;
+    if (path == null || origin == null || origin.scheme != 'https' || origin.host.isEmpty || origin.userInfo.isNotEmpty) {
+      return null;
+    }
+    if (!RegExp(r'^/share/folders/[A-Za-z0-9_-]{1,256}\?').hasMatch(path)) return null;
+    final relative = Uri.tryParse(path);
+    if (relative == null || relative.hasFragment) return null;
+    try {
+      final ids = relative.queryParametersAll['artifact'];
+      if (ids == null || ids.length != 1 || ids.single != artifactId) return null;
+    } on FormatException {
+      return null;
+    }
+    return origin.resolveUri(relative);
+  }
   final latest = shares == null ? null : publicLatestShare(shares);
   return latest == null ? null : shareAddress(latest, origin);
 }
 
-/// The links listed apart: live revision links, a members `latest` link made before the sharing model, and live
-/// legacy links.
-({List<ArtifactShare> fixed, List<ArtifactShare> legacy}) linksApart(List<ArtifactShare> shares) {
-  final latest = publicLatestShare(shares);
-  return (
-    fixed: [for (final s in shares) if (s.live && !s.legacy && !identical(s, latest)) s],
-    legacy: [for (final s in shares) if (s.live && s.legacy) s],
-  );
-}
+/// Old links still available for revocation, separate from Copy link.
+List<ArtifactShare> linksApart(List<ArtifactShare> shares) =>
+    [for (final s in shares) if (s.live && (s.legacy || !s.isLatest || !s.isPublic)) s];
