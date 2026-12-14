@@ -93,7 +93,7 @@ class _Api extends ApiClient {
   final calls = <(String, String, Object?)>[];
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     calls.add((method, path, body));
     final r = on(method, path, body);
     if (r is Exception) throw r;

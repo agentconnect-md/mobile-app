@@ -38,7 +38,7 @@ class FakeArtifactApi extends ApiClient {
   final paths = <String>[];
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     paths.add(path);
     if (path == '/runtime-config') return {'artifacts': {'enabled': true, 'contentDomain': 'c.example.test'}};
     if (path == '/orgs/org/artifacts/$id') {

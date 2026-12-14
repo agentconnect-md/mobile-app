@@ -695,15 +695,25 @@ class SessionAccessIssue {
   }
 }
 
-/// The Sessions filter, as in the web console: one value per facet, null = all.
-/// Values are the facet values `/sessions/facets` returns.
+enum SessionKind { conversation, task, dream }
+
+/// One value per facet, plus a non-empty selection of session kinds.
 class SessionFilters {
-  const SessionFilters({this.agent, this.integration, this.channel, this.trigger, this.showTasks = false});
+  const SessionFilters({this.agent, this.integration, this.channel, this.trigger})
+      : kinds = const {SessionKind.conversation}, mine = false;
+
+  const SessionFilters._({this.agent, this.integration, this.channel, this.trigger,
+      required this.kinds, this.mine = false});
+
+  /// Unfiltered activity feeds include tasks and dreams as well.
+  static const all = SessionFilters._(kinds: {SessionKind.conversation, SessionKind.task, SessionKind.dream});
+
   final String? agent;
   final String? integration;
   final String? channel;
   final String? trigger;
-  final bool showTasks;
+  final Set<SessionKind> kinds;
+  final bool mine;
 
   /// Web chat conversations each have their own channel id; the console shows
   /// them as one channel and filters them by platform instead.
@@ -712,27 +722,42 @@ class SessionFilters {
   /// GitHub triggers are grouped per repository: `github-repo:<id>`.
   static const githubRepoPrefix = 'github-repo:';
 
-  bool get active => agent != null || integration != null || channel != null || trigger != null || showTasks;
+  bool get active => this != const SessionFilters();
 
-  /// Home's "My chats", as the console's: web chats [userId] started
-  /// (`platform=webchat` and `triggeredBy`), tasks left out.
-  factory SessionFilters.myChats(String userId) => SessionFilters(channel: webchatChannel, trigger: userId);
+  /// Only chats the member started count toward the badge and notifications.
+  factory SessionFilters.ownChats(String userId) => SessionFilters(channel: webchatChannel, trigger: userId);
 
-  SessionFilters with_(SessionFacet facet, String? value) => SessionFilters(
+  /// Home also includes web chats explicitly shared with the member. Older
+  /// servers ignore mine, so keep triggeredBy to bound the result there.
+  factory SessionFilters.myChats(String userId) => SessionFilters._(
+        channel: webchatChannel,
+        trigger: userId,
+        mine: true,
+        kinds: const {SessionKind.conversation},
+      );
+
+  SessionFilters with_(SessionFacet facet, String? value) => SessionFilters._(
         agent: facet == SessionFacet.agent ? value : agent,
         integration: facet == SessionFacet.integration ? value : integration,
         channel: facet == SessionFacet.channel ? value : channel,
         trigger: facet == SessionFacet.trigger ? value : trigger,
-        showTasks: showTasks,
+        kinds: kinds,
+        mine: mine,
       );
 
-  SessionFilters withTasks(bool value) => SessionFilters(
-        agent: agent,
-        integration: integration,
-        channel: channel,
-        trigger: trigger,
-        showTasks: value,
-      );
+  SessionFilters toggle(SessionKind kind) {
+    final selected = {...kinds};
+    if (!selected.add(kind)) selected.remove(kind);
+    if (selected.isEmpty) return this;
+    return SessionFilters._(
+      agent: agent,
+      integration: integration,
+      channel: channel,
+      trigger: trigger,
+      mine: mine,
+      kinds: Set.unmodifiable(selected),
+    );
+  }
 
   String? of(SessionFacet facet) => switch (facet) {
         SessionFacet.agent => agent,
@@ -742,13 +767,18 @@ class SessionFilters {
       };
 
   /// Query parameters for `/sessions` and `/sessions/facets`.
-  Map<String, String> get query {
+  Map<String, Object?> get query {
     final channel = this.channel, trigger = this.trigger;
     final repo = trigger != null && trigger.startsWith(githubRepoPrefix)
         ? trigger.substring(githubRepoPrefix.length)
         : null;
     return {
-      if (!showTasks) 'tasks': 'exclude',
+      if (kinds.length != SessionKind.values.length)
+        'kind': [for (final kind in SessionKind.values) if (kinds.contains(kind)) kind.name],
+      // Older servers can exclude tasks and dreams, but not conversations.
+      if (!kinds.contains(SessionKind.task)) 'tasks': 'exclude',
+      if (!kinds.contains(SessionKind.dream)) 'dreams': 'exclude',
+      if (mine) 'mine': 'true',
       'agentId': ?agent,
       'integration': ?integration,
       if (channel == webchatChannel) 'platform': 'webchat' else 'channel': ?channel,
@@ -763,10 +793,12 @@ class SessionFilters {
       other.integration == integration &&
       other.channel == channel &&
       other.trigger == trigger &&
-      other.showTasks == showTasks;
+      other.mine == mine &&
+      other.kinds.length == kinds.length &&
+      other.kinds.containsAll(kinds);
 
   @override
-  int get hashCode => Object.hash(agent, integration, channel, trigger, showTasks);
+  int get hashCode => Object.hash(agent, integration, channel, trigger, mine, Object.hashAllUnordered(kinds));
 }
 
 enum SessionFacet { agent, integration, channel, trigger }

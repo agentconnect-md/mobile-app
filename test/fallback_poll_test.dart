@@ -290,7 +290,10 @@ void main() {
       // First check: what is there is only remembered.
       expect(await poller(ledgers).poll([a]), {'acc1': PollOutcome.checked});
       expect(posted, isEmpty);
-      expect(server.requests.any((r) => r.contains('triggeredBy=u1') && r.contains('platform=webchat')), isTrue);
+      final owned = server.requests.singleWhere((r) => r.contains('triggeredBy=u1'));
+      expect(owned, contains('platform=webchat'));
+      expect(owned, contains('kind=conversation'));
+      expect(owned, isNot(contains('mine=')));
 
       server.chats['o1'] = [_chat('s1', unread: true), _chat('s2', unread: true)];
       await poller(ledgers).poll([a]);

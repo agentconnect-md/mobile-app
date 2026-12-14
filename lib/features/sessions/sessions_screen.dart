@@ -184,9 +184,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
           : StateView(
               icon: AppIcons.filterListOff,
               title: l.filteredEmptyTitle,
-              body: l.filteredEmptyBody,
-              actionLabel: l.showAll,
-              onAction: () => _filter?.set(const SessionFilters()));
+              body: l.filteredEmptyBody);
     } else {
       // The Mac marks the conversation shown beside the list.
       final desktop = desktopNav;

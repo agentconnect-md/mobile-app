@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:agentconnect/core/api/api_client.dart';
 import 'package:agentconnect/core/auth/account.dart';
 import 'package:agentconnect/core/auth/app_state.dart';
 import 'package:agentconnect/core/auth/oauth_session.dart';
+import 'package:agentconnect/core/desktop/attention.dart';
 import 'package:agentconnect/core/org_data.dart';
 import 'package:agentconnect/core/read_state.dart';
 import 'package:agentconnect/features/home/home_screen.dart';
@@ -24,18 +27,26 @@ class _Tokens implements TokenProvider {
 
 /// `/sessions`: My chats when asked with the member's filter, else the org's recent conversations.
 class _Api extends ApiClient {
-  _Api({this.accessIssues}) : super('https://example.test/v1', _Tokens());
+  _Api({this.accessIssues, this.legacy = false}) : super('https://example.test/v1', _Tokens());
+
+  final bool legacy;
+  Completer<void>? holdMine;
 
   /// When set, the org's recent list hides conversations it could not check, for these causes.
   final List<Map<String, String>>? accessIssues;
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     if (path != '/orgs/org/sessions') return method == 'GET' && path.endsWith('/agents') ? [] : null;
-    final mine = query?['triggeredBy'] == 'me' && query?['platform'] == 'webchat';
+    final shared = !legacy && query?['mine'] == 'true';
+    if (shared) await holdMine?.future;
+    final mine = (shared || query?['triggeredBy'] == 'me') && query?['platform'] == 'webchat';
+    final conversations = legacy
+        ? (query?['tasks'] == 'exclude' && query?['dreams'] == 'exclude')
+        : uri(path, query).queryParameters['kind'] == 'conversation';
     final rows = mine
-        ? [('Old question', false), ('Deploy plan', true), ('Lunch order', false)]
-        : [('Slack thread', false), ('Review bot run', true), ('Hook', false)];
+        ? [('Old question', false), if (shared) ('Deploy plan', true), ('Lunch order', false)]
+        : [if (!conversations) ('Running task', false), ('Slack thread', false), ('Review bot run', true), ('Hook', false)];
     return {
       if (!mine && accessIssues != null) ...{'accessSyncDegraded': true, 'accessIssues': accessIssues},
       'conversations': [
@@ -49,6 +60,7 @@ class _Api extends ApiClient {
                 'agentId': 'a',
                 'agentName': 'bot',
                 'title': title,
+                if (title == 'Running task') 'activityState': 'thinking',
                 'sessionKey': {'platform': 'webchat'},
                 'unread': unread,
               },
@@ -110,12 +122,17 @@ void main() {
     expect(ys, orderedEquals([...ys]..sort()));
     expect(find.bySemanticsLabel(RegExp(r'\bUnread\b')), findsOneWidget);
     expect(find.text('Slack thread'), findsNothing);
+    expect(find.text('Review bot run'), findsNothing);
+    expect(app.orgData!.unreadMyChats, 0);
+    expect(AttentionState.of(app.orgData, null).badge, 0);
+    expect(app.orgData!.runningNow, 1);
 
     await tester.tap(find.descendant(of: find.byType(Segmented<RecentScope>), matching: find.text('All')));
     await tester.pumpAndSettle();
     expect(app.recentScope, RecentScope.all);
     expect(find.text('Review bot run'), findsOneWidget);
     expect(find.text('Deploy plan'), findsNothing);
+    expect(find.text('Running task'), findsNothing);
     expect((await SharedPreferences.getInstance()).getString('home.recentScope'), 'all');
 
     // Read here: the dot goes at once, before any list is read again.
@@ -123,6 +140,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel(RegExp(r'\bUnread\b')), findsNothing);
     semantics.dispose();
+  });
+
+  test('older servers ignore mine and kind but still scope to owned conversations', () async {
+    final data = _App(_Api(legacy: true)).orgData!;
+    await data.refresh();
+    expect(data.homePage!.conversations.map((c) => c.key), ['Old question', 'Lunch order']);
+    data.setHomeScope(RecentScope.all);
+    await data.refresh();
+    expect(data.homePage!.conversations.map((c) => c.key), ['Slack thread', 'Review bot run', 'Hook']);
+    expect(data.runningNow, 1);
+    data.dispose();
+  });
+
+  test('a late My chats response cannot replace the All page', () async {
+    final api = _Api()..holdMine = Completer<void>();
+    final data = _App(api).orgData!;
+    final first = data.refresh();
+    data.setHomeScope(RecentScope.all);
+    await data.refresh();
+    final all = data.homePage!;
+    api.holdMine!.complete();
+    await first;
+    expect(data.homePage, same(all));
+    expect(data.homeMine, isFalse);
+    data.dispose();
   });
 
   testWidgets('All says why some conversations are hidden; My chats, which has no access checks, does not',

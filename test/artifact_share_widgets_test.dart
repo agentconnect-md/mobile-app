@@ -26,7 +26,7 @@ class _ShareApi extends FakeArtifactApi {
   final postFailures = <Object>[];
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     calls.add((method: method, path: path, body: body));
     if (path == '/orgs') {
       return [
@@ -357,7 +357,7 @@ class _ShareReadApi extends ApiClient {
   int reads = 0;
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     if (path == '/artifact-shares/read') {
       reads++;
       if (status != 200) throw ApiException(status, code);

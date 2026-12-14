@@ -7,6 +7,7 @@ import 'package:agentconnect/core/auth/oauth_session.dart';
 import 'package:agentconnect/core/share_links.dart';
 import 'package:agentconnect/core/streaming/live_updates.dart';
 import 'package:agentconnect/features/sessions/open_link.dart';
+import 'package:agentconnect/features/sessions/session_filters.dart';
 import 'package:agentconnect/features/sessions/sessions_screen.dart';
 import 'package:agentconnect/l10n/app_localizations.dart';
 import 'package:agentconnect/ui/theme.dart';
@@ -32,10 +33,11 @@ class _Tokens implements TokenProvider {
 class _Api extends ApiClient {
   _Api() : super(_base, _Tokens());
 
-  final calls = <(String, Map<String, String?>)>[];
+  final calls = <(String, ApiQuery)>[];
   int revision = 0;
+  final held = <String, Completer<Object?>>{};
 
-  List<Map<String, String?>> queriesFor(String path) => [
+  List<ApiQuery> queriesFor(String path) => [
     for (final (url, query) in calls)
       if (url == path) query,
   ];
@@ -44,11 +46,14 @@ class _Api extends ApiClient {
   Future<dynamic> request(
     String method,
     String path, {
-    Map<String, String?>? query,
+    ApiQuery? query,
     Object? body,
   }) async {
     calls.add((path, query ?? const {}));
-    final showTasks = query?['tasks'] != 'exclude';
+    final delay = held.remove(path);
+    if (delay != null) return delay.future;
+    final kinds = uri(path, query).queryParametersAll['kind'];
+    final showTasks = kinds == null || kinds.contains('task');
     switch (path) {
       case _list:
         final first = query?['cursor'] == null;
@@ -69,7 +74,7 @@ class _Api extends ApiClient {
                     _conversation('task-1', 'Release task', task: true),
                   _conversation('last', 'Earlier conversation'),
                 ],
-          'total': 16 + (showTasks ? 1 : 0) + revision,
+          if (first) 'total': 16 + (showTasks ? 1 : 0) + revision,
           if (first) 'nextCursor': showTasks ? 'with-tasks' : 'without-tasks',
         };
       case _facets:
@@ -178,6 +183,10 @@ void main() {
 
       expect(api.queriesFor(_list).single['tasks'], 'exclude');
       expect(api.queriesFor(_facets).single['tasks'], 'exclude');
+      for (final path in [_list, _facets]) {
+        expect(api.queriesFor(path).single['kind'], ['conversation']);
+        expect(api.queriesFor(path).single['dreams'], 'exclude');
+      }
       expect(find.text('16 sessions'), findsOneWidget);
       expect(find.text('Coordinator'), findsOneWidget);
       expect(find.text('Ordinary discussion'), findsOneWidget);
@@ -198,13 +207,16 @@ void main() {
 
       await tester.drag(find.byType(ListView), const Offset(0, 1500));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Show tasks'));
+      await tester.tap(find.text('Tasks'));
       await tester.pumpAndSettle();
       expect(api.queriesFor(_list).last['cursor'], isNull);
       expect(api.queriesFor(_list).last['tasks'], isNull);
       expect(api.queriesFor(_list).last['integration'], 'slack');
       expect(api.queriesFor(_facets).last['tasks'], isNull);
       expect(api.queriesFor(_facets).last['integration'], 'slack');
+      for (final path in [_list, _facets]) {
+        expect(api.uri(path, api.queriesFor(path).last).queryParametersAll['kind'], ['conversation', 'task']);
+      }
       expect(find.text('17 sessions'), findsOneWidget);
       await tester.tap(find.text('Slack'));
       await tester.pumpAndSettle();
@@ -212,9 +224,12 @@ void main() {
       Navigator.of(screenContext).pop();
       await tester.pumpAndSettle();
 
+      final controller = tester.widget<SessionFilterBar>(find.byType(SessionFilterBar)).ctl;
       await tester.drag(find.byType(ListView), const Offset(0, -1500));
       await tester.pumpAndSettle();
       expect(api.queriesFor(_list).last['cursor'], 'with-tasks');
+      expect(api.queriesFor(_list).last['kind'], ['conversation', 'task']);
+      expect(controller.total, 17);
       expect(api.queriesFor(_list).last['tasks'], isNull);
       expect(find.text('Release task'), findsOneWidget);
 
@@ -229,12 +244,43 @@ void main() {
       await tester.drag(find.byType(ListView), const Offset(0, 1500));
       await tester.pumpAndSettle();
       expect(find.text('18 sessions'), findsOneWidget);
-      await tester.tap(find.text('Show tasks'));
+      await tester.tap(find.text('Tasks'));
       await tester.pumpAndSettle();
       expect(api.queriesFor(_list).last['tasks'], 'exclude');
       expect(api.queriesFor(_facets).last['tasks'], 'exclude');
       expect(find.text('17 sessions'), findsOneWidget);
       expect(find.text('Release task'), findsNothing);
+
+      final staleList = api.held[_list] = Completer<Object?>();
+      final staleFacets = api.held[_facets] = Completer<Object?>();
+      await tester.tap(find.text('Dreams'));
+      await tester.pump();
+      expect(find.text('17 sessions'), findsNothing);
+      for (final path in [_list, _facets]) {
+        expect(api.queriesFor(path).last['kind'], ['conversation', 'dream']);
+        expect(api.queriesFor(path).last['dreams'], isNull);
+      }
+      await tester.tap(find.text('Clear all'));
+      await tester.pumpAndSettle();
+      staleList.complete({'total': 99, 'conversations': []});
+      staleFacets.complete({'integrations': ['github']});
+      await tester.pumpAndSettle();
+      expect(find.text('17 sessions'), findsOneWidget);
+      expect(find.text('Ordinary discussion'), findsOneWidget);
+      await tester.tap(find.text('Integration'));
+      await tester.pumpAndSettle();
+      expect(find.text('Slack'), findsOneWidget);
+      expect(find.text('GitHub'), findsNothing);
+      Navigator.of(screenContext).pop();
+      await tester.pumpAndSettle();
+
+      await api.conversationByKey('org', 'task-1');
+      await api.sessionRowsPage('org');
+      for (final query in api.queriesFor(_list).reversed.take(2)) {
+        expect(query.keys, isNot(contains('kind')));
+        expect(query.keys, isNot(contains('tasks')));
+        expect(query.keys, isNot(contains('dreams')));
+      }
 
       unawaited(
         openConsoleLink(

@@ -11,7 +11,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   offline daemons card. On phones, **Infra → Details** opens Infra and Back returns to Home. Recent sessions has
   a **My chats | All** switch, as the console's Home: My chats (the
   default) are the web chats the signed-in member started (`GET /sessions` with `platform=webchat` and
-  `triggeredBy=<member>`, tasks left out, the newest 50); All is the organization's recent conversations. The
+  `mine=true`) plus those shared with them by name, up to the newest 50 across both.
+  All shows the newest 30 visible conversations. Both leave out tasks and memory dreams. The
   choice is kept on the device (`shared_preferences`). Either way unread conversations come first within what was
   loaded, with a dot (see **Read and unread**). Phones also show **Recent artifacts** (the three last updated, and
   All for the Artifacts page) where the deployment offers artifacts and there are any; the Mac has Artifacts in its
@@ -28,8 +29,10 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   failed with its reason, expired, already decided, not confirmed) until **Dismiss**.
 - **Agents**: list (status dot, model · daemon, new-chat button) → detail (description, Chat with,
   Status / Model / Runtime / Daemon, Channels, Recent sessions). Configuration stays in the desktop console.
-- **Sessions**: All / Running / Web chat, last reply preview, new chat. Unread conversations carry a dot (the
-  list keeps its order); the Sessions tab shows how many of the member's own web chats are unread.
+- **Sessions**: filter by agent, integration, channel, trigger and type. Type starts with Conversations.
+  Choose any combination of Conversations, Tasks and Dreams. Clear all restores the default.
+  The list shows the last reply and offers a new chat action. Unread conversations carry a dot and
+  keep their place. The Sessions tab counts unread web chats the member started.
 - **Read and unread** (synced with the web console; `lib/core/read_state.dart`): session rows carry the
   Control Plane's `unread` for the signed-in member, a web chat with activity (its own, or for a coordinator a task
   it owns) after they last had it open on any device. The app marks a conversation read with
@@ -389,7 +392,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   as `events` with each push registration and gate the app's own notices and Android's background checks the same
   way; an agent going offline and the badge are not affected. The `approvalAlerts` preference of earlier builds is removed on launch. One set of
   rules (`AttentionWatcher`, `lib/core/desktop/attention.dart`, tested in `test/attention_test.dart`): one of the
-  member's own web chats (My chats) **turns unread** while it is not open in front (the agent replied or finished;
+  member's own web chats **turns unread** while it is not open in front (the agent replied or finished;
   "<agent> replied"), a conversation starts waiting for the member, an approval request arrives, an agent goes
   offline. Nothing for what was already there when watching started, nothing twice for one event, nothing for the
   conversation open in front. One notification per conversation, a later one replaces it; when the conversation
@@ -461,8 +464,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
 
 Design decisions that replace the original task document: phone tabs are Home / Agents / Sessions / Artifacts (no Inbox
 or Settings tab; approvals live on Home and their own screen); Infra and the word "daemon" are shown as in the
-design; the Sessions list's "Only mine" filter is gone (All / Running / Web chat); Home's My chats | All follows
-the console (2026-11).
+design. The Sessions list's "Only mine" filter is gone. Home's My chats | All follows the console.
 
 ## Platform look
 One codebase, two looks. iOS follows Apple's Human Interface Guidelines where they differ from Material; Android
