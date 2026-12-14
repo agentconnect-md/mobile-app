@@ -245,7 +245,7 @@ void main() {
     await tester.tap(find.text('Transfer ownership'));
     await tester.pumpAndSettle();
     expect(find.text('Make Ben the owner?'), findsOneWidget);
-    expect(find.text('This takes effect immediately, and you will stay on the list as an editor.'), findsOneWidget);
+    expect(find.text('You’ll stay on as an editor.'), findsOneWidget);
     await tester.tap(find.text('Transfer'));
     await tester.pumpAndSettle();
     expect(api.writes.last, ['POST', '/orgs/org/artifacts/$id/transfer', null, {'userId': 'u-2'}]);
@@ -286,7 +286,7 @@ void main() {
     await tester.tap(find.text('Anyone with the link'));
     await tester.pumpAndSettle();
     expect(find.text('Share with anyone who has the link?'), findsOneWidget);
-    expect(find.textContaining('latest and future revisions'), findsOneWidget);
+    expect(find.text('They won’t need to sign in.'), findsOneWidget);
     expect(api.writes, isEmpty);
     api.answers.add(_shared(sharingFields(tier: 'link', conversation: true)));
     api.shares = [shareJson('lt', audience: 'public')];
@@ -391,7 +391,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Anyone with the link'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('people outside #launch'), findsOneWidget);
+    expect(find.text('Access will extend beyond #launch, without sign-in.'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(api.writes, isEmpty);

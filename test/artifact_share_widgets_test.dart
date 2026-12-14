@@ -104,7 +104,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Share publicly'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('latest and future revisions'), findsOneWidget);
+      expect(find.text('They won’t need to sign in.'), findsOneWidget);
       expect(api.calls.where((c) => c.method == 'POST'), isEmpty);
       await tester.tap(find.text('Make public'));
       await tester.pumpAndSettle();
@@ -213,7 +213,7 @@ void main() {
       await tester.tap(find.text('Anyone'));
       await tester.pumpAndSettle();
       expect(find.text('Make this link public?'), findsOneWidget);
-      expect(find.textContaining('future revisions'), findsOneWidget);
+      expect(find.text('They won’t need to sign in.'), findsOneWidget);
       await tester.tap(find.text('Make public'));
       await tester.pumpAndSettle();
       final patch = api.calls.where((c) => c.method == 'PATCH').single;
