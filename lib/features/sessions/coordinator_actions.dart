@@ -87,6 +87,12 @@ class CoordinatorActions {
       // can already be newer than a saved running snapshot of the same call.
       final savedInFlight = const {'running', 'in_progress', 'pending'}.contains(row.toolStatus);
       final observed = live[id];
+      if (row.toolStatus == 'completed' &&
+          (row.body == null || row.truncated) &&
+          observed?.call?.phase == TaskCallPhase.created) {
+        // A shortened history preview cannot erase a verified full body.
+        continue;
+      }
       if (!savedInFlight || observed == null || (observed.status == 'running' && observed.call == null)) {
         byId[id] = call;
       }
@@ -160,6 +166,7 @@ class CoordinatorActions {
     }
     final own = threads[root];
     if (own?.task != null) return _fromThread(own!, call: call);
+    if (own?.readable == false) return null;
     if (task != null) {
       return CoordinatorAction(
         CoordinatorActionKind.created,
@@ -168,7 +175,7 @@ class CoordinatorActions {
         onOpen: () => openTask(task),
       );
     }
-    if (call == null || own?.readable == false) return null;
+    if (call == null) return null;
     return CoordinatorAction(
       call.phase == TaskCallPhase.starting ? CoordinatorActionKind.starting : CoordinatorActionKind.created,
       title: call.title,

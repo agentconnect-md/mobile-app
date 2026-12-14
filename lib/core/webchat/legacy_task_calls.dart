@@ -42,7 +42,9 @@ class LegacyTaskCalls {
       final previous = _calls[tool.id];
       if (previous?.status == status || (previous?.terminal == true && status == 'running')) continue;
       _calls.remove(tool.id);
-      _calls[tool.id] = _Probe(tool.title, status);
+      final probe = _Probe(tool.title, status);
+      if (status == 'completed' && previous?.running == true) probe.call = previous?.call;
+      _calls[tool.id] = probe;
     }
     while (_calls.length > 64) {
       _calls.remove(_calls.keys.first);
@@ -62,16 +64,18 @@ class LegacyTaskCalls {
     final id = candidate.key;
     final probe = candidate.value;
     _reading = probe.loading = probe.attempted = true;
+    TaskCall? call;
     try {
       final body = await _body(id);
-      if (!_closed && identical(_calls[id], probe)) {
-        probe.call = coordinatorTaskCall(title: probe.title, id: id, status: probe.status, body: body);
-        if (probe.call != null) onChanged();
-      }
+      call = coordinatorTaskCall(title: probe.title, id: id, status: probe.status, body: body);
     } catch (_) {
       // History and task summaries can still supply confirmed state.
     } finally {
       _reading = probe.loading = false;
+      if (!_closed && identical(_calls[id], probe) && (probe.call != null || call != null)) {
+        probe.call = call;
+        onChanged();
+      }
       _next();
     }
   }

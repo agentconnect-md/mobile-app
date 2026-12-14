@@ -485,6 +485,54 @@ void main() {
     expect(cache.evidence[_id]?.call, isNull);
   });
 
+  test(
+    'the same card stays in place while completion details load, then disappears on a failed creation',
+    () async {
+      final pending = <Completer<ToolBodyChunk>>[];
+      var changes = 0;
+      final cache = LegacyTaskCalls(_session, (_, _) {
+        final reply = Completer<ToolBodyChunk>();
+        pending.add(reply);
+        return reply.future;
+      }, () => changes++);
+      addTearDown(cache.dispose);
+      void observe(String status) => cache.observe(
+        tools: [(id: _id, title: 'sendMessage', status: status)],
+        working: status == 'running',
+        ready: true,
+      );
+      observe('running');
+      pending.first.complete(ToolBodyChunk(_body('running'), null));
+      await Future<void>.delayed(Duration.zero);
+      expect(cache.evidence[_id]?.call?.phase, TaskCallPhase.starting);
+      observe('completed');
+      expect(cache.evidence[_id]?.call?.phase, TaskCallPhase.starting);
+      pending.last.complete(ToolBodyChunk(_body('completed', output: {'ok': false}), null));
+      await Future<void>.delayed(Duration.zero);
+      expect(cache.evidence[_id]?.call, isNull);
+      expect(changes, 2);
+    },
+  );
+
+  test('a short completed history preview preserves a verified live creation', () {
+    final rows = [
+      _user(1, 'root'),
+      TranscriptItem(
+        seq: 2,
+        kind: ItemKind.tool,
+        sender: _agent,
+        text: 'sendMessage',
+        toolCallId: _id,
+        toolStatus: 'completed',
+        truncated: true,
+      ),
+    ];
+    final result = _actions(rows).project([], entriesFromTranscript(rows), const {
+      _id: (status: 'completed', call: TaskCall('root', 'Release', TaskCallPhase.created)),
+    });
+    expect(_cards(result.recent).single.action.kind, CoordinatorActionKind.created);
+  });
+
   testWidgets('the Web coordinator page opens the receiving thread from its handoff card', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final api = _HistoryApi();
