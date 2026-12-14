@@ -464,5 +464,7 @@ no new server route.
   clears a list (adding and removing people stays in the console).
 - The share sheet: a private session with a list reads "only you and the members you shared it with" (owner) or "its
   owner and the members it's shared with" (anyone else), and names them under People with access from
-  `GET /orgs/{org}/members` (rows it can't name are left out). "Make private" says the listed members keep access.
+  `GET /orgs/{org}/members` (people) and `GET /orgs/{org}/members/service-accounts` (service accounts, available to
+  any member as of agentconnect `623c9bca`). Each lookup works independently. Unresolved rows are left out.
+  "Make private" says the listed members keep access.
   A `schedule` session is a read-only line; `everyone` reads as Everyone, as the console's `shownSessionVisibility`.

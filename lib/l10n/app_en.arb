@@ -1875,6 +1875,7 @@
   "visibilityOwnersBody": "Only organization owners can see this session.",
   "sessionSharePeople": "People with access",
   "sessionShareOwner": "Owner",
+  "sessionShareServiceAccount": "Service account",
   "sessionShareYou": "{name} (you)",
   "@sessionShareYou": {"placeholders": {"name": {"type": "String"}}},
   "visibilityExternal": "{provider} members",
