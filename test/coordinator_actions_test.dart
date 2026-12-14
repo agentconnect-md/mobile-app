@@ -610,6 +610,7 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.text('Sent to task'), findsOneWidget);
         expect(find.text('Running'), findsOneWidget);
+        expect(tester.getSize(find.byType(CoordinatorActionCard)).height, lessThan(size.height - 40));
         await tester.tap(find.text('Sent to task'));
         expect(opened, isTrue);
       } finally {

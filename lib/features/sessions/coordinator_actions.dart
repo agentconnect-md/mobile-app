@@ -251,6 +251,7 @@ class CoordinatorActionCard extends StatelessWidget {
                       children: [
                         Expanded(
                           child: Column(
+                        mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(caption, style: const TextStyle(fontWeight: FontWeight.w600)),
