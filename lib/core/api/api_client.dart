@@ -269,6 +269,13 @@ class ApiClient {
   Future<List<Member>> members(String org) async =>
       asList(await request('GET', '/orgs/$org/members')).map(Member.fromJson).whereType<Member>().toList();
 
+  /// Any member can read these for a shared audience. Managing service accounts is owner-only.
+  Future<List<Member>> serviceAccountMembers(String org) async =>
+      asList(await request('GET', '/orgs/$org/members/service-accounts'))
+          .map(Member.fromJson)
+          .whereType<Member>()
+          .toList();
+
   /// The org's scheduled runs this sign-in can see (`GET /crons`).
   Future<List<Schedule>> schedules(String org) async =>
       Schedule.listFromJson(await request('GET', '/orgs/$org/crons'));
