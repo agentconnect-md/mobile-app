@@ -42,8 +42,8 @@ void openWorkspaceFile(BuildContext context, Widget page) {
 
 /// A session by its id as a page of its own (a task's, from its thread):
 /// in place of the conversation on the Mac, pushed on a phone.
-Future<void> openSessionPage(BuildContext context, String sessionId) =>
-    openConsoleLink(context, ConsoleLink(slug: '-', sessionId: sessionId));
+Future<void> openSessionPage(BuildContext context, String sessionId, {bool reuseOpen = false}) =>
+    openConsoleLink(context, ConsoleLink(slug: '-', sessionId: sessionId), reuseOpen: reuseOpen);
 
 /// On the Mac the conversation shows beside the Sessions list; a phone pushes it.
 void openConversation(BuildContext context, Conversation c) {
@@ -111,7 +111,7 @@ void openNewRoom(BuildContext context, List<Agent> roster, {String? firstMessage
 }
 
 /// A new web chat with [a] whose message box holds [draft], not sent: never the member's coordinator conversation
-/// (an artifact's Edit with agent and Fork open a new web session, artifacts.md §11.7).
+/// (an artifact's Open session can start one, and Fork always does, artifacts.md §11.7).
 void openNewWebChat(BuildContext context, Agent a, {required String draft}) {
   final desktop = desktopNav;
   if (desktop != null) return desktop.showNewChat(a, draft: draft);

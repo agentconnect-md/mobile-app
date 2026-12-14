@@ -98,7 +98,16 @@ class DesktopNav extends ChangeNotifier {
           newChat: true);
 
   /// A console session link: loads the session, then shows it.
-  void showLink(ConsoleLink link) => _showSession(linkedSession(link), sessionIds: {link.sessionId});
+  void showLink(ConsoleLink link, {bool reuseOpen = false}) {
+    final current = _sessionsDetail;
+    if (reuseOpen && current != null && current.sessionIds.contains(link.sessionId)) {
+      // Return to the mounted composer, including its unsent text.
+      current.navKey.currentState?.popUntil((route) => route.isFirst);
+      if (_tab != sessions) go(sessions);
+      return;
+    }
+    _showSession(linkedSession(link), sessionIds: {link.sessionId});
+  }
 
   void _showSession(Widget page, {Set<String> sessionIds = const {}, bool newChat = false}) {
     final d = _sessionsDetail = DetailPage(page, sessionIds: sessionIds, newChat: newChat);

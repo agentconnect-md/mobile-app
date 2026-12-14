@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/artifacts.dart';
+import '../../core/api/models.dart' show asMap;
 import '../../core/artifacts/cache.dart';
 import '../../core/artifacts/files.dart';
 import '../../core/artifacts/revision_cache.dart';
 import '../../core/auth/app_state.dart';
+import '../../core/webchat/chat_controller.dart' show newTurnId;
 import '../../l10n/app_localizations.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/errors.dart';
@@ -24,6 +26,8 @@ import 'artifact_edit.dart';
 import 'artifact_manage.dart';
 import 'artifact_open.dart';
 import 'artifact_share_sheet.dart';
+
+typedef _RestoreAttempt = ({int revision, int baseRevision, String key});
 
 /// One artifact, one revision at a time (artifacts.md §11.3, §11.4): title and info line, a revision menu, More
 /// (Share, Download, Open in browser, Copy link, Rename, Change who can see it, Delete) and the notices about newer or
@@ -83,6 +87,12 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
 
   Future<ArtifactRevision>? _revision;
   ArtifactFiles? _files;
+  int? _onlineRevision;
+
+  _RestoreAttempt? _restoreAttempt;
+  ({_RestoreAttempt attempt, Object error})? _restoreFailure;
+  bool _restoring = false;
+  int? _restoredTo;
 
   /// Where the open account's revisions are saved; null without a cache.
   ({ArtifactRevisionCache cache, String owner})? _saved;
@@ -201,6 +211,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       _show(s.shown);
     } else if (_follow && newest > _shown!) {
       _updatedTo = newest;
+      _restoredTo = null;
       _noticeDismissed = false;
       _show(newest);
     }
@@ -210,6 +221,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     final app = AppScope.read(context);
     final org = app.current!.orgId;
     _shown = n;
+    _onlineRevision = null;
     _files?.dispose();
     _offline = null;
     final files = _files = ArtifactFiles(client: app.client, orgId: org, artifactId: widget.artifactId, revision: n);
@@ -219,6 +231,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     }).then((r) {
       files.manifest(r.files);
       _keep(r);
+      if (mounted && identical(_files, files)) setState(() => _onlineRevision = n);
       return r;
     }, onError: (Object e, StackTrace st) async {
       // Offline: this revision's saved copy, when there is one.
@@ -231,6 +244,8 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       if (mounted && identical(_files, files)) setState(() => _offline = found);
       return found.revision;
     });
+    // A fast failure can arrive before FutureBuilder subscribes on the next frame.
+    _revision!.ignore();
   }
 
   /// Saves what the artifact and revision reads answered, for reading this revision offline.
@@ -243,7 +258,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
   }
 
   void _pick(int n, Artifact a) {
-    if (n == _shown) return;
+    if (n == _shown || _restoring) return;
     if (_offline != null) {
       unawaited(_openSaved(n));
       return;
@@ -252,9 +267,113 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       _follow = n == (a.newest?.number ?? a.latestRevision);
       _missing = null;
       _updatedTo = null;
+      _restoredTo = null;
       _show(n);
     });
   }
+
+  bool _canRestore(AppState app, Artifact a) {
+    final n = _shown;
+    if (!app.canWrite || _offline != null || _lookingOffline || _missing != null ||
+        n == null || n != _onlineRevision || n >= a.latestRevision || a.revision(n) == null ||
+        a.permissions?.restore != true || _lookup.state != ArtifactLookupState.ready ||
+        _cache!.isRefreshing(a.id)) {
+      return false;
+    }
+    final failure = _restoreFailure;
+    return switch (failure?.error) {
+      ApiException(status: 401 || 403) || ApiException(code: artifactsNotEnabled) => false,
+      ApiException(status: 404 || 405) => n != failure!.attempt.revision,
+      ApiException(code: 'ARTIFACT_STALE_BASE' || 'ARTIFACT_RESTORE_LATEST') => !_needsRestoreRefresh(a),
+      _ => true,
+    };
+  }
+
+  bool _needsRestoreRefresh(Artifact? artifact) => switch (_restoreFailure) {
+    (attempt: final attempt, error: ApiException(code: 'ARTIFACT_STALE_BASE' || 'ARTIFACT_RESTORE_LATEST')) =>
+      artifact != null && artifact.latestRevision <= attempt.baseRevision,
+    _ => false,
+  };
+
+  Future<void> _restore(int revision, int visibleBase) async {
+    final app = AppScope.read(context);
+    final a = _lookup.artifact;
+    final cache = _cache;
+    final org = app.current?.orgId;
+    if (_restoring || _shown != revision || a == null || cache == null || org == null || !_canRestore(app, a)) return;
+    final previous = _restoreAttempt;
+    // A lost response or failed copy may have already reserved or published a revision using this exact base.
+    final attempt = previous?.revision == revision
+        ? previous!
+        : (revision: revision, baseRevision: visibleBase, key: newTurnId());
+    setState(() {
+      _restoring = true;
+      _restoreAttempt = attempt;
+      _restoreFailure = null;
+    });
+    final client = app.client;
+    try {
+      final ArtifactRestore result;
+      try {
+        result = await client.restoreArtifactRevision(org, a.id, revision,
+            baseRevision: attempt.baseRevision, idempotencyKey: attempt.key);
+      } catch (e) {
+        if (e is ApiException && (e.status == 401 || e.status == 403 || e.status == 404 ||
+            e.code == 'ARTIFACT_STALE_BASE' || e.code == 'ARTIFACT_RESTORE_LATEST' ||
+            e.code == 'ARTIFACT_IDEMPOTENCY_CONFLICT')) {
+          _restoreAttempt = null;
+        }
+        if (mounted) setState(() => _restoreFailure = (attempt: attempt, error: e));
+        if (e is ApiException && (e.status == 403 || e.status == 404 ||
+            e.code == 'ARTIFACT_STALE_BASE' || e.code == 'ARTIFACT_RESTORE_LATEST')) {
+          await _refreshRestore(cache, a.id);
+        }
+        return;
+      }
+      ArtifactCache.changed(a.id, result.artifact, revisionChanged: true, source: cache);
+      if (!mounted) return;
+      _restoreAttempt = null;
+      final current = _lookup.artifact;
+      if (current == null) return;
+      final restored = result.restoredRevision;
+      final shown = shownRevision(current, restored).shown;
+      _follow = shown == current.latestRevision;
+      _missing = null;
+      _updatedTo = null;
+      _restoredTo = restored;
+      _noticeDismissed = false;
+      _show(shown);
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
+
+  Future<void> _refreshRestore(ArtifactCache cache, String id) async {
+    // A read already underway could have started before the conflicting publish.
+    if (cache.isRefreshing(id)) await cache.refresh(id);
+    await cache.refresh(id);
+    final result = cache.lookup(id);
+    if (result.state == ArtifactLookupState.ready || result.state == ArtifactLookupState.unavailable) {
+      ArtifactCache.changed(id, result.artifact, revisionChanged: true, source: cache);
+    }
+  }
+
+  String _restoreErrorText(AppLocalizations l, Object error) => switch (error) {
+    ApiException(readOnlyGrant: true) => l.readOnlyGrant,
+    ApiException(status: 401 || 403) => l.artifactRestoreForbidden,
+    ApiException(status: 404 || 405) => l.artifactRestoreUnavailable,
+    ApiException(code: 'ARTIFACT_STALE_BASE', :final details) => switch (asMap(details?['latest'])['revision']) {
+      final int n when n > 0 => l.artifactRestoreStale(n),
+      _ => l.artifactRestoreChanged,
+    },
+    ApiException(code: 'ARTIFACT_RESTORE_LATEST') => l.artifactRestoreAlreadyLatest,
+    ApiException(code: 'ARTIFACT_ORG_LIMIT') => l.forkErrorOrgLimit,
+    ApiException(code: 'ARTIFACT_IDEMPOTENCY_CONFLICT') => l.artifactRestoreConflict,
+    ApiException(code: 'ARTIFACT_RESTORE_COPY_FAILED') => l.forkErrorCopyFailed,
+    ApiException(code: artifactsNotEnabled) => l.artifactNotEnabledTitle,
+    NetworkException() => errorText(l, error),
+    _ => l.artifactRestoreFailed,
+  };
 
   Future<void> _revisionMenu(Artifact a) async {
     final l = AppLocalizations.of(context);
@@ -283,7 +402,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     // Office documents and spreadsheets can also go to another app on Android (§4.6), after a warning.
     final office = rev != null && rev.render == ArtifactRender.web && officeFormat(rev.entryMediaType, rev.entry) != null;
     final app = AppScope.read(context);
-    // Edit with agent or Fork comes first (mobile-artifacts.md §5.1); a view-only sign-in gets neither.
+    // Open session or Fork comes first (mobile-artifacts.md §5.1); a view-only sign-in gets neither.
     final edit = a != null && rev != null && n != null ? artifactEditMenuAction<Object>(l, artifactEditButtonFor(app, a, n), 'edit') : null;
     final fixed = a != null && artifactRowActions(app, a).audienceFixed;
     final note = !app.canWrite ? l.readOnlyGrant : (fixed ? l.artifactAudienceFixed : null);
@@ -375,7 +494,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
             child: SafeArea(
               right: false,
               child: Column(children: [
-                if (a != null) ?_notice(context, l, a),
+                ..._notices(l, a),
                 Expanded(child: _body(context, l, lookup)),
               ]),
             ),
@@ -415,7 +534,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
         actions: [
           if (a != null && _shown != null)
             TextButton(
-              onPressed: () => _revisionMenu(a),
+              onPressed: _restoring ? null : () => _revisionMenu(a),
               child: Semantics(
                 label: l.artifactRevisionMenu(_shown!),
                 excludeSemantics: true,
@@ -434,28 +553,48 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
         ],
       ),
       body: Column(children: [
-        if (a != null) ?_notice(context, l, a),
+        ..._notices(l, a),
         Expanded(child: _body(context, l, lookup)),
       ]),
     );
   }
 
+  Iterable<Widget> _notices(AppLocalizations l, Artifact? a) sync* {
+    if (a != null) {
+      final notice = _notice(l, a);
+      if (notice != null) yield notice;
+    }
+    final failure = _restoreFailure;
+    if (_offline == null && failure != null && (_shown == failure.attempt.revision || a == null)) {
+      final cache = _cache!;
+      final readAgain = _lookup.state == ArtifactLookupState.failed || _needsRestoreRefresh(a);
+      yield ArtifactNotice(
+        text: _restoreErrorText(l, failure.error),
+        action: readAgain ? l.tryAgain : null,
+        onAction: readAgain && !_restoring ? () => _refreshRestore(cache, widget.artifactId) : null,
+      );
+    }
+  }
+
   /// The notice bar: an aged-out asked revision, following a new one, or an older one with a newer available.
-  Widget? _notice(BuildContext context, AppLocalizations l, Artifact a) {
+  Widget? _notice(AppLocalizations l, Artifact a) {
     if (_offline != null) return ArtifactNotice(text: l.artifactOfflineNote, action: l.tryAgain, onAction: _retryOnline);
-    if (_noticeDismissed || _shown == null) return null;
+    final shown = _shown;
+    if (_noticeDismissed || shown == null) return null;
     final newest = a.newest?.number ?? a.latestRevision;
     final String text;
     String? action;
     VoidCallback? onAction;
-    if (_missing != null) {
-      text = l.artifactRevisionGone(_missing!, _shown!);
+    if (_restoredTo != null) {
+      text = l.artifactRestoredTo(_restoredTo!);
+    } else if (_missing != null) {
+      text = l.artifactRevisionGone(_missing!, shown);
     } else if (_updatedTo != null) {
       text = l.artifactUpdatedTo(_updatedTo!);
-    } else if (_shown! < newest) {
+    } else if (shown < newest) {
       text = l.artifactNewerAvailable(newest);
       action = l.artifactViewLatest;
-      onAction = () => _pick(newest, a);
+      onAction = _restoring ? null : () => _pick(newest, a);
     } else {
       return null;
     }
@@ -463,7 +602,16 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       text: text,
       action: action,
       onAction: onAction,
-      onDismiss: onAction == null ? () => setState(() => _noticeDismissed = true) : null,
+      extraAction: action != null && (_restoring || _canRestore(AppScope.of(context), a))
+          ? TextButton(
+              onPressed: _restoring ? null : () => _restore(shown, newest),
+              child: Text(_restoring ? l.artifactRestoring : l.artifactRestoreRevision),
+            )
+          : null,
+      onDismiss: action == null ? () => setState(() {
+        _restoredTo = null;
+        _noticeDismissed = _shown == newest;
+      }) : null,
     );
   }
 
@@ -527,27 +675,38 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
 
 /// A notice under the viewer's header (artifacts.md §11.4), with a word to act on, never color alone.
 class ArtifactNotice extends StatelessWidget {
-  const ArtifactNotice({super.key, required this.text, this.action, this.onAction, this.onDismiss});
+  const ArtifactNotice({super.key, required this.text, this.action, this.onAction, this.extraAction, this.onDismiss});
   final String text;
   final String? action;
   final VoidCallback? onAction;
+  final Widget? extraAction;
   final VoidCallback? onDismiss;
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
+    final message = [
+      Icon(AppIcons.infoOutline, size: 16, color: p.info),
+      const SizedBox(width: 8),
+      Expanded(child: Text(text, style: TextStyle(fontSize: 13, color: p.ink))),
+    ];
+    final button = action == null ? null : TextButton(onPressed: onAction, child: Text(action!));
     return Semantics(
       liveRegion: true,
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.fromLTRB(16, 6, 6, 6),
         decoration: BoxDecoration(color: p.infoSoft, border: Border(bottom: BorderSide(color: p.hairline))),
-        child: Row(children: [
-          Icon(AppIcons.infoOutline, size: 16, color: p.info),
-          const SizedBox(width: 8),
-          Expanded(child: Text(text, style: TextStyle(fontSize: 13, color: p.ink))),
-          if (action != null) TextButton(onPressed: onAction, child: Text(action!)),
+        child: extraAction != null ? Column(children: [
+          Row(children: message),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: Wrap(alignment: WrapAlignment.end, spacing: 8, children: [?button, extraAction!]),
+          ),
+        ]) : Row(children: [
+          ...message,
+          ?button,
           if (onDismiss != null)
             IconButton(
               tooltip: l.artifactDismiss,
