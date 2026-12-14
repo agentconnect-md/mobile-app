@@ -8,18 +8,17 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/api/artifacts.dart';
 import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
+import '../../core/webchat/legacy_task_calls.dart';
 import '../../core/read_state.dart';
 import '../../core/webchat/addressing.dart';
 import '../../core/webchat/attach_tray.dart';
 import '../../core/webchat/attachments.dart';
 import '../../core/webchat/chat_controller.dart';
-import '../../core/webchat/legacy_task_calls.dart';
 import '../../core/webchat/roster_edit.dart';
 import '../../core/coordinator.dart' show roomBlock;
 import '../../l10n/app_localizations.dart';
 import '../../ui/theme.dart';
 import '../home/home_screen.dart' show SendButton;
-import '../sessions/coordinator_actions.dart';
 import 'attachment_views.dart';
 import 'bubbles.dart';
 import 'mcp_approval_card.dart';
@@ -27,6 +26,7 @@ import 'agent_picker.dart' show chatAgents;
 import 'new_room.dart' show roomBlockShort, roomRefusalText;
 import 'composer_commands.dart';
 import 'context_ring.dart';
+import 'coordinator_live_turn.dart';
 import 'live_turn.dart';
 import 'mentions.dart';
 import 'run_settings.dart';
@@ -36,6 +36,7 @@ import '../../ui/adaptive.dart';
 import '../../ui/desktop_keys.dart';
 import '../../ui/platform.dart';
 import '../../ui/widgets.dart';
+import '../sessions/coordinator_actions.dart';
 
 /// A conversation surface: [header] entries (stored transcript, empty state),
 /// then the live chat (in memory only), then the message box.
@@ -509,7 +510,9 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final mark = _liveMark;
     final c = _chat;
     if (mark == null || c == null || c.items.isEmpty) return widget.header;
-    return storedBesideLive(widget.header, mark, c.items, matchUserPostId: widget.coordinatorActions != null);
+    return widget.coordinatorActions == null
+        ? storedBesideLive(widget.header, mark, c.items)
+        : storedBesideCoordinatorTurn(widget.header, mark, c.items);
   }
 
   /// Lets the live copy of finished turns go once the stored transcript
@@ -519,7 +522,10 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final mark = _liveMark;
     if (c == null || mark == null || c.busy || c.streaming || c.items.isEmpty) return;
     final tail = widget.header.sublist(storedBefore(widget.header, mark));
-    if (!liveTurnStored(tail, c.items, waited: _waited, matchUserPostId: widget.coordinatorActions != null)) return;
+    final stored = widget.coordinatorActions == null
+        ? liveTurnStored(tail, c.items, waited: _waited)
+        : coordinatorTurnStored(tail, c.items, waited: _waited);
+    if (!stored) return;
     c.dropSettled();
     _quiet?.cancel();
     _liveMark = null;
@@ -578,6 +584,16 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
       working: chat.busy || chat.streaming,
       ready: ready,
     );
+  }
+
+  String _toolTitle(ChatController chat) {
+    final title = chat.statusTool ?? '';
+    final actions = _multi ? null : widget.coordinatorActions;
+    if (actions != null &&
+        actions.liveTools(chat.items, activeTurnId: chat.activeTurnId).any((tool) => tool.title == title)) {
+      return 'sendMessage';
+    }
+    return title;
   }
 
   void _onChat() {
@@ -957,13 +973,8 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final multi = _multi;
     final byAuthor = multi || widget.byAuthor;
     final live = c == null ? const <Entry>[] : entriesFromLive(c.items, app.current?.userName, byAgent: byAuthor);
-    final timeline = [..._storedShown, ...live];
-    final actions = multi ? null : widget.coordinatorActions?.project(widget.older, timeline, _taskCalls?.evidence ?? const {});
-    final entries = groupTools(actions?.recent ?? timeline);
+    final entries = groupTools([..._storedShown, ...live]);
     _reportCards(entries);
-    final toolTitle = c?.statusTool;
-    final hideToolTitle = actions != null && c != null &&
-        widget.coordinatorActions!.liveTools(c.items, activeTurnId: c.activeTurnId).any((tool) => tool.title == toolTitle);
     final status = c == null
         ? null
         : c.conn == ChatConn.connecting && c.busy
@@ -973,7 +984,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
                 : c.waitingApproval
                     ? l.statusWaitingApproval
                     : c.statusLine == 'tool'
-                        ? l.usingTool(hideToolTitle ? 'sendMessage' : toolTitle ?? '')
+                        ? l.usingTool(_toolTitle(c))
                         : c.statusLine == 'thinking'
                             ? l.statusThinking
                             : null;
@@ -993,6 +1004,16 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final routedTo = sendMentions(roster, _text.text, pick);
     final suggestion = readOnly || _text.text.isNotEmpty ? null : c?.suggestion;
     Agent? agentOf(String id) => app.orgData?.agent(id);
+    final actions = multi ? null : widget.coordinatorActions;
+    // The live projection emits one row for each item. Retain the source
+    // identities alongside those same rows as the timeline orders them.
+    final liveItems = actions == null || c == null
+        ? const <LiveItem>[]
+        : byAuthor
+            ? groupLiveByAgent(c.items)
+            : c.items;
+    final liveSources = {for (final (index, item) in liveItems.indexed) live[index]: item};
+    final project = actions?.projector(_taskCalls?.evidence ?? const {}, liveSources: liveSources);
     Widget row(Entry e, {bool showAuthor = true}) => EntryView(
           key: widget._isFocus(e)
               ? _focusKey
@@ -1004,20 +1025,26 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
           sessionId: widget.linkSessionId ?? widget.sessionId,
           linkThread: widget.linkThread ?? widget.thread,
           chat: c,
+          redactTool: actions == null ? null : (tool) => actions.redactsTool(tool, liveId: liveSources[tool]?.key),
           highlight: _highlight && widget._isFocus(e),
           agentOf: byAuthor ? agentOf : null,
           showAuthor: showAuthor,
         );
     // In a multi-agent room a message right after another of the same agent doesn't repeat its author.
-    List<Widget> rowsOf(List<Entry> list) => [
-          for (final (k, e) in list.indexed)
-            row(e,
-                showAuthor: !byAuthor ||
-                    e is! AgentEntry ||
-                    k == 0 ||
-                    list[k - 1] is! AgentEntry ||
-                    (list[k - 1] as AgentEntry).agentId != e.agentId),
-        ];
+    List<Widget> rowsOf(List<Entry> grouped) {
+      // Project onto the selected timeline parts, after any result ordering
+      // and deduplication. Group the remaining tool rows for display.
+      final list = project == null ? grouped : groupTools(project(ungroupTools(grouped)));
+      return [
+        for (final (k, e) in list.indexed)
+          row(e,
+              showAuthor: !byAuthor ||
+                  e is! AgentEntry ||
+                  k == 0 ||
+                  list[k - 1] is! AgentEntry ||
+                  (list[k - 1] as AgentEntry).agentId != e.agentId),
+      ];
+    }
     return Column(children: [
       Expanded(
         child: TranscriptScroll(
@@ -1030,7 +1057,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
           buildAll: focusing && !_highlight && _focusKey.currentContext == null,
           earlier: [
             ?widget.earlier,
-            ...rowsOf(groupTools(actions?.older ?? widget.older)),
+            ...rowsOf(groupTools(widget.older)),
           ],
           rows: [
             if (widget.headerSliver != null && live.isEmpty) widget.headerSliver!,

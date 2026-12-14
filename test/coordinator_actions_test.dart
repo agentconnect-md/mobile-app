@@ -11,7 +11,7 @@ import 'package:agentconnect/core/webchat/chat_controller.dart';
 import 'package:agentconnect/core/webchat/legacy_task_calls.dart';
 import 'package:agentconnect/core/webchat/task_call.dart';
 import 'package:agentconnect/features/chat/bubbles.dart';
-import 'package:agentconnect/features/chat/live_turn.dart';
+import 'package:agentconnect/features/chat/coordinator_live_turn.dart';
 import 'package:agentconnect/features/sessions/coordinator_actions.dart';
 import 'package:agentconnect/features/sessions/session_screen.dart';
 import 'package:agentconnect/features/sessions/thread_widgets.dart';
@@ -89,6 +89,18 @@ CoordinatorActions _actions(
 List<CoordinatorActionEntry> _cards(Iterable<Entry> entries) =>
     entries.whereType<CoordinatorActionEntry>().toList();
 
+extension on CoordinatorActions {
+  ({List<Entry> older, List<Entry> recent}) project(
+    List<Entry> older,
+    List<Entry> recent,
+    Map<String, ({String? status, TaskCall? call})> evidence, {
+    Map<Entry, LiveItem> liveSources = const {},
+  }) {
+    final place = projector(evidence, liveSources: liveSources);
+    return (older: place(older), recent: place(recent));
+  }
+}
+
 class _Tokens implements TokenProvider {
   @override
   bool get canWrite => true;
@@ -111,7 +123,7 @@ class _HistoryApi extends ApiClient {
   };
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {Map<String, Object?>? query, Object? body}) async {
     requests.add(path);
     return switch (path) {
       '/orgs/org/sessions/coordinator/messages' => {
@@ -124,6 +136,24 @@ class _HistoryApi extends ApiClient {
             'postId': 'next',
             'handedTo': 'root',
             'text': 'Follow-on request',
+          },
+          {
+            'seq': 3,
+            'kind': 'tool',
+            'sender': _agent,
+            'text': 'sendMessage(Private background instructions)',
+            'toolCallId': 'mcp__agentconnect__sendMessage-1',
+            'toolStatus': 'completed',
+            'body': _body('completed', id: 'mcp__agentconnect__sendMessage-1'),
+          },
+          {
+            'seq': 4,
+            'kind': 'tool',
+            'sender': _agent,
+            'text': 'Read file',
+            'toolCallId': 'read-file',
+            'toolStatus': 'completed',
+            'body': jsonEncode({'rawOutput': 'Ordinary tool output'}),
           },
         ],
         'threads': [summary],
@@ -263,7 +293,7 @@ void main() {
       expect(out.older.first, isA<UserEntry>());
       expect(out.older[1], isA<CoordinatorActionEntry>());
       expect(_cards(out.recent), isEmpty);
-      expect(out.recent.whereType<ToolEntry>().single.body, isNull);
+      expect(config.redactsTool(out.recent.whereType<ToolEntry>().single), isTrue);
       return out.older;
     }
 
@@ -405,18 +435,24 @@ void main() {
     final config = _actions([]);
     expect(config.liveTools(chat.items, activeTurnId: chat.activeTurnId).map((t) => t.id), [_id]);
     final saved = entriesFromTranscript([_user(1, 'other'), _user(2, 'root')]);
-    final alongside = storedBesideLive(saved, 0, chat.items, matchUserPostId: true);
+    final alongside = storedBesideCoordinatorTurn(saved, 0, chat.items);
     final live = entriesFromLive(chat.items, 'Me');
+    final sources = {for (final (index, item) in chat.items.indexed) live[index]: item};
     final result = config
         .project(
           [],
           [...alongside, ...live],
           const {_id: (status: 'running', call: TaskCall('root', 'Release', TaskCallPhase.starting))},
+          liveSources: sources,
         )
         .recent;
-    expect(result.whereType<UserEntry>().map((e) => e.postId), ['other', 'root']);
+    expect(result.whereType<UserEntry>().map((e) => e.postId ?? sources[e]?.postId), ['other', 'root']);
     expect(result[2], isA<CoordinatorActionEntry>());
-    expect(liveTurnStored([saved.first], chat.items, waited: true, matchUserPostId: true), isFalse);
+    expect(coordinatorTurnStored([saved.first], chat.items, waited: true), isFalse);
+    expect(
+      coordinatorTurnStored([const UserEntry('Rewritten prompt', 'Me', postId: 'root')], chat.items, waited: true),
+      isTrue,
+    );
     chat.debugFrame(
       jsonEncode({
         'type': 'done',
@@ -573,6 +609,12 @@ void main() {
     expect(find.text('Original request'), findsOneWidget);
     expect(find.text('Follow-on request'), findsOneWidget);
     expect(find.text('Started a new task'), findsOneWidget);
+    await tester.tap(find.text('Ran 2 commands'));
+    await tester.pumpAndSettle();
+    expect(find.text('sendMessage'), findsOneWidget);
+    expect(find.text('Ordinary tool output'), findsOneWidget);
+    expect(find.textContaining('Private background instructions'), findsNothing);
+    expect(find.textContaining('internal-task-key'), findsNothing);
     await tester.tap(find.text('Sent to task'));
     await tester.pumpAndSettle();
     expect(api.requests.where((p) => p.contains('/threads/')), [

@@ -63,11 +63,19 @@ class CoordinatorActions {
     }
   }
 
-  ({List<Entry> older, List<Entry> recent}) project(
-    List<Entry> older,
-    List<Entry> recent,
-    Map<String, ({String? status, TaskCall? call})> live,
-  ) {
+  bool redactsTool(ToolEntry tool, {String? liveId}) {
+    final id = tool.toolCallId ?? liveId;
+    return id != null &&
+        (tool.agentId == null || tool.agentId == agentId) &&
+        isCoordinatorSendMessage(tool.title, id);
+  }
+
+  /// Project each timeline part in display order, sharing the source IDs
+  /// already drawn in earlier pages. Keep the original entries and their timing.
+  List<Entry> Function(Iterable<Entry>) projector(
+    Map<String, ({String? status, TaskCall? call})> live, {
+    Map<Entry, LiveItem> liveSources = const {},
+  }) {
     final byId = {for (final e in live.entries) e.key: e.value.call};
     final userRoots = <String, TranscriptItem>{};
     for (final row in items.where(_here)) {
@@ -120,49 +128,47 @@ class CoordinatorActions {
     }
 
     final actionRoots = <String, CoordinatorAction>{};
-    final userMessages = <String>{};
-    for (final row in older.followedBy(recent)) {
-      switch (row) {
-        case UserEntry(postId: final root?):
-          userMessages.add(root);
-          final action = _action(root, userRoots[root]?.handedTo, calls[root], tasksByRoot[root]);
-          if (action != null) actionRoots[root] = action;
-        case AgentEntry(postId: final root?) when threads[root]?.task != null:
-          actionRoots.putIfAbsent(root, () => _fromThread(threads[root]!));
-        default:
-          break;
-      }
-    }
-
+    final userMessages = {...userRoots.keys, for (final item in liveSources.values) ?item.postId};
     final seen = <String>{};
-    List<Entry> place(List<Entry> rows) => [
-      for (final row in rows)
-        ...switch (row) {
-          UserEntry(postId: final root?) when seen.add(root) => [
-            row,
-            if (actionRoots[root] case final action?) CoordinatorActionEntry(action),
-          ],
-          UserEntry(postId: final _?) => const <Entry>[],
-          AgentEntry(postId: final root?) when actionRoots.containsKey(root) && !userMessages.contains(root) => [
-            row,
-            if (seen.add(root)) CoordinatorActionEntry(actionRoots[root]!),
-          ],
-          HandedEntry(sourceRoot: final root?) when actionRoots[root]?.kind == CoordinatorActionKind.handed =>
-            const <Entry>[],
-          ThreadFooterEntry(:final summary) when actionRoots.containsKey(summary.rootId) => [
-            if (summary.replies > 0) ThreadFooterEntry(summary, row.onOpen, repliesOnly: true),
-          ],
-          TaskEntry(:final task)
+    return (rows) {
+      final agentRoots = {
+        for (final row in rows)
+          if (row is ThreadFooterEntry && row.summary.task != null) row.summary.rootId,
+      };
+      final out = <Entry>[];
+      for (final row in rows) {
+        switch (row) {
+          case UserEntry():
+            final root = row.postId ?? liveSources[row]?.postId;
+            if (root != null && !seen.add(root)) continue;
+            out.add(row);
+            if (root == null) continue;
+            final action = _action(root, userRoots[root]?.handedTo, calls[root], tasksByRoot[root]);
+            if (action != null) {
+              actionRoots[root] = action;
+              out.add(CoordinatorActionEntry(action));
+            }
+          case AgentEntry(postId: final root?) when !userMessages.contains(root) && agentRoots.contains(root):
+            out.add(row);
+            if (seen.add(root)) {
+              final action = _fromThread(threads[root]!);
+              actionRoots[root] = action;
+              out.add(CoordinatorActionEntry(action));
+            }
+          case HandedEntry(sourceRoot: final root?) when actionRoots[root]?.kind == CoordinatorActionKind.handed:
+            break;
+          case ThreadFooterEntry(:final summary) when actionRoots.containsKey(summary.rootId):
+            if (summary.replies > 0) out.add(ThreadFooterEntry(summary, row.onOpen, repliesOnly: true));
+          case TaskEntry(:final task)
               when identical(tasksByRoot[task.openedForMessageId], task) &&
-                  actionRoots.containsKey(task.openedForMessageId) =>
-            const <Entry>[],
-          ToolEntry(toolCallId: final id?)
-              when (row.agentId == null || row.agentId == agentId) && isCoordinatorSendMessage(row.title, id) =>
-            [ToolEntry(title: 'sendMessage', status: row.status, agentId: row.agentId)],
-          _ => [row],
-        },
-    ];
-    return (older: place(older), recent: place(recent));
+                  actionRoots.containsKey(task.openedForMessageId):
+            break;
+          default:
+            out.add(row);
+        }
+      }
+      return out;
+    };
   }
 
   CoordinatorAction? _action(String root, String? handedTo, TaskCall? call, AgentTask? task) {
