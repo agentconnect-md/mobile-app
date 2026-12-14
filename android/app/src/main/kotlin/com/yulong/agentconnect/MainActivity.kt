@@ -3,6 +3,7 @@ package com.yulong.agentconnect
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -27,6 +28,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     /** The console link the app was launched with: kept until Dart asks for it. */
     private var initialLink: String? = null
+    private var linksReady = false
 
     /** The notification the app was opened from: kept until Dart asks for it. */
     private var initialOpen: Map<String, Any>? = null
@@ -82,8 +84,13 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(null)
                 }
                 "initialLink" -> {
+                    linksReady = true
                     result.success(initialLink)
                     initialLink = null
+                }
+                "openInBrowser" -> {
+                    call.arguments<String>()?.let { openInBrowser(Uri.parse(it)) }
+                    result.success(null)
                 }
                 "debugTab" -> result.success(intent?.getStringExtra("acDebugTab"))
                 "debugOpen" -> result.success(intent?.getStringExtra("acDebugOpen"))
@@ -190,6 +197,28 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    private fun openInBrowser(url: Uri) {
+        // Find a general browser before supplying the share URL. Resolving its actual host
+        // would send it straight back here on devices with verified App Links.
+        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+        val flags = PackageManager.MATCH_DEFAULT_ONLY
+        val browsers = packageManager.queryIntentActivities(probe, flags or PackageManager.GET_RESOLVED_FILTER)
+            .filter { it.filter?.countDataAuthorities() == 0 && it.activityInfo.packageName != packageName }
+        val preferred = packageManager.resolveActivity(probe, flags)?.activityInfo?.packageName
+        val browser = browsers.firstOrNull { it.activityInfo.packageName == preferred }
+            ?: browsers.firstOrNull() ?: return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url)
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .setClassName(browser.activityInfo.packageName, browser.activityInfo.name))
+        } catch (_: ActivityNotFoundException) {
+            // The selected browser is no longer available.
+        } catch (_: SecurityException) {
+            // The browser is disabled by device policy.
+        }
+    }
+
     private fun finish(url: String?, error: String?) {
         val r = pending ?: return
         pending = null
@@ -207,7 +236,7 @@ class MainActivity : FlutterFragmentActivity() {
         val link = consoleLink(intent)
         if (link != null) {
             intent.data = null
-            channel?.invokeMethod("link", link)
+            if (linksReady) channel?.invokeMethod("link", link) else initialLink = link
             return
         }
         handleCallback(intent)
@@ -215,7 +244,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     /**
      * A console session page (`https://<console>/<org>/sessions/<id>…`), an artifact page
-     * (`/<org>/artifacts/<id>`), a share link (`/share/<token>`) or a QR sign-in link
+     * (`/<org>/artifacts/<id>`), an artifact or folder share, or a QR sign-in link
      * (`https://<console>/mobile/link#…`, `agentconnect://link#…`) opened as an app
      * link. Other console pages are left alone; Dart parses the rest.
      */
@@ -230,7 +259,8 @@ class MainActivity : FlutterFragmentActivity() {
         val segs = data.pathSegments.filter { it.isNotEmpty() }
         val page = segs.size == 3 && (segs[1] == "sessions" || segs[1] == "artifacts")
         val share = segs.size == 2 && segs[0] == "share"
-        return if (page || share) data.toString() else null
+        val folderShare = data.encodedPath?.startsWith("/share/folders/") == true
+        return if (page || share || folderShare) data.toString() else null
     }
 
     /** `<scheme>://oauth/callback?...`: hand it to the waiting sign-in (state is checked in Dart). */

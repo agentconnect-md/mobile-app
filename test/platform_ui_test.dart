@@ -6,6 +6,7 @@ import 'package:agentconnect/core/auth/app_state.dart';
 import 'package:agentconnect/core/auth/native.dart';
 import 'package:agentconnect/core/auth/oauth_session.dart';
 import 'package:agentconnect/core/auth/token_store.dart';
+import 'package:agentconnect/core/share_links.dart' show ConsoleLink;
 import 'package:agentconnect/features/desktop/desktop_nav.dart';
 import 'package:agentconnect/features/artifacts/artifact_open.dart';
 import 'package:agentconnect/features/desktop/desktop_shell.dart';
@@ -81,6 +82,8 @@ void main() {
     expect(theme.appBarTheme.titleTextStyle?.fontSize, 17);
     await tester.tap(find.text('Sessions'));
     expect(picked, 2);
+    await tester.pumpWidget(app((_) => const Spinner(), tab: 3));
+    expect(find.byIcon(CupertinoIcons.layers_fill), findsOneWidget);
   });
 
   on('Android: Material navigation bar, ripple, left 20 pt title', TargetPlatform.android, (tester) async {
@@ -94,6 +97,7 @@ void main() {
     expect(theme.appBarTheme.centerTitle, isFalse);
     expect(theme.appBarTheme.titleTextStyle?.fontSize, 20);
     expect(AppIcons.iosShare, Icons.ios_share);
+    expect(find.byIcon(Icons.layers_outlined), findsOneWidget);
   });
 
   Future<bool?> confirm(BuildContext c) =>
@@ -470,6 +474,18 @@ void main() {
     nav.back();
     expect(nav.sessionsDetail, isNull);
     nav.dispose();
+  });
+
+  on('macOS: Open session returns to the mounted composer from Artifacts', TargetPlatform.macOS, (tester) async {
+    final nav = DesktopNav();
+    addTearDown(nav.dispose);
+    const link = ConsoleLink(slug: '-', sessionId: 's1');
+    nav.showLink(link);
+    final mountedDetail = nav.sessionsDetail;
+    nav.go(DesktopNav.artifacts);
+    nav.showLink(link, reuseOpen: true);
+    expect(nav.tab, DesktopNav.sessions);
+    expect(nav.sessionsDetail, same(mountedDetail));
   });
 
   on('macOS: the side panel has Sessions, Files, Git and Tasks, with running tasks counted',

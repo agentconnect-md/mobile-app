@@ -170,16 +170,18 @@ class _ArtifactCardState extends State<ArtifactCard> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Row(children: [
-                      Expanded(
-                        child: Text(title.isEmpty ? l.untitled : title,
+                    // A card embedded in a task result has less room. Let
+                    // the revision move below the title before it overflows.
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(alignment: WrapAlignment.spaceBetween, spacing: 8, children: [
+                        Text(title.isEmpty ? l.untitled : title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink)),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(meta, style: mono(context, size: 12)),
-                    ]),
+                        Text(meta, style: mono(context, size: 12)),
+                      ]),
+                    ),
                     const SizedBox(height: 2),
                     Row(children: [
                       if (lineIcon != null) ...[

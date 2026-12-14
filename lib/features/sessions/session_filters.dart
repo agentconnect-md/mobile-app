@@ -7,6 +7,7 @@ import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../../ui/icons.dart';
 import '../../ui/adaptive.dart';
+import '../../ui/platform.dart';
 
 // The Sessions filter, as in the design and the web console: Agent / Integration /
 // Channel / Trigger, each listing what `/sessions/facets` says the list can be
@@ -225,7 +226,7 @@ class SessionFilterController extends ChangeNotifier {
 
   void set(SessionFilters f) {
     if (f == _filters) return;
-    if (f.showTasks != _filters.showTasks) facets = null;
+    if (!identical(f.kinds, _filters.kinds)) facets = null;
     _filters = f;
     total = null;
     notifyListeners();
@@ -308,7 +309,7 @@ class FilterContext {
   final String? userName;
 }
 
-/// The four dropdowns under the app bar, then "N sessions" and "Clear all".
+/// Four facets, the type selection and the server's match count.
 class SessionFilterBar extends StatelessWidget {
   const SessionFilterBar({super.key, required this.ctl, required this.who});
   final SessionFilterController ctl;
@@ -331,43 +332,91 @@ class SessionFilterBar extends StatelessWidget {
         }
 
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          Row(children: [
-            for (final (i, f) in SessionFacet.values.indexed) ...[
-              if (i > 0) const SizedBox(width: 6),
-              Expanded(
-                child: _Dropdown(
-                  label: facetName(l, f),
-                  selected: selectedOf(f),
-                  onTap: () => showFacetSheet(context, ctl, f, who),
+          LayoutBuilder(builder: (context, box) {
+            final fontSize = MediaQuery.textScalerOf(context).scale(13);
+            final minWidth = 32 + 4 * fontSize;
+            final columns = box.maxWidth >= 4 * minWidth + 24 ? 4 : box.maxWidth >= 2 * minWidth + 8 ? 2 : 1;
+            return Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final f in SessionFacet.values)
+                SizedBox(
+                  width: (box.maxWidth - 8 * (columns - 1)) / columns,
+                  child: _Dropdown(
+                    label: facetName(l, f),
+                    selected: selectedOf(f),
+                    onTap: () => showFacetSheet(context, ctl, f, who),
+                  ),
                 ),
-              ),
+            ]);
+          }),
+          const SizedBox(height: 8),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [
+              Text(l.filterSessionType, style: TextStyle(fontSize: 13, color: p.secondary)),
+              for (final (kind, label) in [
+                (SessionKind.conversation, l.conversationsTitle),
+                (SessionKind.task, l.tabTasks),
+                (SessionKind.dream, l.filterSessionDreams),
+              ])
+                _KindOption(ctl: ctl, kind: kind, label: label),
             ],
-          ]),
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            title: Text(l.showSessionTasks),
-            value: ctl.filters.showTasks,
-            onChanged: (value) => ctl.set(ctl.filters.withTasks(value)),
           ),
-          SizedBox(
-            height: 36,
-            child: Row(children: [
-              if (ctl.total != null) Text(l.sessionCount(ctl.total!), style: mono(context, size: 12)),
-              const Spacer(),
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              if (ctl.total != null) Text(l.sessionCount(ctl.total!), style: mono(context, size: 12))
+              else const SizedBox.shrink(),
               if (ctl.filters.active)
                 InkWell(
                   borderRadius: BorderRadius.circular(6),
                   onTap: () => ctl.set(const SessionFilters()),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
-                    child: Text(l.clearAll,
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.brandText)),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    child: Center(
+                      widthFactor: 1,
+                      child: Text(l.clearAll, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.brandText)),
+                    ),
                   ),
                 ),
             ]),
           ),
         ]);
       },
+    );
+  }
+}
+
+class _KindOption extends StatelessWidget {
+  const _KindOption({required this.ctl, required this.kind, required this.label});
+  final SessionFilterController ctl;
+  final SessionKind kind;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final selected = ctl.filters.kinds.contains(kind);
+    final locked = selected && ctl.filters.kinds.length == 1;
+    return Semantics(
+      checked: selected,
+      enabled: !locked,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: locked ? null : () {
+          Haptics.selection();
+          ctl.set(ctl.filters.toggle(kind));
+        },
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(selected ? AppIcons.checkBox : AppIcons.checkBoxOutlineBlank,
+                color: selected ? p.accent : p.secondary, size: 18),
+            const SizedBox(width: 4),
+            Flexible(child: Text(label, style: TextStyle(fontSize: 13, color: selected ? p.brandText : p.ink))),
+          ]),
+        ),
+      ),
     );
   }
 }
@@ -390,7 +439,7 @@ class _Dropdown extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
         onTap: onTap,
         child: Container(
-          height: 34,
+          constraints: const BoxConstraints(minHeight: 44),
           padding: const EdgeInsets.only(left: 10, right: 6),
           decoration: BoxDecoration(
             color: on ? p.brandSoft : p.surface,

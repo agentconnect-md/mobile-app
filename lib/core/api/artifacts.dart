@@ -263,7 +263,7 @@ class ArtifactRevisionSummary {
   }
 }
 
-/// The Edit with agent button for the caller on the latest revision (D29); `lib/core/artifacts/edit.dart` turns it into a button.
+/// The Open session or Fork verdict for the caller on the latest revision (D49).
 class ArtifactEdit {
   const ArtifactEdit({this.action = 'none', this.reason, this.agentId, this.sessionId, this.conversationId});
   final String action;
@@ -286,8 +286,7 @@ class ArtifactEdit {
   }
 }
 
-/// What the caller may do (artifacts.md §6.3); only some routes send it. The last four come with the sharing model
-/// (agentconnect#4752) and are null from a CP before it.
+/// What the caller may do (artifacts.md §6.3); only some routes send it.
 class ArtifactPermissions {
   const ArtifactPermissions({
     this.rename = false,
@@ -298,6 +297,7 @@ class ArtifactPermissions {
     this.transferOwnership,
     this.delete,
     this.moderateLinks,
+    this.restore,
   });
   final bool rename, changeAudience, sharePublic, revokeShares;
 
@@ -308,6 +308,9 @@ class ArtifactPermissions {
 
   /// Turn links off and reset them.
   final bool? moderateLinks;
+
+  /// Restore an earlier revision (D46). Older servers omit this permission.
+  final bool? restore;
 
   static ArtifactPermissions? fromJson(dynamic j) {
     if (j is! Map) return null;
@@ -322,6 +325,7 @@ class ArtifactPermissions {
       transferOwnership: opt('transferOwnership'),
       delete: opt('delete'),
       moderateLinks: opt('moderateLinks'),
+      restore: opt('restore'),
     );
   }
 }
@@ -424,8 +428,8 @@ class Artifact {
       sharing: sharing ?? old.sharing,
       folder: sharing != null ? folder : old.folder,
       revisions: revisions ?? old.revisions,
-      latest: latest ?? old.latest,
-      listedKind: listedKind ?? old.listedKind,
+      latest: latest ?? (latestRevision == old.latestRevision ? old.latest : null),
+      listedKind: listedKind ?? (latestRevision == old.latestRevision ? old.listedKind : null),
       sharedAny: row ? sharedAny : old.sharedAny,
       sharedPublic: row ? sharedPublic : old.sharedPublic,
       json: json,
@@ -469,6 +473,20 @@ class Artifact {
       sharedPublic: asMap(m['shared'])['public'] == true,
       json: m,
     );
+  }
+}
+
+/// The artifact with its kept revisions and the revision number created by this restore.
+class ArtifactRestore {
+  const ArtifactRestore({required this.artifact, required this.restoredRevision});
+  final Artifact artifact;
+  final int restoredRevision;
+
+  static ArtifactRestore? fromJson(dynamic json) {
+    final artifact = Artifact.fromJson(json);
+    final number = asMap(json)['restoredRevision'];
+    if (artifact == null || number is! int || number <= 0 || number > artifact.latestRevision) return null;
+    return ArtifactRestore(artifact: artifact, restoredRevision: number);
   }
 }
 

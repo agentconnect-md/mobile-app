@@ -27,7 +27,7 @@ final _owner = ArtifactRevisionCache.ownerOf(apiBase: _base, orgId: 'org', userI
 /// Every route fails as it does without a connection.
 class _OfflineApi extends FakeArtifactApi {
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     paths.add(path);
     throw NetworkException();
   }

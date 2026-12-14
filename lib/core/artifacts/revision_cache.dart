@@ -185,7 +185,19 @@ class ArtifactRevisionCache {
     final entries = await _load();
     final e = _entry(entries, owner, id, number);
     await _dir(e).create(recursive: true);
-    final bytes = utf8.encode(jsonEncode({'artifact': artifact, 'revision': revision}));
+    // An inherited linkPath contains a folder's bearer token. Offline labels only need the tier and scope.
+    final sharing = asMap(artifact['sharing']);
+    final general = asMap(sharing['generalAccess']);
+    final saved = general['linkPath'] == null
+        ? artifact
+        : {
+            ...artifact,
+            'sharing': {
+              ...sharing,
+              'generalAccess': {...general}..remove('linkPath'),
+            },
+          };
+    final bytes = utf8.encode(jsonEncode({'artifact': saved, 'revision': revision}));
     await _metaOf(e).writeAsBytes(bytes, flush: true);
     e.metaBytes = bytes.length;
     await _evict(entries, keep: e.key);

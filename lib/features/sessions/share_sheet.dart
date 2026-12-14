@@ -52,9 +52,8 @@ class _ShareSheetState extends State<_ShareSheet> {
   Uri? _link;
   SessionAccess? _access;
 
-  /// The organization's members, to name the people a private session is shared with; null until read or when
-  /// they can't be.
-  List<Member>? _members;
+  final _members = <String, Member>{};
+  final _serviceAccounts = <String, Member>{};
   bool _loading = true;
   bool _busy = false;
   String? _error;
@@ -82,11 +81,30 @@ class _ShareSheetState extends State<_ShareSheet> {
     });
     // Only a session shared with members needs their names; an older server sends no list.
     if (access?.sharedWithMembers ?? false) {
-      try {
-        final members = await app.client.members(org);
-        if (mounted) setState(() => _members = members);
-      } catch (_) {}
+      await Future.wait([
+        _readMembers(app.client.members(org), _members),
+        _readMembers(app.client.serviceAccountMembers(org), _serviceAccounts),
+      ]);
     }
+  }
+
+  // Show each directory as soon as it arrives, even if the other is slow or unavailable.
+  Future<void> _readMembers(Future<List<Member>> request, Map<String, Member> directory) async {
+    final List<Member> members;
+    try {
+      members = await request;
+    } catch (_) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      for (final m in members) {
+        final name = m.name?.trim() ?? '';
+        final email = m.email?.trim() ?? '';
+        if (m.userId.isEmpty || (name.isEmpty && email.isEmpty)) continue;
+        directory[m.userId] = Member(userId: m.userId, name: name, email: email);
+      }
+    });
   }
 
   Future<void> _pick(String visibility) async {
@@ -252,10 +270,11 @@ class _ShareSheetState extends State<_ShareSheet> {
     }
     final me = AppScope.read(context).current?.userId;
     final mine = a.canChange || (me != null && me == a.ownerUserId);
-    final privateBody = !a.sharedWithMembers
+    final shared = {...?a.sharedWith}..remove(a.ownerUserId);
+    final privateBody = shared.isEmpty
         ? l.visibilityPrivateBody
         : mine
-            ? l.visibilityPrivateSharedOwnerBody(a.sharedWith!.length)
+            ? l.visibilityPrivateSharedOwnerBody(shared.length)
             : l.visibilityPrivateSharedBody;
     final choices = [
       ('org', AppIcons.public, l.visibilityEveryone, l.visibilityEveryoneBody),
@@ -275,29 +294,30 @@ class _ShareSheetState extends State<_ShareSheet> {
               onTap: a.canChange && !_busy ? () => _pick(value) : null,
             ),
           ),
-      if (effective == 'private' && a.sharedWithMembers) ..._people(context, a, me),
+      if (effective == 'private' && shared.isNotEmpty) ..._people(context, a.ownerUserId, shared, me),
     ];
   }
 
   /// The owner and the members a private session is shared with, as far as the member list names them.
-  List<Widget> _people(BuildContext context, SessionAccess a, String? me) {
+  List<Widget> _people(BuildContext context, String? ownerId, Set<String> shared, String? me) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
-    final members = {for (final m in _members ?? const <Member>[]) m.userId: m};
     Widget? row(String userId, {bool owner = false}) {
-      final m = members[userId];
+      final account = _serviceAccounts[userId];
+      final m = account ?? _members[userId];
       final name = m?.label;
       if (name == null || name.isEmpty) return null;
       return _Person(
         name: userId == me ? l.sessionShareYou(name) : name,
+        serviceAccount: account != null,
         email: m!.email != name ? m.email : null,
         trailing: owner ? l.sessionShareOwner : null,
       );
     }
 
     final rows = [
-      if (a.ownerUserId != null) ?row(a.ownerUserId!, owner: true),
-      for (final id in a.sharedWith!) ?row(id),
+      if (ownerId != null) ?row(ownerId, owner: true),
+      for (final id in shared) ?row(id),
     ];
     if (rows.isEmpty) return const [];
     return [
@@ -314,8 +334,9 @@ class _ShareSheetState extends State<_ShareSheet> {
 
 /// One person who can see a private session: their name, email and, for the owner, a word saying so.
 class _Person extends StatelessWidget {
-  const _Person({required this.name, this.email, this.trailing});
+  const _Person({required this.name, required this.serviceAccount, this.email, this.trailing});
   final String name;
+  final bool serviceAccount;
   final String? email;
   final String? trailing;
 
@@ -332,7 +353,8 @@ class _Person extends StatelessWidget {
               width: 32,
               height: 32,
               decoration: BoxDecoration(color: p.sunken, shape: BoxShape.circle),
-              child: Icon(AppIcons.personOutline, size: 17, color: p.secondary),
+              child: Icon(serviceAccount ? AppIcons.smartToyOutlined : AppIcons.personOutline,
+                  size: 17, color: p.secondary),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -344,6 +366,9 @@ class _Person extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                  if (serviceAccount)
+                    Text(AppLocalizations.of(context).sessionShareServiceAccount,
+                        style: TextStyle(fontSize: 12, color: p.secondary)),
                   if (email != null && email!.isNotEmpty)
                     Text(email!,
                         maxLines: 1,

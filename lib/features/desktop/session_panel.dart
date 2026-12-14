@@ -4,9 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
-import '../../core/api/artifacts.dart';
 import '../../core/api/models.dart';
-import '../../core/artifacts/auto_open.dart';
 import '../../core/api/workspace.dart';
 import '../../core/auth/app_state.dart';
 import '../../l10n/app_localizations.dart';
@@ -124,30 +122,17 @@ class SessionPanel extends ChangeNotifier {
   GlobalKey<NavigatorState> get artifactsKey => _artifactsKey;
   GlobalKey<NavigatorState> _artifactsKey = GlobalKey<NavigatorState>();
 
-  /// Which card opens by itself when it arrives (D23).
-  final ArtifactAutoOpen autoOpen = ArtifactAutoOpen();
-
-  /// The artifact the panel's viewer shows, if any.
-  String? get showingArtifact => _showingArtifact;
-  String? _showingArtifact;
-  int _viewerGen = 0;
-
-  /// An artifact's viewer in the Artifacts tab, over its list (the web console's dock viewer). [reveal] false
-  /// switches the tab without showing a hidden panel (a composer is being typed in).
-  void showArtifact({required String artifactId, int? revision, String? title, required AppState app, bool reveal = true}) {
+  /// Opens an artifact the person chose in the Artifacts tab, over its list.
+  void showArtifact({required String artifactId, int? revision, String? title, required AppState app}) {
     _tab = PanelTab.artifacts;
     visited.add(PanelTab.artifacts);
-    if (reveal) _show();
-    _showingArtifact = artifactId;
+    _show();
     notifyListeners();
     final sessionId = _workspace?.ref.sessionId;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       final nav = _artifactsKey.currentState;
       if (nav == null) return;
-      // A pop completes after this frame: the generation tells a replaced viewer from one the person closed.
-      final gen = ++_viewerGen;
       nav.popUntil((r) => r.isFirst);
-      _showingArtifact = artifactId;
       final route = MaterialPageRoute<void>(
         builder: (context) => AppScope(
           state: app,
@@ -170,21 +155,8 @@ class SessionPanel extends ChangeNotifier {
           ),
         ),
       );
-      nav.push(route).then((_) {
-        if (gen != _viewerGen) return;
-        // Closed by the person: it doesn't open by itself again during this visit.
-        autoOpen.closed(artifactId, revision ?? 0);
-        if (_showingArtifact == artifactId) _showingArtifact = null;
-      });
+      nav.push(route);
     });
-  }
-
-  /// The transcript's artifact cards (D23, the Mac only): the newest card that arrived after the first page opens
-  /// in the Artifacts tab, unless the person closed it; while a composer holds a draft a hidden panel stays hidden.
-  void cardsArrived(String sessionId, List<ArtifactMarker> cards, {required bool composing, required AppState app}) {
-    final m = autoOpen.arrived(sessionId, cards, showing: _showingArtifact);
-    if (m == null || !_artifacts || _workspace == null) return;
-    showArtifact(artifactId: m.artifactId, revision: m.revision, title: m.title, app: app, reveal: !composing);
   }
 
   /// The Tasks tab's navigator: a thread or a task opens on it.
@@ -208,9 +180,6 @@ class SessionPanel extends ChangeNotifier {
     _gitChanges = 0;
     _tasksKey = GlobalKey<NavigatorState>();
     _artifactsKey = GlobalKey<NavigatorState>();
-    _showingArtifact = null;
-    _viewerGen++;
-    autoOpen.reset();
     notifyListeners();
   }
 

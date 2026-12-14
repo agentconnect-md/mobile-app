@@ -1,12 +1,17 @@
 import 'dart:async';
 
 import 'package:agentconnect/core/api/artifacts.dart';
+import 'package:agentconnect/core/api/models.dart';
 import 'package:agentconnect/core/artifacts/cache.dart';
+import 'package:agentconnect/core/org_data.dart';
 import 'package:agentconnect/features/artifacts/artifact_manage.dart';
 import 'package:agentconnect/features/artifacts/artifacts_page.dart';
 import 'package:agentconnect/features/desktop/desktop_nav.dart';
 import 'package:agentconnect/features/desktop/desktop_shell.dart';
 import 'package:agentconnect/features/home/home_screen.dart';
+import 'package:agentconnect/features/home_shell.dart';
+import 'package:agentconnect/features/infra/infra_screen.dart';
+import 'package:agentconnect/ui/tab_bar.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,13 +47,13 @@ class _PageApi extends FakeArtifactApi {
     rowJson('a-3', 'Logo', kind: 'image', permissions: _none),
     rowJson('a-4', 'Ops runbook', kind: 'code'),
   ];
-  final calls = <({String method, String path, Map<String, String?>? query, Object? body})>[];
+  final calls = <({String method, String path, Map<String, Object?>? query, Object? body})>[];
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {Map<String, Object?>? query, Object? body}) async {
     calls.add((method: method, path: path, query: query, body: body));
     if (path == '/orgs/org/artifacts' && method == 'GET') {
-      final limit = int.parse(query?['limit'] ?? '25');
+      final limit = int.parse(query?['limit'] as String? ?? '25');
       return {'artifacts': rows.take(limit).toList(), 'nextCursor': null};
     }
     final m = RegExp(r'^/orgs/org/artifacts/([^/]+)$').firstMatch(path);
@@ -276,6 +281,72 @@ void main() {
       await tester.pumpAndSettle();
       expect(api.calls.any((c) => c.method == 'DELETE' && c.path.endsWith('/a-4')), isTrue);
       expect(find.text('Ops runbook'), findsNothing);
+    });
+  });
+
+  group('Mobile shell', () {
+    Future<_PageApi> showShell(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(375, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final api = _PageApi();
+      final data = OrgData(api, 'org', null)
+        ..agents = []
+        ..machines = []
+        ..myChats = []
+        ..recent = []
+        ..homePage = const ConversationPage(conversations: []);
+      addTearDown(data.dispose);
+      await tester.pumpWidget(wrapArtifactApp(_App(api)..orgData = data, const HomeShell()));
+      await tester.pumpAndSettle();
+      return api;
+    }
+
+    final tabs = find.byType(AppTabBar);
+    Finder tab(String label) => find.descendant(of: tabs, matching: find.text(label));
+
+    for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+      testWidgets('${platform.name}: Artifacts is fourth and Infra returns to Home', (tester) async {
+        debugDefaultTargetPlatformOverride = platform;
+        try {
+          await showShell(tester);
+          final positions = ['Home', 'Agents', 'Sessions', 'Artifacts'].map((label) => tester.getCenter(tab(label)).dx);
+          expect(positions, orderedEquals(positions.toList()..sort()));
+          expect(tab('Infra'), findsNothing);
+          expect(tester.widget<AppTabBar>(tabs).index, 0);
+
+          await tester.tap(tab('Artifacts'));
+          await tester.pumpAndSettle();
+          expect(tester.widget<AppTabBar>(tabs).index, 3);
+          expect(tester.widget<ArtifactsPage>(find.byType(ArtifactsPage)).root, isTrue);
+          expect(find.text('Ops runbook'), findsOneWidget);
+          expect(find.byType(BackButton), findsNothing);
+
+          await tester.tap(tab('Home'));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('Details'));
+          await tester.tap(find.text('Details'));
+          await tester.pumpAndSettle();
+          expect(find.byType(InfraScreen), findsOneWidget);
+          expect(tabs, findsNothing);
+          await tester.tap(find.byType(BackButton));
+          await tester.pumpAndSettle();
+          expect(find.byType(InfraScreen), findsNothing);
+          expect(find.byType(HomeScreen), findsOneWidget);
+          expect(tester.widget<AppTabBar>(tabs).index, 0);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      });
+    }
+
+    testWidgets('the Artifacts tab reports when a deployment does not offer artifacts', (tester) async {
+      ArtifactsAvailability.debugSet('https://example.test/v1', false);
+      final api = await showShell(tester);
+      await tester.tap(tab('Artifacts'));
+      await tester.pumpAndSettle();
+      expect(find.text('Artifacts are not enabled'), findsOneWidget);
+      expect(api.calls.any((call) => call.path == '/orgs/org/artifacts'), isFalse);
     });
   });
 

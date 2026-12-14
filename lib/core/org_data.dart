@@ -12,7 +12,7 @@ import 'streaming/live_updates.dart';
 /// most recent conversations. Refreshed on every live event (debounced) and on
 /// every (re)connect of the stream.
 class OrgData extends ChangeNotifier {
-  OrgData(this.client, this.orgId, this.live, {this.userId, this.reads}) {
+  OrgData(this.client, this.orgId, this.live, {this.userId, this.reads, this._homeScope = RecentScope.mine}) {
     _sub = live?.events.listen((e) {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 800), () => refresh(silent: true));
@@ -33,10 +33,11 @@ class OrgData extends ChangeNotifier {
 
   List<Agent>? agents;
   List<Machine>? machines;
+
+  /// All kinds, including tasks and dreams, for running state and the Mac menu.
   List<Conversation>? recent;
 
-  /// Home's "My chats": web chats the member started, newest first (the
-  /// console's filter, `platform=webchat` + `triggeredBy`); null until read.
+  /// Web chats the member started. Only these count for alerts and badges.
   List<Conversation>? myChats;
   Object? myChatsError;
 
@@ -51,12 +52,29 @@ class OrgData extends ChangeNotifier {
   /// Newest session activity per agent id, from the newest 200 sessions (the
   /// agents API has no such field). Agents missing here had none recently.
   Map<String, DateTime> lastSessionAt = const {};
-  /// [recent] hides conversations whose access could not be checked, and why.
-  bool degraded = false;
-  List<SessionAccessIssue> accessIssues = const [];
   Object? agentsError;
   Object? machinesError;
-  Object? recentError;
+
+  /// Home has its own page and read watermark. Only fetch the chosen scope.
+  RecentScope _homeScope;
+  int _homeGen = 0;
+  int _homeAsOf = 0;
+  ConversationPage? homePage;
+  Object? homeError;
+
+  bool get homeMine => _homeScope == RecentScope.mine && (userId?.isNotEmpty ?? false);
+
+  bool homeUnread(Conversation c) =>
+      reads?.conversationUnread(c, _homeAsOf) ?? c.sessions.any((s) => s.unread);
+
+  void setHomeScope(RecentScope scope) {
+    if (_homeScope == scope) return;
+    _homeScope = scope;
+    homePage = null;
+    homeError = null;
+    _notify();
+    _home();
+  }
 
   /// Machines can't be read with this sign-in (403): Infra shows a note.
   bool machinesForbidden = false;
@@ -98,7 +116,7 @@ class OrgData extends ChangeNotifier {
       (machines ?? const []).where((m) => !m.cloud && m.state == AgentHealth.offline).toList();
 
   Future<void> refresh({bool silent = false}) async {
-    await Future.wait([_agents(), _machines(), _recent(), _myChats(), _lastSessions(), refreshSchedules()]);
+    await Future.wait([_agents(), _machines(), _recent(), _myChats(), _home(), _lastSessions(), refreshSchedules()]);
   }
 
   Schedule? schedule(String id) {
@@ -180,30 +198,48 @@ class OrgData extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> _recent() async {
+  Future<void> _home() async {
+    final gen = ++_homeGen;
     final asOf = reads?.tick ?? 0;
+    final mine = homeMine;
     try {
-      final page = await client.conversations(orgId, limit: 30, filters: const SessionFilters(showTasks: true));
-      recent = page.conversations;
-      recentAsOf = asOf;
-      degraded = page.degraded;
-      accessIssues = page.accessIssues;
-      recentError = null;
+      final page = await client.conversations(
+        orgId,
+        limit: mine ? 50 : 30,
+        filters: mine ? SessionFilters.myChats(userId!) : const SessionFilters(),
+      );
+      if (_disposed || gen != _homeGen) return;
+      homePage = page;
+      _homeAsOf = asOf;
+      homeError = null;
       _listed(page.conversations, asOf);
     } catch (e) {
-      recentError = e;
+      if (_disposed || gen != _homeGen) return;
+      homeError = e;
     }
     _notify();
   }
 
-  /// The member's own web chats, as many as the console's Home reads (50):
-  /// unread rows float to the top within them, and they hold the unread count.
+  Future<void> _recent() async {
+    final asOf = reads?.tick ?? 0;
+    try {
+      final page = await client.conversations(orgId, limit: 30, filters: SessionFilters.all);
+      recent = page.conversations;
+      recentAsOf = asOf;
+      _listed(page.conversations, asOf);
+    } catch (_) {
+      // Keep the previous activity snapshot.
+    }
+    _notify();
+  }
+
+  /// The most recent 50 owned chats, as in background polling.
   Future<void> _myChats() async {
     final user = userId;
     if (user == null || user.isEmpty) return;
     final asOf = reads?.tick ?? 0;
     try {
-      final page = await client.conversations(orgId, limit: 50, filters: SessionFilters.myChats(user));
+      final page = await client.conversations(orgId, limit: 50, filters: SessionFilters.ownChats(user));
       myChats = page.conversations;
       _mine = {for (final c in page.conversations) c.key: c};
       myChatsAsOf = asOf;
@@ -222,7 +258,7 @@ class OrgData extends ChangeNotifier {
 
   /// The sessions of the web chat [conversationId] in the lists held here.
   Set<String> sessionsOfWebchat(String conversationId) => {
-        for (final c in [...?myChats, ...?recent])
+        for (final c in [...?myChats, ...?recent, ...?homePage?.conversations])
           for (final s in c.sessions)
             if (s.isWebchat && s.channelId == conversationId) s.sessionId,
       };

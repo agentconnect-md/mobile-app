@@ -684,7 +684,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       send: (ids) => client.markSessionsRead(a.orgId, ids),
       events: _live!.events,
     )..front = isMacOS ? Native.windowFront.value : _inFront;
-    final org = orgData = OrgData(client, a.orgId, _live, userId: a.userId, reads: reads);
+    final org = orgData = OrgData(client, a.orgId, _live, userId: a.userId, reads: reads, homeScope: recentScope);
     reads.resolve = org.sessionsOfWebchat;
     reads.addListener(_pushReading);
     org.refresh();
@@ -700,6 +700,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setRecentScope(RecentScope scope) async {
     if (scope == recentScope) return;
     recentScope = scope;
+    orgData?.setHomeScope(scope);
     notifyListeners();
     await store.setRecentScope(scope.name);
   }

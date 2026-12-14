@@ -163,6 +163,13 @@ All with existing endpoints / frames:
   (no task cards then). `openedForMessageId` matches a transcript message's `postId`, so the card goes under it.
   A task thread is the task's own session: its messages via `/sessions/{taskSessionId}/messages`, replies via
   that session's continuation token.
+- **Published Web coordinator results** (agentconnect#4825, #4843, #4848) carry the same `taskReply` in an
+  agent post and in a saved text row's JSON `body`. The required fields are `taskId` (internal task key),
+  `messageId` (result identity within the session) and `inReplyTo` (request). Only the optional `sessionId`
+  identifies a task session. Live posts need a known task in the current coordinator. Saved results can
+  stand alone with their optional `title`. A `sessionMessage` report stays internal. A published `threadPost`
+  belongs on the main timeline, with thread counts supplied by the daemon. Post `at` is epoch milliseconds,
+  while history uses `eventTimeUs` in microseconds or the row's `ts`.
 - **Follow-ups and reminders in that list** (agentconnect#4588, #4590, #4622): a row with `kind: 'follow-up'`
   carries `followUp {id?, status waiting|checking|paused|done|stopped, nextCheck, once?: do|remind,
   gettingToKnow?, recentChecks[{at, …}], …}` and `parent {sessionId, …}`. One-off reminders (`once: 'remind'`)
@@ -173,6 +180,14 @@ All with existing endpoints / frames:
   `{parentSessionId: parent.sessionId}` to `/orgs/{org}/agents/{agentId}/assistant/follow-ups/{followUp.id}/stop`.
   The server returns `{result: stopped|not_running}` and requires permission to continue the parent conversation.
   A follow-up outside that conversation returns 404. Rows without `kind` read as before.
+- **Coordinator actions** (agentconnect#4843, #4848, #4850, #4851): in a Web coordinator session, a user root's
+  `handedTo` names an existing thread. Its task summary supplies the handoff card. For creation, a trusted
+  `sendMessage` tool row names its source via `delegateTask` and `messageId: "msg-<postId>"`; an accepted relay
+  `ack.postId` matches the optimistically shown user message. The card shows a start during `in_progress` or
+  `running`. A `completed` tool requires `rawOutput.ok: true` and a non-empty `taskId` (directly or in MCP
+  result content). That key does not address a session. Existing readable thread or task metadata supplies the
+  link. The legacy socket supplies call status, so the app reads bounded `/sessions/{id}/tool-body` slices for
+  eligible calls. When the detail is unavailable, a confirmed task summary can still supply the card.
 - **Run settings**: the web chat socket takes `{type:'set_model', model}`, `{type:'set_effort', effort}`,
   `{type:'set_permission_mode', permissionMode}` (also `set_fast`), as the console does; the daemon confirms with
   `output.status {model, effort, permissionMode, models[], efforts[], permissionModes[]}`. Earlier builds parsed
@@ -239,9 +254,17 @@ From `packages/control-plane/src/http/routes/crons.ts` and the console's `lib/ap
   name}]}]`); the channel id is shown when that fails.
 - Created / modified by are user ids. The app says "You" for its own; it has no member list to name anyone else.
 
-## My chats and read state (2026-12-02; from agentconnect PRs #4449 and #4451, not yet run live from the app)
-- **My chats** is no new endpoint: `GET /orgs/{org}/sessions?platform=webchat&triggeredBy=<userId>&tasks=exclude`
-  (both existing list filters), as the console's Home asks it. `userId` is `GET /me`'s, kept with the account.
+## Session kinds, My chats and read state (agentconnect #4449, #4451, #4780 and #4781)
+- `GET /orgs/{org}/sessions` and `/sessions/facets` take the same repeated keys, for example
+  `kind=conversation&kind=task`. The server applies them to rows, totals and facets. Sessions starts with
+  `kind=conversation`. Selecting all three types omits `kind`, as do the activity feed, flat and key lookups.
+- Both Home scopes use `kind=conversation`. **My chats** adds `platform=webchat&mine=true` for web chats started
+  by the member or shared with them by name. Organization visibility alone does not qualify. The current
+  Control Plane gives `mine` precedence over the accompanying `triggeredBy=<userId>` from the account.
+- Older servers ignore the new keys. They honor `triggeredBy` (own chats only) and `tasks=exclude` and
+  `dreams=exclude` for each unselected type. They cannot exclude ordinary conversations, so selections without
+  Conversations may include those rows in the list, total and facets. The client keeps server pagination intact.
+- Badges and notifications still use the member's own web chats (`triggeredBy` without `mine`).
 - **`unread`** on session rows (flat and grouped `GET /sessions`): `true` on a webchat session whose `lastActivityAt`
   is after the caller's watermark; absent otherwise. A coordinator also counts its tasks' activity
   (`taskParentSessionId`), though its own `lastActivityAt` does not move. A session the member never opened has
@@ -311,8 +334,8 @@ no new server route.
   `PUT …/me/push-devices/…` not answering `delivery: on` (`off`, an older server, no answer yet). Accounts that
   answered `on` are not checked. Decided in the app (launch, resume, a registration answer, the switch, sign-in
   and sign-out) and again at the start of every check, from what is stored.
-- **Requests per check and account** (all GETs): My chats as Home reads it
-  (`/orgs/{org}/sessions?platform=webchat&triggeredBy=<userId>&tasks=exclude&limit=50`, the rows' `unread`), the
+- **Requests per check and account** (all GETs): the member's own chats
+  (`/orgs/{org}/sessions?platform=webchat&triggeredBy=<userId>&kind=conversation&tasks=exclude&dreams=exclude&limit=50`, the rows' `unread`), the
   pending approval requests as the Approvals screen reads them (`/sessions?view=flat&activityState=awaiting_permission`
   then each agent's or web chat's `permission-requests`), and `/orgs/{org}/me/attention` for the count. A server
   without push answers `/me/attention` with zeros, so the lists decide what is news and the badge is the larger
@@ -352,8 +375,10 @@ no new server route.
 ## Artifact share links (2026-12-04; from agentconnect `artifacts.ts`, `artifact-shares.ts` and `dto/index.ts`, not yet run live)
 - Org routes (`mcp:write` for every write; a view-only grant gets 403 "read-only"): `GET /orgs/{org}/artifacts/{id}/shares`
   → `{shares: [...]}` (live and off links, then live legacy ones; `token`/`linkPath`/`link` only for a caller who can
-  view the artifact, never for a legacy link). `POST …/shares` `{revision?, audience: public|org}` → the link plus
+  view the artifact, never for a legacy link). `POST …/shares` `{audience: public|org}` → the link plus
   `turnedOn` (201 when this request turned it on, 200 when it was live already with the audience it keeps).
+  D45 (agentconnect#4783) makes this latest only. Sending `revision` returns 410 `ARTIFACT_REVISION_LINKS_REMOVED`.
+  Old revision tokens return 410 `ARTIFACT_SHARE_REVOKED`. The optional file read revision still pins the manifest.
   `PATCH …/shares/{shareId}` `{audience}` (owner or organization owner), `POST …/shares/{shareId}/reset` (409
   `ARTIFACT_SHARE_LEGACY` for a legacy link), `DELETE …/shares/{shareId}` (204). Refusals: 403
   `ARTIFACT_SHARE_FORBIDDEN`, 404 when the caller can't view (or manage) the artifact, 409
@@ -418,11 +443,14 @@ no new server route.
 
 ## Artifact sharing model (2026-12-08; agentconnect#4747 phases 1–2: #4752, #4756, #4757; live on test from rc.97)
 - `getArtifact` and list rows carry `role` (`owner|editor|viewer`) and `sharing: {owner: person|null, generalAccess:
-  {tier: restricted|conversation|organization|link, role: viewer|editor, listed}, editorsCanShare, conversation:
-  {provider, scopeId}|null, entries: [{key, role, principal}]}`; a principal is `identity` (`user:<id>` or
+  {tier: restricted|conversation|organization|link, role: viewer|editor, listed, inherited?, sourceFolderId?, linkPath?}, editorsCanShare, conversation:
+  {provider, scopeId, displayName?}|null, entries: [{key, role, principal}]}`; a principal is `identity` (`user:<id>` or
   `<platform>:<workspace>:<uid>`, with `person`), `organization`, `conversation {provider, scopeId}` or `agentEditors
   {agentId, agentName}`. `permissions` adds `share`, `transferOwnership`, `setEditorsCanShare`, `delete`,
-  `moderateLinks`. No channel name is sent for the conversation.
+  `moderateLinks`. Only a nonempty `conversation.displayName` authorizes showing a channel name.
+- Only identities may be added. Existing agent editors can change role. The server rejects organization and
+  conversation principals with `general-access-only`. Confirmed open-channel defaults are decided by the server
+  (D55, Organization Viewer). Clients never infer a public link from a channel.
 - 2026-12-09 (owner decision): "Editors can change permissions and share" is gone. Only the owner (and organization
   owners) change People with access and general access; an Editor's `permissions.share` is false. The CP keeps sending
   `editorsCanShare` (always false) so older builds don't break; the app reads neither it nor `setEditorsCanShare`, and
@@ -432,7 +460,7 @@ no new server route.
   builds; the app doesn't read it. `PUT /general-access` still takes `listed`, defaults it to **false** when left out
   (`SetArtifactGeneralAccessBody`) and keeps it on `organization` only, so the app always sends `listed: true`.
 - Writes under `/orgs/{org}/artifacts/{id}`: `PUT /access {principal, role}` (400 `ARTIFACT_ACCESS_PRINCIPAL_INVALID`
-  with `details.reason`: owner, not-a-member, identity-shape, unknown-conversation, agent-editors-fixed), `DELETE
+  with `details.reason`: owner, not-a-member, identity-shape, general-access-only, agent-editors-fixed), `DELETE
   /access?key=`, `PUT /general-access {tier, role, listed}` (link turns the public `latest` link on at its old address,
   leaving it turns it off; 409 `ARTIFACT_NO_CONVERSATION`), `POST /transfer
   {userId}` (409 `ARTIFACT_TRANSFER_TARGET_INVALID` or `ARTIFACT_CHANGED`; 403 `ARTIFACT_TRANSFER_FORBIDDEN`). Each
@@ -447,13 +475,14 @@ no new server route.
   createdAt, updatedAt, permissions}`; `sharing` is shaped as an artifact's, `path` the folders above it the caller can
   view, top first (stopping below the first one they can't). 404 when the caller has no role on it, 409
   `ARTIFACTS_NOT_ENABLED`.
-- An artifact's `sharing` covers only the artifact. What its folders give it (rule 9) is not in the read: the console
-  reads the folder and each folder of its `path`, nearest first, and works it out (`inheritedFrom`, `shareRows`,
-  `lowersInherited`, `generalAccessHeldByFolder` in `lib/artifact-share.ts`); the app does the same
-  (`lib/core/api/artifact_folders.dart`). A folder's owner counts as an Editor (rule 10). Any failed folder read leaves
-  nothing inherited, so the panel reads as it does outside a folder.
-- Lowering an artifact's own entry or general access below what a folder gives changes no one's access (an item can
-  grant more than its folder, never less). The panel, like the console, doesn't send it and says "This access comes from <folder>. Change it on the folder."
+- D53 (agentconnect 623c9bca) returns the effective tier and role. An explicit override can be Restricted.
+  Only a server that omits `inherited` uses the old additive tier fallback. The app still reads visible folders for
+  named grants, keeping the highest role per principal and counting each folder owner as Editor. A lower inherited
+  role must be set on the granting folder.
+- For `tier=link` and `inherited=true`, both sharing actions require the server's
+  `/share/folders/<token>?artifact=<id>` on the trusted console origin. Standalone public links use the live
+  public latest entry from `/shares`. All other tiers use the member page without a revision.
+  New offline metadata omits `generalAccess.linkPath` because it carries a folder token.
 
 ## Session shared with members (2026-12-09; from agentconnect `sessions.ts` and the console's `SessionShareDialog.tsx` at c76736f, not yet run live)
 - `GET /orgs/{org}/sessions/{id}` adds `sharedWith: string[]` (members beside the owner, never the owner; kept while
@@ -464,5 +493,7 @@ no new server route.
   clears a list (adding and removing people stays in the console).
 - The share sheet: a private session with a list reads "only you and the members you shared it with" (owner) or "its
   owner and the members it's shared with" (anyone else), and names them under People with access from
-  `GET /orgs/{org}/members` (rows it can't name are left out). "Make private" says the listed members keep access.
+  `GET /orgs/{org}/members` (people) and `GET /orgs/{org}/members/service-accounts` (service accounts, available to
+  any member as of agentconnect `623c9bca`). Each lookup works independently. Unresolved rows are left out.
+  "Make private" says the listed members keep access.
   A `schedule` session is a read-only line; `everyone` reads as Everyone, as the console's `shownSessionVisibility`.

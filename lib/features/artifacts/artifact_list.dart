@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/api/api_client.dart';
@@ -36,17 +38,28 @@ class _SessionArtifactsState extends State<SessionArtifacts> {
   bool _loadingMore = false;
   bool _notEnabled = false;
   Object? _error;
+  int _generation = 0;
+  late final StreamSubscription<ArtifactChange> _changes;
 
   @override
   void initState() {
     super.initState();
+    _changes = ArtifactCache.changes.where((c) => c.revisionChanged).listen((_) => unawaited(_load()));
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
+  @override
+  void dispose() {
+    _changes.cancel();
+    super.dispose();
+  }
+
   Future<void> _load({bool more = false}) async {
+    if (!mounted) return;
     final app = AppScope.read(context);
     final org = app.current?.orgId;
     if (org == null) return;
+    final gen = more ? _generation : ++_generation;
     setState(() {
       if (more) {
         _loadingMore = true;
@@ -56,7 +69,7 @@ class _SessionArtifactsState extends State<SessionArtifacts> {
     });
     try {
       final page = await app.client.sessionArtifacts(org, widget.sessionId, cursor: more ? _cursor : null);
-      if (!mounted) return;
+      if (!mounted || gen != _generation) return;
       final cache = ArtifactCache.of(app.client, org, widget.sessionId);
       for (final a in page.artifacts) {
         cache.put(a);
@@ -67,13 +80,13 @@ class _SessionArtifactsState extends State<SessionArtifacts> {
         _cursor = page.nextCursor;
       });
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _generation) return;
       if (e.code == artifactsNotEnabled) ArtifactsAvailability.sawNotEnabled(app.client.apiBase);
       setState(() => e.code == artifactsNotEnabled ? _notEnabled = true : _error = more ? null : e);
     } catch (e) {
-      if (mounted && !more) setState(() => _error = e);
+      if (mounted && gen == _generation && !more) setState(() => _error = e);
     } finally {
-      if (mounted) {
+      if (mounted && gen == _generation) {
         setState(() {
           _loading = false;
           _loadingMore = false;

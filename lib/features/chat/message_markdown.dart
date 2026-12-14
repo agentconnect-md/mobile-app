@@ -118,7 +118,7 @@ class _MessageMarkdownState extends State<MessageMarkdown> implements MarkdownBu
       return;
     }
     // A console artifact link opens the viewer when its organization is signed in here.
-    if (context.getInheritedWidgetOfExactType<AppScope>() != null && openIfArtifactLink(context, uri)) return;
+    if (context.getInheritedWidgetOfExactType<AppScope>() != null && openIfArtifactLink(context, uri, raw: href)) return;
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {

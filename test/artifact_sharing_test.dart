@@ -16,6 +16,10 @@ Map<String, Object?> sharingFields({
   String tier = 'restricted',
   String tierRole = 'viewer',
   bool listed = false,
+  bool? inherited,
+  String? sourceFolderId,
+  String? linkPath,
+  String? displayName,
   bool editorsCanShare = false,
   bool conversation = false,
   List<Map<String, Object?>> entries = const [],
@@ -28,9 +32,12 @@ Map<String, Object?> sharingFields({
       'viewerIsOwner': role == 'owner',
       'sharing': {
         'owner': {'userId': 'u-1', 'displayName': 'Dana', 'email': 'dana@example.test', 'platform': null},
-        'generalAccess': {'tier': tier, 'role': tierRole, 'listed': listed},
+        'generalAccess': {
+          'tier': tier, 'role': tierRole, 'listed': listed,
+          'inherited': ?inherited, 'sourceFolderId': ?sourceFolderId, 'linkPath': ?linkPath,
+        },
         'editorsCanShare': editorsCanShare,
-        'conversation': conversation ? {'provider': 'slack', 'scopeId': 'scope-1'} : null,
+        'conversation': conversation ? {'provider': 'slack', 'scopeId': 'scope-1', 'displayName': ?displayName} : null,
         'entries': entries,
       },
       'permissions': {
@@ -73,7 +80,7 @@ class _Api extends ApiClient {
   Object? answer;
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     calls.add([method, path, query, body]);
     return answer;
   }
@@ -146,12 +153,16 @@ void main() {
       expect(chat.tiers, GeneralAccessTier.values);
     });
 
-    test('narrowing, and who loses access', () {
-      expect(narrowsAccess(GeneralAccessTier.link, GeneralAccessTier.organization), isTrue);
-      expect(narrowsAccess(GeneralAccessTier.restricted, GeneralAccessTier.link), isFalse);
-      expect(accessLoss(GeneralAccessTier.organization, GeneralAccessTier.conversation), AccessLoss.organizationToConversation);
-      expect(accessLoss(GeneralAccessTier.link, GeneralAccessTier.restricted), AccessLoss.linkToRestricted);
-      expect(accessLoss(GeneralAccessTier.restricted, GeneralAccessTier.organization), isNull);
+    test('effective access distinguishes an override from an older server and keeps metadata off writes', () {
+      final legacy = ArtifactSharing.fromJson(sharingFields()['sharing'])!;
+      expect(legacy.generalAccess.inherited, isNull);
+      expect(ArtifactSharing.fromJson(sharingFields(inherited: false)['sharing'])!.generalAccess.inherited, isFalse);
+      final sharing = ArtifactSharing.fromJson(sharingFields(
+          tier: 'conversation', conversation: true, displayName: 'team', sourceFolderId: 'f', inherited: true)['sharing'])!;
+      expect(sharing.conversation!.displayName, 'team');
+      expect(sharing.generalAccess.sourceFolderId, 'f');
+      expect(sharing.generalAccess.copyWith(role: ArtifactGrantRole.editor).toJson(),
+          {'tier': 'conversation', 'role': 'editor', 'listed': true});
     });
 
     test('a general access write always sends listed: true, whatever the CP said', () {
@@ -202,10 +213,28 @@ void main() {
         ArtifactShare.fromJson(shareJson('r2', kind: 'revision', revision: 2, audience: 'public'))!,
         ArtifactShare.fromJson(shareJson('lt', audience: 'public'))!,
       ];
-      expect(copyLinkAddress(GeneralAccessTier.organization, null, console, origin), console);
-      expect(copyLinkAddress(GeneralAccessTier.link, null, console, origin), isNull);
-      expect(copyLinkAddress(GeneralAccessTier.link, shares, console, origin).toString(), 'https://console.example.test/share/tok-lt');
-      expect(copyLinkAddress(GeneralAccessTier.link, [shares.first], console, origin), isNull);
+      const link = GeneralAccess(tier: GeneralAccessTier.link);
+      const org = GeneralAccess(tier: GeneralAccessTier.organization);
+      expect(copyLinkAddress(org, null, console, origin, artifactId: id), console);
+      expect(copyLinkAddress(link, null, console, origin, artifactId: id), isNull);
+      expect(copyLinkAddress(link, shares, console, origin, artifactId: id).toString(), 'https://console.example.test/share/tok-lt');
+      expect(copyLinkAddress(link, [shares.first], console, origin, artifactId: id), isNull);
+    });
+
+    test('inherited links must target this item on the trusted origin, even if a standalone link is live', () {
+      final origin = Uri.parse('https://console.example.test:8443');
+      Uri? copy(String? path, Uri? base) => copyLinkAddress(
+          GeneralAccess(tier: GeneralAccessTier.link, inherited: true, linkPath: path),
+          [ArtifactShare.fromJson(shareJson('lt', audience: 'public'))!], null, base, artifactId: id);
+      const path = '/share/folders/T_ok-1?artifact=$id&extra=1';
+      expect(copy(path, origin).toString(), '$origin$path');
+      expect(copy(path, null), isNull);
+      expect(copy(path, Uri.parse('http://console.example.test')), isNull);
+      for (final bad in [null, '', '//evil.example$path', 'https://evil.example$path',
+        '/share/tok?artifact=$id', '/share/folders/token', '/share/folders/token?artifact=other',
+        '/share/folders/a%2Fb?artifact=$id', '$path#fragment', '$path&artifact=other']) {
+        expect(copy(bad, origin), isNull);
+      }
     });
 
     test('links apart: fixed-revision ones and an old members latest link, not the public latest', () {
@@ -217,8 +246,7 @@ void main() {
         ArtifactShare.fromJson(shareJson('old', kind: 'revision', revision: 1, legacy: true))!,
       ];
       final apart = linksApart(shares);
-      expect(apart.fixed.map((s) => s.id), ['lo', 'r2']);
-      expect(apart.legacy.map((s) => s.id), ['old']);
+      expect(apart.map((s) => s.id), ['lo', 'r2', 'old']);
     });
   });
 
@@ -230,14 +258,14 @@ void main() {
       await api.removeArtifactAccess('o', id, 'identity:user:u-2');
       await api.setArtifactGeneralAccess('o', id, const GeneralAccess(tier: GeneralAccessTier.organization));
       await api.transferArtifactOwnership('o', id, 'u-2');
-      await api.setArtifactAccess('o', id, const ConversationPrincipal(provider: 'slack', scopeId: 'sc'), ArtifactGrantRole.viewer);
+      await api.setArtifactAccess('o', id, const IdentityPrincipal('slack:T1:U9'), ArtifactGrantRole.viewer);
       final base = '/orgs/o/artifacts/$id';
       expect(api.calls, [
         ['PUT', '$base/access', null, {'principal': {'kind': 'identity', 'identity': 'user:u-2'}, 'role': 'editor'}],
         ['DELETE', '$base/access', {'key': 'identity:user:u-2'}, null],
         ['PUT', '$base/general-access', null, {'tier': 'organization', 'role': 'viewer', 'listed': true}],
         ['POST', '$base/transfer', null, {'userId': 'u-2'}],
-        ['PUT', '$base/access', null, {'principal': {'kind': 'conversation', 'provider': 'slack', 'scopeId': 'sc'}, 'role': 'viewer'}],
+        ['PUT', '$base/access', null, {'principal': {'kind': 'identity', 'identity': 'slack:T1:U9'}, 'role': 'viewer'}],
       ]);
     });
 

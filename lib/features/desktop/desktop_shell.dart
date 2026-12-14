@@ -53,7 +53,7 @@ class _DesktopShellState extends State<DesktopShell> {
     DesktopNav.current = nav;
     nav.addListener(_onNav);
     _links = Native.links.listen(_onLink);
-    Native.initialLink(where: (l) => !isQrLink(l)).then((l) {
+    Native.initialLink(where: (l) => !isQrLink(l) && !isFolderShareAddress(l)).then((l) {
       if (l != null) _onLink(l);
     });
     _opens = Native.opens.listen(_onOpen);
@@ -99,7 +99,7 @@ class _DesktopShellState extends State<DesktopShell> {
 
   /// A console link (a session, an artifact, a share link), or (debug builds) a `…://debug?…` command.
   void _onLink(String raw) {
-    if (!mounted) return;
+    if (!mounted || isFolderShareAddress(raw)) return;
     final app = AppScope.read(context);
     if (kDebugMode && _debugCommand(raw, app)) return;
     final link = parseConsoleLink(raw, app.currentEnv);

@@ -337,6 +337,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
               : null,
           focusSeq: widget.focusSeq,
           anyThread: taskSession != null,
+          hideTaskPosts: widget.session.isWebchat && widget.session.coordinator,
           attachPolicy: _slack
               ? _replyDetail?.continuationAttachments
               : taskSession == null ? null : AttachPolicy.imagesAndFiles,
@@ -352,7 +353,9 @@ class _ThreadScreenState extends State<ThreadScreen> {
                   ..._items.where((i) => i.postId == widget.rootId),
                   ..._items.where((i) => i.postId != widget.rootId),
                 ]
-              : _items),
+              : widget.session.isWebchat && widget.session.coordinator
+                  ? _items.where((i) => i.taskReply == null).toList()
+                  : _items),
           headerSliver: _older == null
               ? null
               : Center(

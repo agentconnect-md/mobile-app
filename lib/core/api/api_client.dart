@@ -73,6 +73,9 @@ Future<T> retryingTransient<T>(Future<T> Function() call,
   }
 }
 
+/// A string, a repeated key (`Iterable<String>`), or null per parameter.
+typedef ApiQuery = Map<String, Object?>;
+
 /// Thin HTTP client. It never logs URLs, headers or bodies.
 class ApiClient {
   ApiClient(this.apiBase, this.tokens, {this.onUnauthorized}) : anonymous = false {
@@ -98,11 +101,19 @@ class ApiClient {
   final void Function()? onUnauthorized;
   final HttpClient _http = HttpClient();
 
-  Uri uri(String path, [Map<String, String?>? query]) {
+  Uri uri(String path, [ApiQuery? query]) {
     final base = Uri.parse(apiBase);
-    final q = <String, String>{};
+    final q = <String, Object>{};
     query?.forEach((k, v) {
-      if (v != null && v.isNotEmpty) q[k] = v;
+      if (v == null || v == '') return;
+      if (v is String) {
+        q[k] = v;
+      } else if (v is Iterable<String>) {
+        final values = v.where((s) => s.isNotEmpty).toList();
+        if (values.isNotEmpty) q[k] = values;
+      } else {
+        throw ArgumentError('Expected a string or strings for query parameter $k');
+      }
     });
     final basePath = base.path.endsWith('/')
         ? base.path.substring(0, base.path.length - 1)
@@ -135,7 +146,7 @@ class ApiClient {
   Future<dynamic> request(
     String method,
     String path, {
-    Map<String, String?>? query,
+    ApiQuery? query,
     Object? body,
   }) async {
     final bytes = await _send(method, path, query: query, body: body);
@@ -148,13 +159,13 @@ class ApiClient {
   }
 
   /// A raw response body (file downloads); errors as [request].
-  Future<Uint8List> requestBytes(String path, {Map<String, String?>? query}) =>
+  Future<Uint8List> requestBytes(String path, {ApiQuery? query}) =>
       _send('GET', path, query: query, accept: '*/*', timeout: const Duration(seconds: 90));
 
   Future<Uint8List> _send(
     String method,
     String path, {
-    Map<String, String?>? query,
+    ApiQuery? query,
     Object? body,
     String accept = 'application/json',
     Duration timeout = const Duration(seconds: 30),
@@ -268,6 +279,13 @@ class ApiClient {
   /// The organization's members, to name a person who took over a Computer.
   Future<List<Member>> members(String org) async =>
       asList(await request('GET', '/orgs/$org/members')).map(Member.fromJson).whereType<Member>().toList();
+
+  /// Any member can read these for a shared audience. Managing service accounts is owner-only.
+  Future<List<Member>> serviceAccountMembers(String org) async =>
+      asList(await request('GET', '/orgs/$org/members/service-accounts'))
+          .map(Member.fromJson)
+          .whereType<Member>()
+          .toList();
 
   /// The org's scheduled runs this sign-in can see (`GET /crons`).
   Future<List<Schedule>> schedules(String org) async =>
@@ -807,6 +825,17 @@ class ApiClient {
     return r;
   }
 
+  /// Publishes a kept older revision as the new latest. A retry sends the same base and key.
+  Future<ArtifactRestore> restoreArtifactRevision(String org, String artifactId, int revision,
+      {required int baseRevision, required String idempotencyKey}) async {
+    final restored = ArtifactRestore.fromJson(await request(
+      'POST', '${_artifact(org, artifactId)}/revisions/$revision/restore',
+      body: {'baseRevision': baseRevision, 'idempotencyKey': idempotencyKey},
+    ));
+    if (restored == null || restored.artifact.id != artifactId) throw BadResponseException();
+    return restored;
+  }
+
   /// A short-lived signed GET for one manifest path of a revision. The URL is a credential of its own: it is never
   /// logged or shown.
   Future<ArtifactFileUrl> artifactFileUrl(String org, String artifactId, int revision, String path) async {
@@ -863,7 +892,7 @@ class ApiClient {
     return a;
   }
 
-  /// Adds a person or group to People with access with [role], or changes their role (`setArtifactAccess`). 400
+  /// Adds an identity or changes an identity or existing agent editors entry to [role] (`setArtifactAccess`). 400
   /// `ARTIFACT_ACCESS_PRINCIPAL_INVALID` with `details.reason`, 403 `ARTIFACT_SHARE_FORBIDDEN`.
   Future<Artifact?> setArtifactAccess(String org, String artifactId, ArtifactPrincipal principal, ArtifactGrantRole role) async =>
       _sharingAnswer(await request('PUT', '${_artifact(org, artifactId)}/access',
@@ -894,25 +923,25 @@ class ApiClient {
 
   String _shares(String org, String artifactId) => '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}/shares';
 
-  /// An artifact's links: its `latest` link and each revision's, live or off, then the live legacy ones. 404 when the
-  /// caller can neither view nor manage the artifact.
+  /// The latest link and any older links the server still lists. 404 when the caller can neither view nor
+  /// manage the artifact.
   Future<List<ArtifactShare>> artifactShares(String org, String artifactId) async =>
       asList(asMap(await request('GET', _shares(org, artifactId)))['shares'])
           .map(ArtifactShare.fromJson)
           .whereType<ArtifactShare>()
           .toList();
 
-  /// Turns on, or gets, the `latest` link (no [revision]) or a revision's own; a live link keeps its audience.
+  /// Turns on, or gets, the latest link. A live link keeps its audience.
   /// 403 `ARTIFACT_SHARE_FORBIDDEN`, 409 `ARTIFACT_REVISION_NOT_READY`.
   ///
   /// The server gives the same link every time, so a request lost on the way (a dropped connection, a gateway's
   /// 502/503/504) is sent once more. A link that answer finds on with the audience asked for counts as turned on
   /// here: the lost request may well have been the one that did it.
   Future<CreatedArtifactShare> createArtifactShare(String org, String artifactId,
-      {int? revision, required String audience}) async {
+      {required String audience}) async {
     var resent = false;
     final m = asMap(await retryingTransient(
-        () => request('POST', _shares(org, artifactId), body: {'revision': ?revision, 'audience': audience}),
+        () => request('POST', _shares(org, artifactId), body: {'audience': audience}),
         onRetry: () => resent = true));
     final s = ArtifactShare.fromJson(m);
     if (s == null) throw BadResponseException();

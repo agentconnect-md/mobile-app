@@ -42,7 +42,7 @@ void main() {
       icons: tester.widgetList<Icon>(find.descendant(of: bar, matching: find.byType(Icon)))
           .map((i) => tester.getRect(find.byWidget(i)))
           .toList(),
-      labels: [for (final t in ['Home', 'Agents', 'Sessions', 'Infra']) tester.getRect(find.text(t))],
+      labels: [for (final t in ['Home', 'Agents', 'Sessions', 'Artifacts']) tester.getRect(find.text(t))],
     );
   }
 

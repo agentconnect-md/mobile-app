@@ -335,6 +335,9 @@ class Native {
     }
   }
 
+  /// Android: sends a web URL to a browser so the console's App Links cannot recapture it.
+  static Future<void> openInBrowser(Uri uri) => _try<void>('openInBrowser', uri.toString());
+
   /// Draws the menu bar item from [snapshot] (see `menuBarSnapshot`).
   static Future<void> setStatusItem(Map<String, Object?> snapshot) => _try<void>('statusItem', snapshot);
 

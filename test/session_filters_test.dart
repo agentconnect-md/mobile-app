@@ -6,7 +6,9 @@ import 'package:agentconnect/features/files/agent_workspace_screen.dart';
 import 'package:agentconnect/features/sessions/session_filters.dart';
 import 'package:agentconnect/l10n/app_localizations.dart';
 import 'package:agentconnect/ui/theme.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // Anonymized fixture shaped like GET /orgs/{org}/sessions/facets.
@@ -82,18 +84,51 @@ void main() {
       .toList();
 
   test('filters map to the console query parameters', () {
-    expect(const SessionFilters().query, {'tasks': 'exclude'});
+    const defaults = {'kind': ['conversation'], 'tasks': 'exclude', 'dreams': 'exclude'};
+    expect(const SessionFilters().query, defaults);
     expect(const SessionFilters().active, isFalse);
     expect(
       const SessionFilters(agent: 'a1', integration: 'slack', channel: 'C1', trigger: 'u-2').query,
-      {'tasks': 'exclude', 'agentId': 'a1', 'integration': 'slack', 'channel': 'C1', 'triggeredBy': 'u-2'},
+      {...defaults, 'agentId': 'a1', 'integration': 'slack', 'channel': 'C1', 'triggeredBy': 'u-2'},
     );
     // Web chat channels collapse to one value, sent as a platform filter.
-    expect(const SessionFilters(channel: 'webchat').query, {'tasks': 'exclude', 'platform': 'webchat'});
+    expect(const SessionFilters(channel: 'webchat').query, {...defaults, 'platform': 'webchat'});
     // GitHub triggers are per repository.
-    expect(const SessionFilters(trigger: 'github-repo:42').query, {'tasks': 'exclude', 'githubRepoId': '42'});
-    expect(const SessionFilters(trigger: 'github-repo:x').query, {'tasks': 'exclude', 'triggeredBy': 'github-repo:x'});
+    expect(const SessionFilters(trigger: 'github-repo:42').query, {...defaults, 'githubRepoId': '42'});
+    expect(const SessionFilters(trigger: 'github-repo:x').query, {...defaults, 'triggeredBy': 'github-repo:x'});
     expect(const SessionFilters().with_(SessionFacet.channel, 'C1'), const SessionFilters(channel: 'C1'));
+  });
+
+  test('all seven selections have stable repeated keys and only exclude unselected legacy kinds', () {
+    final client = ApiClient('https://api.example.test/v1/', _NoTokens());
+    const defaults = SessionFilters();
+    expect(defaults.toggle(SessionKind.conversation), same(defaults));
+    final both = defaults.toggle(SessionKind.task);
+    final all = both.toggle(SessionKind.dream);
+    expect(all, SessionFilters.all);
+    expect(all.hashCode, SessionFilters.all.hashCode);
+    expect(all.query, isEmpty);
+    final cases = {
+      defaults: ['conversation'],
+      both: ['conversation', 'task'],
+      both.toggle(SessionKind.conversation): ['task'],
+      defaults.toggle(SessionKind.dream): ['conversation', 'dream'],
+      defaults.toggle(SessionKind.dream).toggle(SessionKind.conversation): ['dream'],
+      all.toggle(SessionKind.conversation): ['task', 'dream'],
+    };
+    expect(cases, hasLength(6));
+    for (final MapEntry(key: filters, value: kinds) in cases.entries) {
+      final uri = client.uri('/sessions', {
+        ...filters.query, 'cursor': 'a&b +%', 'unused': '', 'missing': null,
+      });
+      expect(uri.path, '/v1/sessions');
+      expect(uri.queryParametersAll, {
+        'kind': kinds,
+        if (!kinds.contains('task')) 'tasks': ['exclude'],
+        if (!kinds.contains('dream')) 'dreams': ['exclude'],
+        'cursor': ['a&b +%'],
+      });
+    }
   });
 
   test('facets decode and tolerate missing fields', () {
@@ -198,15 +233,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(ctl.filters, const SessionFilters(channel: 'C1'));
     expect(find.text('Filter by channel'), findsNothing);
-    await tester.tap(find.text('Show tasks'));
+    await tester.tap(find.text('Tasks'));
     await tester.pumpAndSettle();
-    expect(ctl.filters.showTasks, isTrue);
-    expect(ctl.filters.query, {'channel': 'C1'});
+    expect(ctl.filters.query, {'kind': ['conversation', 'task'], 'channel': 'C1', 'dreams': 'exclude'});
+    await tester.tap(find.text('Conversations'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tasks'));
+    await tester.pumpAndSettle();
+    expect(ctl.filters.kinds, {SessionKind.task});
+    await tester.tap(find.text('Dreams'));
+    await tester.pumpAndSettle();
+    expect(ctl.filters.kinds, {SessionKind.task, SessionKind.dream});
     // The dropdown now shows the pick; "Clear all" drops it.
     expect(find.text('#deploys'), findsOneWidget);
     await tester.tap(find.text('Clear all'));
     await tester.pumpAndSettle();
     expect(ctl.filters.active, isFalse);
+    expect(ctl.filters.kinds, {SessionKind.conversation});
 
     await tester.tap(find.text('Trigger'));
     await tester.pumpAndSettle();
@@ -214,6 +257,58 @@ void main() {
       expect(find.text(h), findsOneWidget);
     }
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('type choices and count wrap at phone and desktop widths with large text', (tester) async {
+    await tester.runAsync(() async {
+      final geist = FontLoader(sansFamily)..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'));
+      await geist.load();
+      for (final (family, path) in [
+        (monoFamily, 'assets/fonts/GeistMono-Regular.ttf'),
+        ('packages/cupertino_icons/CupertinoIcons', 'packages/cupertino_icons/assets/CupertinoIcons.ttf'),
+        ('MaterialIcons', 'fonts/MaterialIcons-Regular.otf'),
+      ]) {
+        await (FontLoader(family)..addFont(rootBundle.load(path))).load();
+      }
+    });
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final ctl = _FixtureFilters()..set(SessionFilters.all)..setTotal(123456);
+    try {
+      for (final (platform, size, brightness, scale) in [
+        (TargetPlatform.iOS, const Size(375, 667), Brightness.light, 1.0),
+        (TargetPlatform.iOS, const Size(375, 900), Brightness.dark, 3.1),
+        (TargetPlatform.android, const Size(375, 667), Brightness.dark, 1.0),
+        (TargetPlatform.macOS, const Size(760, 520), Brightness.dark, 1.0),
+        (TargetPlatform.macOS, const Size(1280, 800), Brightness.light, 1.0),
+      ]) {
+        debugDefaultTargetPlatformOverride = platform;
+        tester.view.physicalSize = size;
+        await tester.pumpWidget(MaterialApp(
+          key: ValueKey(size),
+          theme: buildTheme(brightness),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: MediaQuery(
+              data: MediaQueryData(size: size, textScaler: TextScaler.linear(scale)),
+              child: ListView(padding: const EdgeInsets.all(16), children: [
+                SessionFilterBar(ctl: ctl, who: const FilterContext()),
+              ]),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        for (final label in ['Agent', 'Integration', 'Channel', 'Trigger', 'Conversations', 'Tasks', 'Dreams', 'Clear all']) {
+          final tap = find.ancestor(of: find.text(label), matching: find.byType(InkWell));
+          expect(tester.getSize(tap).height, greaterThanOrEqualTo(44));
+          expect(tester.getSize(tap).width, greaterThanOrEqualTo(44));
+        }
+      }
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   test('worktrees are read page by page until the last one', () async {

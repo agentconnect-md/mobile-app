@@ -58,8 +58,9 @@ class _ArtifactsEnabledState extends State<ArtifactsEnabled> {
 /// The Artifacts page (artifacts.md §11.5, `mobile-artifacts.md` §5.1, §5.2): every artifact the account can view,
 /// most recently updated first, filtered by mine / the organization's, type and publicly shared. A row shows its
 /// title, type, agent, update time, size and whether it is shared; its actions are Open, Share, Rename, Change who
-/// can see it and Delete, as the CP's `permissions` allow and with write access. A phone opens it from Home's
-/// Recent artifacts; the Mac from its sidebar, with the viewer beside the list ([onOpen]), its row marked.
+/// can see it and Delete, as the CP's `permissions` allow and with write access. Phones have an Artifacts tab
+/// and a link from Home's Recent artifacts. The Mac opens it from its sidebar with the viewer beside the list
+/// ([onOpen]) and its row marked.
 class ArtifactsPage extends StatefulWidget {
   const ArtifactsPage({super.key, this.onOpen, this.onDeleted, this.root = false});
 
@@ -67,7 +68,7 @@ class ArtifactsPage extends StatefulWidget {
   final void Function(Artifact a)? onOpen;
   final void Function(String artifactId)? onDeleted;
 
-  /// A destination's first screen (the Mac's sidebar), not a pushed page.
+  /// A destination's first screen in the bottom bar or sidebar.
   final bool root;
 
   @override
@@ -101,13 +102,15 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
   }
 
   void _changed(ArtifactChange c) {
+    if (!mounted) return;
+    if (c.revisionChanged) unawaited(_load());
     final i = _rows.indexWhere((r) => r.id == c.artifactId);
-    if (i < 0 || !mounted) return;
+    if (i < 0) return;
     final a = c.artifact;
     setState(() {
       if (a == null) {
         _rows.removeAt(i);
-      } else {
+      } else if (a.latestRevision >= _rows[i].latestRevision) {
         _rows[i] = a.keeping(_rows[i]);
       }
     });
@@ -127,6 +130,15 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
       }
     });
     try {
+      // Other entry points already check availability before opening the page.
+      if (widget.root && !isMacOS) {
+        final enabled = await ArtifactsAvailability.of(app.client);
+        if (!mounted || gen != _generation) return;
+        if (!enabled) {
+          setState(() => _notEnabled = true);
+          return;
+        }
+      }
       final page = await app.client.artifacts(org, filters: _filters, cursor: more ? _cursor : null);
       if (!mounted || gen != _generation) return;
       final cache = ArtifactCache.of(app.client, org, null);
@@ -134,6 +146,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
         cache.put(a);
       }
       setState(() {
+        _notEnabled = false;
         if (!more) _rows.clear();
         _rows.addAll(page.artifacts);
         _cursor = page.nextCursor;
@@ -455,7 +468,7 @@ class _RecentArtifactsState extends State<RecentArtifacts> {
       final a = c.artifact;
       setState(() => _rows = [
             for (final (j, r) in rows.indexed)
-              if (j != i) r else if (a != null) a.keeping(r),
+              if (j != i) r else if (a != null) a.latestRevision >= r.latestRevision ? a.keeping(r) : r,
           ]);
     }
     unawaited(_load());

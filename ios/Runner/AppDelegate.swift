@@ -69,6 +69,7 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
   private var channel: FlutterMethodChannel?
   /// A console link the app was launched with, until Dart asks for it.
   private var initialLink: String?
+  private var linksReady = false
   /// A notification tapped before Dart was listening, until it asks for it.
   private var initialOpen: [String: Any]?
   private var dartReady = false
@@ -126,6 +127,7 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
       // `xcrun simctl launch <udid> <bundle> -acDebugTab 2`; only read by debug builds.
       result(UserDefaults.standard.object(forKey: "acDebugTab") as? String)
     case "initialLink":
+      linksReady = true
       result(initialLink)
       initialLink = nil
     case "debugOpen":
@@ -292,7 +294,7 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
   }
 
   /// A console session page (`https://<console>/<org>/sessions/<id>…`), an artifact page
-  /// (`/<org>/artifacts/<id>`), a share link (`/share/<token>`) or a QR sign-in link
+  /// (`/<org>/artifacts/<id>`), an artifact or folder share, or a QR sign-in link
   /// (`/mobile/link#…`) opened as a universal link, from either console in the app's
   /// Associated Domains. Other console pages (the sign-in callback among them) are left alone.
   private static func consoleLink(_ activity: NSUserActivity) -> String? {
@@ -305,7 +307,9 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
     let segs = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
     let page = segs.count == 3 && (segs[1] == "sessions" || segs[1] == "artifacts")
     let share = segs.count == 2 && segs[0] == "share"
-    return page || share ? url.absoluteString : nil
+    let folderShare = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+      .percentEncodedPath.hasPrefix("/share/folders/") ?? false
+    return page || share || folderShare ? url.absoluteString : nil
   }
 
   func scene(
@@ -324,7 +328,11 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate
 
   func scene(_ scene: UIScene, continue userActivity: NSUserActivity) -> Bool {
     guard let link = Self.consoleLink(userActivity) else { return false }
-    channel?.invokeMethod("link", arguments: link)
+    if linksReady {
+      channel?.invokeMethod("link", arguments: link)
+    } else {
+      initialLink = link
+    }
     return true
   }
 

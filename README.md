@@ -8,9 +8,11 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
 - **Home**: org header (the organization's name opens the organization switcher; approvals badge, light/dark toggle, avatar → Settings), greeting, "Needs your approval"
   (first waiting request, "+N more waiting in Approvals"), "Ask <agent> anything…" box with agent picker
   (opens a new web chat with the message), Agents online / Running now / Daemons up, Recent sessions,
-  offline daemons card. Recent sessions has a **My chats | All** switch, as the console's Home: My chats (the
+  offline daemons card. On phones, **Infra → Details** opens Infra and Back returns to Home. Recent sessions has
+  a **My chats | All** switch, as the console's Home: My chats (the
   default) are the web chats the signed-in member started (`GET /sessions` with `platform=webchat` and
-  `triggeredBy=<member>`, tasks left out, the newest 50); All is the organization's recent conversations. The
+  `mine=true`) plus those shared with them by name, up to the newest 50 across both.
+  All shows the newest 30 visible conversations. Both leave out tasks and memory dreams. The
   choice is kept on the device (`shared_preferences`). Either way unread conversations come first within what was
   loaded, with a dot (see **Read and unread**). Phones also show **Recent artifacts** (the three last updated, and
   All for the Artifacts page) where the deployment offers artifacts and there are any; the Mac has Artifacts in its
@@ -27,8 +29,10 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   failed with its reason, expired, already decided, not confirmed) until **Dismiss**.
 - **Agents**: list (status dot, model · daemon, new-chat button) → detail (description, Chat with,
   Status / Model / Runtime / Daemon, Channels, Recent sessions). Configuration stays in the desktop console.
-- **Sessions**: All / Running / Web chat, last reply preview, new chat. Unread conversations carry a dot (the
-  list keeps its order); the Sessions tab shows how many of the member's own web chats are unread.
+- **Sessions**: filter by agent, integration, channel, trigger and type. Type starts with Conversations.
+  Choose any combination of Conversations, Tasks and Dreams. Clear all restores the default.
+  The list shows the last reply and offers a new chat action. Unread conversations carry a dot and
+  keep their place. The Sessions tab counts unread web chats the member started.
 - **Read and unread** (synced with the web console; `lib/core/read_state.dart`): session rows carry the
   Control Plane's `unread` for the signed-in member, a web chat with activity (its own, or for a coordinator a task
   it owns) after they last had it open on any device. The app marks a conversation read with
@@ -78,9 +82,11 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   screen with the app in front. `lib/core/last_read_store.dart` keeps only session id and seq (`shared_preferences`,
   the 300 most recently read sessions, cleared when the last account signs out); never message content.
 - **Threads** (coordinator web chats on daemons with `webchat-threads-v1`): the timeline is read with `view=roots`, so
-  thread replies stay off it; each root gets its thread's footer (holding task and state, repliers, reply count, last
-  reply), a message handed to a task shows "Replied to a thread: …", and rows the agent wrote in a thread become one
-  "In thread: …" line. A footer, or long press → Reply in thread, opens the thread full screen (older pages on demand,
+  thread replies stay off it. The coordinator shows **Start a task** or **Started a new task** under the message
+  that started the task. **Sent to task** confirms a handoff to a known task, with its title, state and thread
+  link when readable. The user's prompt stays in the user message. Ordinary replies keep their existing footer
+  and thread link, and rows the agent wrote in a thread become one "In thread: …" line.
+  A footer, or long press → Reply in thread, opens the thread full screen (older pages on demand,
   refreshed on live activity). A task-held thread writes through the task's continuation with `thread` (run settings
   and the task's approvals there too); an unowned thread writes to the coordinator on the conversation's chat. Older
   daemons (409 `DAEMON_FEATURE_MISSING`) keep the flat view and task cards. On a relay with
@@ -266,7 +272,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   `lib/core/api/artifacts.dart`, `lib/core/artifacts/`, `lib/features/artifacts/`.
 - **Saved revisions and offline** (`mobile-artifacts.md` phase 4; `lib/core/artifacts/revision_cache.dart`): a revision
   a member opens keeps its `GET /artifacts/{id}` and revision reads, and the files read whole (text, Markdown, SVG
-  and CSV up to 8 MiB, images and PDFs up to 32 MiB, which then open from the saved file), in
+  and CSV up to 8 MiB, mobile DOCX up to 8 MiB, and images and PDFs up to 32 MiB), in
   `<cache directory>/artifacts`, keyed by account, artifact, revision and path, checked against the manifest's sha256
   before use. Share-link views are never saved. Least recently used revisions go past 200 MB; Settings → Artifacts →
   Saved artifacts shows the size with Clear. The folder is out of backups (iOS: file protection
@@ -274,37 +280,18 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   read fails for want of a connection, the viewer shows the saved revision (the asked one, else the newest saved)
   under "Offline — showing a saved copy." with Try again. Markdown, images, SVG, code, CSV, PDF and mobile DOCX
   open from saved files. Pages and Office files that use the artifact web view need a connection.
-- **Share panel** (artifacts.md §6.4, §8.3; agentconnect#4747 phase 4): on a CP with the sharing model (`getArtifact`
-  sends `sharing`), Share opens the panel the console's Share dialog has (#4756), a bottom sheet on a phone and a
-  dialog on the Mac: Add people or groups (a search over the organization's members from `GET /members`, the
-  organization, the conversation it was made in, or a typed `platform:workspace:user` that takes effect once linked,
-  with Viewer or Editor), People with access (the owner, or organization owners when it has none; each entry's role
-  opens Viewer / Editor / Transfer ownership / Remove, the last two confirmed), General access (Restricted, Anyone in
-  the <platform> conversation where there is one, Everyone in <org>, Anyone with the link; the last three with a
-  role), Copy link (the console address, or the public `/share/` address under Anyone with the link) with the system
-  share sheet, and the fixed-revision links listed apart (copy, members / anyone, reset, turn off; a link to the shown
-  revision can be made; open when an older revision shows). Narrowing general access confirms who loses access; Anyone
-  with the link shows both notices first. Without `permissions.share`, or with a view-only sign-in, it is read-only
-  ("Only the owner can change who has access."), and it is offered to anyone who can view the artifact. Only the owner
-  (and organization owners) change who has access; an Editor sees it read-only, and there is no "Editors can change
-  permissions and share" switch (removed 2026-12-09; `sharing.editorsCanShare` is not read). Nor is there a "Listed on
-  the Artifacts page" switch (removed the same day): whoever has access finds it under Artifacts, and every general
-  access write sends `listed: true`. A write the CP answers with 204 (the person can no longer view it) closes the
-  panel and the viewer. The private / organization switch is gone on that model; against an older CP the sheet below
-  and the switch stay. The CP names no channel for the conversation tier, only its platform. Code:
-  `lib/core/api/artifact_sharing.dart`, `lib/features/artifacts/artifact_share_panel.dart`.
-- **Sharing artifacts** (`mobile-artifacts.md` §5.1, phase 2; artifacts.md §6.3, §8.3): the viewer's More and a card's
-  long press offer **Share** with write access (a view-only sign-in gets none, and More says why with the app's
-  view-only notice). The share sheet gives the artifact's latest revision link while the newest revision shows, else
-  the shown revision's own link, and offers the other one. With no link on (or one turned off), it picks who can
-  open it (everyone in the organization, or anyone with the link) and Share turns it on; choosing anyone shows the
-  two warnings first (downloaded copies can't be recalled; a latest link shows every later revision as soon as it
-  is published). A live link shows its address with Copy and the system share sheet, who can open it (a switch to
-  anyone asks with both warnings), who turned it on, Reset link and Turn off (each confirmed), then the other open
-  links and the older links (turn off only). Anyone is disabled with the reason, and the audience is locked, unless
-  the artifact's owner or an organization owner is asking: the CP's `permissions` decide when it sends them, else
-  `viewerIsOwner` or the organization role (`GET /orgs`), as the console does. The member who last turned a link on
-  may turn it off; a legacy link has no reset. Code: `lib/core/api/artifact_shares.dart`,
+- **Share panel** (artifacts.md §6.4, D42–45, D50, D53–55). When the server sends `sharing`, the viewer and panel
+  show the effective General access. The owner can override a folder's setting, even with Restricted. Named grants
+  and folder owners still apply. The conversation label uses a channel name only when the server supplies one.
+  Add people accepts organization members and chat identities (`platform:workspace:user`). Existing agent editors
+  can change roles or be removed. Organization and conversation are General access choices. Going public,
+  transferring ownership and removing yourself ask for confirmation. Other changes apply immediately.
+  Editing requires write access and `permissions.share`. Losing access closes the panel and viewer.
+- **Sharing artifacts**. Copy link and the system share sheet always open the latest revision, even from history.
+  Anyone with the link uses the current public link or the granting folder's link to this item. Other tiers use
+  the signed-in console page. An unavailable public address disables both actions. Older servers without
+  `sharing` keep their latest-link sheet and audience controls. Previously issued fixed links can still be
+  turned off on servers that list them. See `lib/features/artifacts/artifact_share_panel.dart` and
   `lib/features/artifacts/artifact_share_sheet.dart`.
 - **Share links** (`https://<console>/share/<token>`, tapped in a message or Markdown or opened as a universal link /
   App Link) open the **share viewer** when the link's console is one the app knows (an account's, or a server the
@@ -317,9 +304,12 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   signed through `/artifact-shares/file` (pinned to the revision read; a latest link that moved on reads the link
   again). Pages and Office files that use the web view share its bridge, whose `sign` answers only that revision's
   manifest paths. Code: `lib/core/artifacts/share_open.dart`, `lib/features/artifacts/shared_artifact_viewer.dart`.
+  Public folder links (`/share/folders/<token>`) from a known HTTPS console open in the browser, including links to
+  a child artifact (`?artifact=<id>`) or a nested folder (`?folder=<id>`).
 - **Artifacts page** (`mobile-artifacts.md` §5.1, §5.2; artifacts.md §11.5; `GET /artifacts`): every artifact the
-  account can view, most recently updated first, from Home's Recent artifacts and a session's All artifacts on a
-  phone, or the Mac's sidebar (the list on the left, the viewer on the right). Filters: Organization | Mine, a type
+  account can view, most recently updated first. On phones, open it from the Artifacts tab, Home's Recent artifacts
+  or a session's All artifacts. On the Mac, open it from the sidebar (the list on the left, the viewer on the right).
+  Filters: Organization | Mine, a type
   (All types, Page, Document, …) and Publicly shared, each read from the CP. A row shows the title, type, agent,
   update time, size, "Fork of <title>" for a fork and, in words, whether it has a public link or is shared with
   members. A rename, audience change or delete made in a viewer reaches the rows (`ArtifactCache.changed`). Its actions (the ⋯
@@ -407,7 +397,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   as `events` with each push registration and gate the app's own notices and Android's background checks the same
   way; an agent going offline and the badge are not affected. The `approvalAlerts` preference of earlier builds is removed on launch. One set of
   rules (`AttentionWatcher`, `lib/core/desktop/attention.dart`, tested in `test/attention_test.dart`): one of the
-  member's own web chats (My chats) **turns unread** while it is not open in front (the agent replied or finished;
+  member's own web chats **turns unread** while it is not open in front (the agent replied or finished;
   "<agent> replied"), a conversation starts waiting for the member, an approval request arrives, an agent goes
   offline. Nothing for what was already there when watching started, nothing twice for one event, nothing for the
   conversation open in front. One notification per conversation, a later one replaces it; when the conversation
@@ -477,10 +467,9 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   reads its tokens only once that engine is gone (20 s at the latest). Settings → Notifications says when real-time push isn't available and
   that the app checks about every 15 minutes (later while the phone is idle).
 
-Design decisions that replace the original task document: tabs are Home / Agents / Sessions / Infra (no Inbox
+Design decisions that replace the original task document: phone tabs are Home / Agents / Sessions / Artifacts (no Inbox
 or Settings tab; approvals live on Home and their own screen); Infra and the word "daemon" are shown as in the
-design; the Sessions list's "Only mine" filter is gone (All / Running / Web chat); Home's My chats | All follows
-the console (2026-11).
+design. The Sessions list's "Only mine" filter is gone. Home's My chats | All follows the console.
 
 ## Platform look
 One codebase, two looks. iOS follows Apple's Human Interface Guidelines where they differ from Material; Android
@@ -532,12 +521,10 @@ Build and run: `flutter build macos --debug`, then open `build/macos/Build/Produ
   those behaviors to the app. Sheets are dialogs in the window (a page opened from one, such as a workspace file,
   is a panel over it), Settings is a panel, and content keeps a readable width in a wide pane. Code:
   `lib/features/desktop/`.
-- **Artifacts on the Mac** (artifacts.md §11.2): a card in the conversation opens in the panel's Artifacts tab, one in
-  a thread in the panel opens in the conversation's column; links and other places open a panel over the window.
-  A card that arrives while the conversation is open (not the transcript's first page, nor older pages loaded on
-  demand) opens by itself in the Artifacts tab (D23), unless the person closed that revision during the visit or the
-  viewer already shows that artifact (it then follows the new revision); with a draft in the message box a hidden
-  panel stays hidden and only its tab changes. Phones never open by themselves.
+- **Artifacts on the Mac** (artifacts.md D52, §11.2): opening a card in the conversation shows it in the panel's
+  Artifacts tab. Opening one in a thread in the panel shows it in the conversation's column. Links and other
+  places open a panel over the window. New cards leave the current tab and focus in place. An open viewer follows
+  new revisions while showing the latest and keeps any older revision the person selects.
 - **Menu bar and shortcuts** (`PlatformMenuBar`, `lib/features/desktop/desktop_menus.dart`): Settings… ⌘, · New
   Chat ⌘N · Close Window ⌘W · Edit (undo, cut, copy, paste, select all) · Home / Agents / Sessions / Infra ⌘1–⌘4 ·
   Back ⌘[ · Switch Appearance · full screen · Window (minimize, zoom, AgentConnect ⌘0). In a message box Return

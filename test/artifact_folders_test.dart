@@ -89,6 +89,18 @@ void main() {
       expect(g.folder.name, 'Team');
     });
 
+    test('effective access keeps named roles and folder owners without adding an ancestor tier', () {
+      final inherited = inheritedFrom([near, far], legacyGeneralAccess: false);
+      expect(inherited.generalAccess, isNull);
+      expect(inherited.entries['identity:user:u-dan']!.role, ArtifactGrantRole.editor);
+      expect(inherited.entries['identity:user:u-ben']!.folder.name, 'Team');
+      const restricted = GeneralAccess(tier: GeneralAccessTier.restricted);
+      for (final flag in [true, false]) {
+        final org = GeneralAccess(tier: GeneralAccessTier.organization, inherited: flag);
+        expect(generalAccessHeldByFolder(org, restricted, inheritedFrom([far]).generalAccess), isFalse);
+      }
+    });
+
     test('between equal roles the nearest folder is named; nothing is inherited from no folder', () {
       final inherited = inheritedFrom([
         ArtifactFolder.fromJson(folderJson('a', 'A', entries: [memberEntry('u-ben', 'Ben')]))!,

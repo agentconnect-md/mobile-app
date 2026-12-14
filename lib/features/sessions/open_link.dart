@@ -15,10 +15,10 @@ import '../../ui/adaptive.dart';
 
 /// Opens a console session link: the session, then the linked thread
 /// (`?thread=`) and message (`#msg=`).
-Future<void> openConsoleLink(BuildContext context, ConsoleLink link) {
+Future<void> openConsoleLink(BuildContext context, ConsoleLink link, {bool reuseOpen = false}) {
   final desktop = desktopNav;
   if (desktop != null) {
-    desktop.showLink(link);
+    desktop.showLink(link, reuseOpen: reuseOpen);
     return Future.value();
   }
   final app = AppScope.read(context);

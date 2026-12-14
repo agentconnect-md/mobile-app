@@ -31,7 +31,7 @@ class _Tokens implements TokenProvider {
 class _Api extends ApiClient {
   _Api() : super('https://api.example.test/v1', _Tokens());
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     if (method == 'GET' && path.endsWith('/agents')) return [];
     return null;
   }
@@ -54,7 +54,8 @@ class _App extends AppState {
       ]
       ..machines = [Machine(id: 'd1', name: 'd1', status: 'ready', health: 'ok', cloud: false, features: const {})]
       ..recent = const []
-      ..myChats = const [];
+      ..myChats = const []
+      ..homePage = const ConversationPage(conversations: []);
   }
 
   @override
@@ -114,7 +115,7 @@ void main() {
             tester.getRect(find.byWidget(i)),
         ];
         expect(icons, hasLength(4));
-        for (final (i, t) in ['Home', 'Agents', 'Sessions', 'Infra'].indexed) {
+        for (final (i, t) in ['Home', 'Agents', 'Sessions', 'Artifacts'].indexed) {
           final label = tester.getRect(find.text(t));
           expect(label.height, lessThan(15), reason: '$t keeps the 10 pt label');
           expect(label.top, greaterThanOrEqualTo(icons[i].bottom), reason: '$t does not run into its glyph');
@@ -134,9 +135,9 @@ void main() {
       expect(viewer, findsOneWidget);
       expect(find.descendant(of: viewer, matching: find.text('Agents')), findsOneWidget);
       // Sliding along the bar shows the tab under the finger.
-      await gesture.moveTo(tester.getCenter(find.text('Infra')));
+      await gesture.moveTo(tester.getCenter(find.text('Artifacts')));
       await tester.pump();
-      expect(find.descendant(of: viewer, matching: find.text('Infra')), findsOneWidget);
+      expect(find.descendant(of: viewer, matching: find.text('Artifacts')), findsOneWidget);
       await gesture.up();
       await tester.pump();
       expect(viewer, findsNothing);

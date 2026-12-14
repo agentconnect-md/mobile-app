@@ -1,3 +1,4 @@
+import 'package:agentconnect/core/api/api_client.dart';
 import 'package:agentconnect/core/api/models.dart';
 import 'package:agentconnect/features/sessions/share_sheet.dart';
 import 'package:agentconnect/l10n/app_localizations_en.dart';
@@ -15,21 +16,30 @@ final _l = AppLocalizationsEn();
 
 /// The session routes the sheet reads and writes, answered from [detail]; the signed-in user is `me`.
 class _SessionApi extends FakeArtifactApi {
-  _SessionApi(this.detail, this.additionalMembers);
+  _SessionApi(this.detail, this.additionalMembers, this.serviceAccounts, this.membersError, this.accountsError);
   Map<String, Object?> detail;
   final List<Map<String, String>> additionalMembers;
+  final List<Map<String, String>> serviceAccounts;
+  final int? membersError;
+  final int? accountsError;
   final writes = <Object?>[];
   int memberReads = 0;
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {Map<String, Object?>? query, Object? body}) async {
     if (path == '/orgs') {
       return [
         {'id': 'org', 'name': 'Org', 'slug': 'org', 'role': 'member'},
       ];
     }
-    if (path == '/orgs/org/members') {
+    if (method == 'GET' && path == '/orgs/org/members/service-accounts') {
       memberReads++;
+      if (accountsError != null) throw ApiException(accountsError!);
+      return serviceAccounts;
+    }
+    if (method == 'GET' && path == '/orgs/org/members') {
+      memberReads++;
+      if (membersError != null) throw ApiException(membersError!);
       return [
         {'userId': 'me', 'name': 'Me', 'email': 'me@example.test'},
         {'userId': 'u-1', 'name': 'Dana', 'email': 'dana@example.test'},
@@ -53,12 +63,15 @@ Future<_SessionApi> _open(
   Map<String, Object?> detail, {
   Size size = const Size(430, 1400),
   List<Map<String, String>> additionalMembers = const [],
+  List<Map<String, String>> serviceAccounts = const [],
+  int? membersError,
+  int? accountsError,
 }) async {
   SharedPreferences.setMockInitialValues({});
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final api = _SessionApi(detail, additionalMembers);
+  final api = _SessionApi(detail, additionalMembers, serviceAccounts, membersError, accountsError);
   final app = FakeArtifactApp(api, consoleOrigin: 'https://console.example.test');
   final row = SessionRow.fromJson({'sessionId': 's-1', 'agentId': 'a-1', 'title': 'Plan'});
   await tester.pumpWidget(wrapArtifactApp(
@@ -73,7 +86,9 @@ Future<_SessionApi> _open(
     ),
   ));
   await tester.tap(find.text('open'));
-  await tester.pumpAndSettle();
+  // A pending change keeps its spinner running after the sheet opens.
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
   return api;
 }
 
@@ -142,11 +157,105 @@ void main() {
     expect(find.text('Ben'), findsOneWidget);
   });
 
+  testWidgets('a service account owner and listed members are named once, without exposing other accounts',
+      (tester) async {
+    final api = await _open(
+      tester,
+      {
+        'visibility': 'private',
+        'visibilityState': 'pending',
+        'ownerUserId': 'bot',
+        'sharedWith': ['me', 'job', 'job', 'bot', 'u-1', 'unknown', 'empty'],
+      },
+      additionalMembers: [
+        {'userId': 'bot', 'name': 'Duplicate'},
+      ],
+      serviceAccounts: [
+        {'userId': 'bot', 'name': 'Deploy', 'email': 'deploy@example.test'},
+        {'userId': 'job', 'name': '  ', 'email': 'job@example.test'},
+        {'userId': 'empty', 'name': '', 'email': ' '},
+        {'userId': 'other', 'name': 'Unlisted'},
+      ],
+    );
+    expect(api.memberReads, 2);
+    expect(api.paths, isNot(contains('/orgs/org/service-accounts')));
+    expect(find.text(_l.visibilityWaiting), findsOneWidget);
+    expect(find.text('Deploy'), findsOneWidget);
+    expect(find.text('deploy@example.test'), findsOneWidget);
+    expect(find.text(_l.sessionShareOwner), findsOneWidget);
+    expect(find.text(_l.sessionShareYou('Me')), findsOneWidget);
+    expect(find.text('Dana'), findsOneWidget);
+    expect(find.text('job@example.test'), findsOneWidget);
+    expect(find.text(_l.sessionShareServiceAccount), findsNWidgets(2));
+    for (final hidden in ['unknown', 'empty', 'Duplicate', 'Unlisted', 'Ben']) {
+      expect(find.text(hidden), findsNothing);
+    }
+  });
+
+  testWidgets('an older server without the service account route still names people and counts unknown members',
+      (tester) async {
+    await _open(tester, {
+      'visibility': 'private',
+      'ownerUserId': 'me',
+      'sharedWith': ['u-1', 'bot'],
+    }, accountsError: 404);
+    expect(find.text(_l.visibilityPrivateSharedOwnerBody(2)), findsOneWidget);
+    expect(find.text(_l.sessionShareYou('Me')), findsOneWidget);
+    expect(find.text('Dana'), findsOneWidget);
+    expect(find.text('bot'), findsNothing);
+    expect(find.text(_l.sessionShareServiceAccount), findsNothing);
+  });
+
+  testWidgets('a service-only list still resolves when the people lookup fails', (tester) async {
+    await _open(tester, {
+      'visibility': 'private',
+      'ownerUserId': 'bot',
+      'sharedWith': ['job'],
+    }, membersError: 503, serviceAccounts: [
+      {'userId': 'bot', 'name': 'Deploy'},
+      {'userId': 'job', 'name': 'Nightly'},
+    ]);
+    expect(find.text('Deploy'), findsOneWidget);
+    expect(find.text('Nightly'), findsOneWidget);
+    expect(find.text(_l.sessionShareServiceAccount), findsNWidgets(2));
+    expect(find.text(_l.sessionShareOwner), findsOneWidget);
+  });
+
+  testWidgets('if both directories fail, the audience and link actions remain available', (tester) async {
+    await _open(tester, {
+      'visibility': 'private',
+      'ownerUserId': 'me',
+      'sharedWith': ['bot'],
+    }, membersError: 503, accountsError: 404);
+    expect(find.text(_l.visibilityPrivateSharedOwnerBody(1)), findsOneWidget);
+    expect(find.text(_l.sessionSharePeople), findsNothing);
+    expect(find.text(_l.copyLink).hitTestable(), findsOneWidget);
+    expect(find.text(_l.shareVia).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('a service account owner fits at larger text sizes on a narrow phone', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.65;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const name = 'A service account with a long display name';
+    await _open(tester, {
+      'visibility': 'private',
+      'ownerUserId': 'bot',
+      'sharedWith': ['me'],
+    }, size: const Size(375, 667), serviceAccounts: [
+      {'userId': 'bot', 'name': name, 'email': 'long-service-account-name@example.test'},
+    ]);
+    expect(find.text(name), findsOneWidget);
+    expect(find.text(_l.sessionShareOwner), findsOneWidget);
+    expect(find.text(_l.sessionShareServiceAccount), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final (platform, size) in [
     (TargetPlatform.iOS, const Size(375, 667)),
     (TargetPlatform.macOS, const Size(760, 520)),
+    (TargetPlatform.macOS, const Size(1440, 900)),
   ]) {
-    testWidgets('$platform: a long member list leaves sharing actions reachable by scrolling', (tester) async {
+    testWidgets('$platform $size: a long mixed list leaves sharing actions reachable by scrolling', (tester) async {
       final members = [
         for (var i = 1; i <= 20; i++)
           {'userId': 'member-$i', 'name': 'Member $i', 'email': 'member-$i@example.test'},
@@ -162,7 +271,8 @@ void main() {
             'ownerUserId': 'me',
           },
           size: size,
-          additionalMembers: members,
+          additionalMembers: members.take(10).toList(),
+          serviceAccounts: members.skip(10).toList(),
         );
 
         final copy = find.text(_l.copyLink).hitTestable();
@@ -172,11 +282,12 @@ void main() {
         expect(copy, findsNothing);
 
         final scrollView = find.byType(SingleChildScrollView);
-        for (var i = 0; i < 10 && share.evaluate().isEmpty; i++) {
+        for (var i = 0; i < 12 && share.evaluate().isEmpty; i++) {
           await tester.drag(scrollView, const Offset(0, -220));
           await tester.pumpAndSettle();
         }
         expect(find.text('Member 20').hitTestable(), findsOneWidget);
+        expect(find.text(_l.sessionShareServiceAccount).hitTestable(), findsWidgets);
         expect(copy, findsOneWidget);
         expect(share, findsOneWidget);
       } finally {
@@ -205,9 +316,11 @@ void main() {
     final api = await _open(tester, {
       'visibility': 'org',
       'canChangeVisibility': true,
-      'sharedWith': ['u-1'],
+      'sharedWith': ['u-1', 'bot'],
       'ownerUserId': 'me',
-    });
+    }, serviceAccounts: [
+      {'userId': 'bot', 'name': 'Deploy'},
+    ]);
     // While everyone can see it, nobody is listed.
     expect(find.text(_l.sessionSharePeople), findsNothing);
     await tester.tap(find.text(_l.visibilityPrivate));
@@ -219,8 +332,9 @@ void main() {
     expect(api.writes, [
       {'visibility': 'private'},
     ]);
-    expect(find.text(_l.visibilityPrivateSharedOwnerBody(1)), findsOneWidget);
+    expect(find.text(_l.visibilityPrivateSharedOwnerBody(2)), findsOneWidget);
     expect(find.text('Dana'), findsOneWidget);
+    expect(find.text('Deploy'), findsOneWidget);
   });
 
   testWidgets('a scheduled run names its audience', (tester) async {

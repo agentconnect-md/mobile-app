@@ -40,7 +40,7 @@ class _Api extends ApiClient {
   bool refuse = true;
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     if (path.endsWith('/token')) {
       mints.add((path, Map<String, Object?>.from(body as Map)));
       if (refuse) {
@@ -87,7 +87,8 @@ class _App extends AppState {
       ..agents = _agents
       ..machines = _machines
       ..recent = const []
-      ..myChats = const [];
+      ..myChats = const []
+      ..homePage = const ConversationPage(conversations: []);
   }
 
   @override

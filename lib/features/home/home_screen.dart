@@ -15,6 +15,7 @@ import '../approvals/approval_card.dart';
 import '../artifacts/artifacts_page.dart';
 import '../chat/agent_picker.dart';
 import '../chat/new_room.dart';
+import '../infra/infra_screen.dart';
 import '../nav.dart';
 import '../schedules/schedule_detail_screen.dart';
 import '../schedules/schedule_row.dart';
@@ -32,7 +33,7 @@ import '../../ui/desktop_keys.dart';
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.onTab});
 
-  /// Switches the shell tab (1 Agents, 2 Sessions, 3 Infra).
+  /// Switches the shell tab (2 Sessions, 3 Infra on the Mac).
   final ValueChanged<int> onTab;
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -41,6 +42,14 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final _ask = TextEditingController();
   String? _agentId;
+
+  void _openInfra() {
+    if (isMacOS) {
+      widget.onTab(3);
+    } else {
+      push<void>(context, const InfraScreen());
+    }
+  }
 
   /// Agents added beside the agent choice, in pick order (design §5.11).
   final List<String> _members = [];
@@ -250,12 +259,13 @@ class _HomeScreenState extends State<HomeScreen> {
           final pending = (approvals?.pending ?? const [])
               .where((a) => !(approvals?.dismissedOnHome.contains(a.id) ?? false))
               .toList();
-          // My chats (the member's own web chats, as the console's Home) or
-          // All; unread first within what was loaded, as the console does.
-          final mine = app.recentScope == RecentScope.mine && acc.userId.isNotEmpty;
-          final source = mine ? data?.myChats : data?.recent;
-          final sourceError = mine ? data?.myChatsError : data?.recentError;
-          final unread = data?.unread ?? (Conversation c) => false;
+          // Home includes named shares in My chats. Its activity and badge
+          // feeds have different scopes, even when the same chat is in both.
+          final mine = data?.homeMine ?? false;
+          final page = data?.homePage;
+          final source = page?.conversations;
+          final sourceError = data?.homeError;
+          final unread = data?.homeUnread ?? (Conversation c) => false;
           final recent = unreadFirst(source ?? const <Conversation>[], unread).take(3).toList();
           final offline = data?.offlineMachines ?? const <Machine>[];
           return RefreshIndicator.adaptive(
@@ -345,24 +355,24 @@ class _HomeScreenState extends State<HomeScreen> {
                       SessionTile(
                           conversation: c, unread: unread(c), onTap: () => openConversation(context, c)),
                   ]),
-                // About the org-wide list only: the member's own web chats have no access checks.
-                if (!mine && data?.degraded == true)
-                  for (final line in accessNoticeLines(l, data!.accessIssues))
+                if (page?.degraded == true)
+                  for (final line in accessNoticeLines(l, page!.accessIssues))
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: Text(line, style: TextStyle(color: p.paused, fontSize: 13)),
                     ),
-                // Phones reach the Artifacts page from here; the Mac has it in the sidebar (Q5).
+                // Keep the quick links to recent artifacts on phones.
                 if (!isMacOS) ArtifactsEnabled(builder: (_) => RecentArtifacts(refresh: _artifactsRefresh)),
                 if (data?.schedules != null) ...[
                   SectionHeader(l.schedulesTitle,
                       action: l.all, onAction: () => push(context, const SchedulesScreen())),
                   _UpcomingSchedules(data: data!),
                 ],
-                if (offline.isNotEmpty) ...[
-                  SectionHeader(l.infraSection, action: l.details, onAction: () => widget.onTab(3)),
+                if (!isMacOS || offline.isNotEmpty)
+                  SectionHeader(l.infraSection, action: l.details, onAction: _openInfra),
+                if (offline.isNotEmpty)
                   AppCard(
-                    onTap: () => widget.onTab(3),
+                    onTap: _openInfra,
                     child: Row(children: [
                       Container(
                         width: 36,
@@ -387,7 +397,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       Icon(AppIcons.chevronRight, color: p.tertiary),
                     ]),
                   ),
-                ],
               ],
             ),
           );

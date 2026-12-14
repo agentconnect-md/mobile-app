@@ -101,30 +101,38 @@ class FileCard extends StatelessWidget {
       label: name,
       child: Container(
         width: attachmentCardSize,
-        height: attachmentCardSize,
+        // Transcript files can grow to fit the name and type at large text
+        // sizes. The composer's overlay lives in a fixed-height tray.
+        height: overlay == null ? null : attachmentCardSize,
         decoration: BoxDecoration(
           color: p.surface,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: p.border),
         ),
         child: Stack(children: [
-          Padding(
+          Container(
+            constraints: const BoxConstraints(minHeight: attachmentCardSize - 2),
             padding: const EdgeInsets.all(8),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Icon(kind.icon, size: 22, color: p.secondary),
-              const Spacer(),
-              Text(name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: p.ink, height: 1.2)),
-              const SizedBox(height: 2),
-              Text(
-                [if (ext.isNotEmpty) ext else mimeType.split('/').last, ?sizeText].join(' · '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: mono(context, size: 10),
-              ),
-            ]),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(kind.icon, size: 22, color: p.secondary),
+                Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: p.ink, height: 1.2)),
+                  const SizedBox(height: 2),
+                  Text(
+                    [if (ext.isNotEmpty) ext else mimeType.split('/').last, ?sizeText].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: mono(context, size: 11),
+                  ),
+                ]),
+              ],
+            ),
           ),
           ?overlay,
         ]),

@@ -54,7 +54,7 @@ class _Api extends ApiClient {
   final List<Map<String, Object?>> rooms;
 
   @override
-  Future<dynamic> request(String method, String path, {Map<String, String?>? query, Object? body}) async {
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     if (path == '/orgs/org/sessions') return {'conversations': rooms};
     if (method == 'GET' && path.endsWith('/agents')) return [];
     return null;

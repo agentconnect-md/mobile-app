@@ -19,7 +19,9 @@ import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../../core/api/workspace.dart';
 import '../artifacts/artifact_card.dart';
+import '../sessions/task_results.dart';
 import '../sessions/task_widgets.dart';
+import '../sessions/coordinator_actions.dart';
 import '../sessions/thread_widgets.dart';
 import 'attachment_views.dart';
 import 'capability_card.dart';
@@ -35,12 +37,17 @@ import '../../ui/platform.dart';
 /// One thing shown in a conversation, from the stored transcript or the live
 /// stream. Consecutive tool calls are grouped into "Ran N commands".
 sealed class Entry {
-  const Entry();
+  const Entry({this.timeUs});
+
+  /// Delivery time for positioning independent task results. Decorations
+  /// without their own timestamp stay with the preceding message.
+  final int? timeUs;
 }
 
 class UserEntry extends Entry {
   const UserEntry(this.text, this.name,
       {this.postId,
+      super.timeUs,
       this.seq,
       this.images = const [],
       this.files = const [],
@@ -70,6 +77,8 @@ class UserEntry extends Entry {
 class AgentEntry extends Entry {
   const AgentEntry(this.text,
       {this.postId,
+      super.timeUs,
+      this.result,
       this.seq,
       this.images = const [],
       this.files = const [],
@@ -77,6 +86,7 @@ class AgentEntry extends Entry {
       this.agentId,
       this.source});
   final String text;
+  final TaskResult? result;
 
   /// The member session it was read from in a merged timeline: its link names that session.
   final String? source;
@@ -92,21 +102,23 @@ class AgentEntry extends Entry {
 
 /// The footer under a thread's root: replies, repliers, last reply, task.
 class ThreadFooterEntry extends Entry {
-  const ThreadFooterEntry(this.summary, this.onOpen);
+  const ThreadFooterEntry(this.summary, this.onOpen, {this.repliesOnly = false});
   final ThreadSummary summary;
   final VoidCallback onOpen;
+  final bool repliesOnly;
 }
 
 /// "Replied to a thread: `<task title>`" under a message handed to a task.
 class HandedEntry extends Entry {
-  const HandedEntry(this.title, this.onOpen);
+  const HandedEntry(this.title, this.onOpen, {this.sourceRoot});
   final String? title;
   final VoidCallback onOpen;
+  final String? sourceRoot;
 }
 
 /// "In thread: `<first words of the root>`" where the agent answered in a thread.
 class InThreadEntry extends Entry {
-  const InThreadEntry(this.excerpt, this.onOpen);
+  const InThreadEntry(this.excerpt, this.onOpen, {super.timeUs});
   final String? excerpt;
   final VoidCallback onOpen;
 }
@@ -132,13 +144,19 @@ class TaskEntry extends Entry {
   final VoidCallback? onOpen;
 }
 
+class CoordinatorActionEntry extends Entry {
+  const CoordinatorActionEntry(this.action);
+  final CoordinatorAction action;
+}
+
 class ReasoningEntry extends Entry {
-  const ReasoningEntry(this.text);
+  const ReasoningEntry(this.text, {super.timeUs});
   final String text;
 }
 
 class ToolEntry extends Entry {
-  const ToolEntry({required this.title, this.status, this.body, this.truncated = false, this.toolCallId, this.agentId});
+  const ToolEntry({required this.title, this.status, this.body, this.truncated = false,
+      this.toolCallId, this.agentId, super.timeUs});
   final String title;
 
   /// The agent that ran it, when known: a group of commands never mixes two agents'.
@@ -166,7 +184,7 @@ class TimeEntry extends Entry {
 /// "New": above the first message that arrived since the conversation was
 /// last read on this device.
 class NewDividerEntry extends Entry {
-  const NewDividerEntry();
+  const NewDividerEntry({super.timeUs});
 }
 
 /// In-stream approval from the live chat (answered with a choice frame).
@@ -228,25 +246,28 @@ class _ToolGroupEntry extends Entry {
   final List<ToolEntry> tools;
 }
 
-List<Entry> entriesFromTranscript(List<TranscriptItem> items) => [
+List<Entry> entriesFromTranscript(List<TranscriptItem> items, {CoordinatorResults? results}) => [
       for (final i in items)
-        switch (i.kind) {
-          ItemKind.user =>
-            UserEntry(i.text, i.senderName,
-                postId: i.postId, seq: i.seq, images: i.images, files: i.files, source: i.source),
-          ItemKind.agent =>
-            AgentEntry(i.text,
-                postId: i.postId, seq: i.seq, images: i.images, files: i.files, agentId: i.sender, source: i.source),
-          ItemKind.reasoning => ReasoningEntry(i.text),
-          ItemKind.tool => ToolEntry(
-              title: i.text,
-              status: i.toolStatus,
-              body: i.body,
-              truncated: i.truncated,
-              toolCallId: i.toolCallId,
-              agentId: i.sender),
-          ItemKind.other => _savedCard(i),
-        },
+        if (results == null || i.taskReply?.internal != true)
+          switch (i.kind) {
+            ItemKind.user =>
+              UserEntry(i.text, i.senderName,
+                  postId: i.postId, seq: i.seq, images: i.images, files: i.files, source: i.source, timeUs: i.timeUs),
+            ItemKind.agent =>
+              AgentEntry(i.text,
+                  result: i.taskReply == null ? null : results?.resolve(i.taskReply!, root: i.thread), timeUs: i.timeUs,
+                  postId: i.postId, seq: i.seq, images: i.images, files: i.files, agentId: i.sender, source: i.source),
+            ItemKind.reasoning => ReasoningEntry(i.text, timeUs: i.timeUs),
+            ItemKind.tool => ToolEntry(
+                timeUs: i.timeUs,
+                title: i.text,
+                status: i.toolStatus,
+                body: i.body,
+                truncated: i.truncated,
+                toolCallId: i.toolCallId,
+                agentId: i.sender),
+            ItemKind.other => _savedCard(i),
+          },
     ];
 
 /// How often [header] holds a user entry with [text].
@@ -265,7 +286,7 @@ bool transcriptHasLiveTurn(List<Entry> header, List<LiveItem> live, {required in
   for (var k = header.length - 1; k >= 0; k--) {
     final e = header[k];
     if (e is UserEntry && e.text.trim() == sent) {
-      return header.skip(k + 1).any((x) => x is AgentEntry);
+      return header.skip(k + 1).any((x) => x is AgentEntry && x.result == null);
     }
   }
   return false;
@@ -286,10 +307,10 @@ List<Entry> entriesFromLive(List<LiveItem> items, String? myName, {bool byAgent 
       for (final i in byAgent ? groupLiveByAgent(items) : items)
         switch (i.kind) {
           LiveKind.user => UserEntry(i.text, myName,
-              images: i.images, files: i.files, steered: i.steer ? i.steered : null),
-          LiveKind.agent => AgentEntry(i.text, images: i.images, files: i.files, agentId: i.agentId),
-          LiveKind.thinking => ReasoningEntry(i.text),
-          LiveKind.tool => ToolEntry(title: i.text, status: i.status, agentId: i.agentId),
+              images: i.images, files: i.files, steered: i.steer ? i.steered : null, timeUs: i.timeUs),
+          LiveKind.agent => AgentEntry(i.text, images: i.images, files: i.files, agentId: i.agentId, timeUs: i.timeUs),
+          LiveKind.thinking => ReasoningEntry(i.text, timeUs: i.timeUs),
+          LiveKind.tool => ToolEntry(title: i.text, status: i.status, agentId: i.agentId, timeUs: i.timeUs),
           LiveKind.notice => NoticeEntry(i.text),
           LiveKind.permission => LivePermissionEntry(i),
           LiveKind.fill => FillEntry(i),
@@ -354,6 +375,13 @@ List<Entry> groupTools(List<Entry> input) {
   return out;
 }
 
+/// Project the selected timeline rows, then form the tool groups for display.
+List<Entry> projectGroupedTimeline(List<Entry> grouped, List<Entry> Function(Iterable<Entry>) project) =>
+    groupTools(project([
+      for (final entry in grouped)
+        if (entry is _ToolGroupEntry) ...entry.tools else entry,
+    ]));
+
 /// Renders one grouped entry.
 class EntryView extends StatelessWidget {
   const EntryView(
@@ -363,11 +391,13 @@ class EntryView extends StatelessWidget {
       this.sessionId,
       this.linkThread,
       this.chat,
+      this.redactTool,
       this.highlight = false,
       this.agentOf,
       this.showAuthor = true});
   final Entry entry;
   final Agent? agent;
+  final bool Function(ToolEntry)? redactTool;
 
   /// A multi-agent room: the agent of a message by its id, so each message shows who wrote it. Null keeps
   /// [agent] for every message.
@@ -437,13 +467,14 @@ class EntryView extends StatelessWidget {
       AgentEntry() => _message(context, e.text, e.onReplyInThread,
           _AgentMessage(
               text: e.text,
+              result: e.result,
               agent: _author(e.agentId),
               fallbackName: e.agentId == null || agentOf == null ? null : shortAgentId(e.agentId!),
               images: e.images,
               files: e.files,
               sessionId: sessionId,
               showAuthor: showAuthor)),
-      ThreadFooterEntry() => ThreadFooter(summary: e.summary, agent: agent, onOpen: e.onOpen),
+      ThreadFooterEntry() => ThreadFooter(summary: e.summary, agent: agent, onOpen: e.onOpen, repliesOnly: e.repliesOnly),
       HandedEntry() => ThreadLink(icon: AppIcons.subdirectoryArrowRight, text: l.repliedToThread(e.title ?? l.untitled), onOpen: e.onOpen),
       InThreadEntry() => ThreadLink(icon: AppIcons.forumOutlined, text: l.inThread(e.excerpt ?? '…'), onOpen: e.onOpen),
       ReasoningEntry() => Padding(
@@ -456,7 +487,8 @@ class EntryView extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: p.tertiary, fontStyle: FontStyle.italic, fontSize: 13)),
         ),
-      _ToolGroupEntry() => ToolGroup(tools: e.tools, sessionId: sessionId, by: _runner(e.tools.first.agentId)),
+      _ToolGroupEntry() => ToolGroup(
+          tools: e.tools, sessionId: sessionId, by: _runner(e.tools.first.agentId), redactTool: redactTool),
       NoticeEntry() => Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Center(child: Text(e.text, textAlign: TextAlign.center, style: mono(context, size: 12))),
@@ -475,7 +507,8 @@ class EntryView extends StatelessWidget {
       ElicitEntry() => ElicitCardView(key: ValueKey('elicit:${e.item.requestId}'), item: e.item, chat: chat),
       CapabilityEntry() => CapabilityCardView(key: ValueKey('capability:${e.item.requestId}'), item: e.item),
       TaskEntry() => TaskCard(task: e.task, onOpen: e.onOpen),
-      ToolEntry() => ToolGroup(tools: [e], sessionId: sessionId, by: _runner(e.agentId)),
+      CoordinatorActionEntry() => CoordinatorActionCard(action: e.action, agent: agent),
+      ToolEntry() => ToolGroup(tools: [e], sessionId: sessionId, by: _runner(e.agentId), redactTool: redactTool),
     };
   }
 }
@@ -552,6 +585,7 @@ String shortAgentId(String id) => id.length > 8 ? id.substring(0, 8) : id;
 class _AgentMessage extends StatelessWidget {
   const _AgentMessage(
       {required this.text,
+      this.result,
       required this.agent,
       this.fallbackName,
       this.images = const [],
@@ -559,6 +593,7 @@ class _AgentMessage extends StatelessWidget {
       this.sessionId,
       this.showAuthor = true});
   final String text;
+  final TaskResult? result;
   final Agent? agent;
 
   /// The name shown when [agent] is unknown.
@@ -576,6 +611,12 @@ class _AgentMessage extends StatelessWidget {
     // A publication ends in an artifact marker: the text before it is the caption, the marker a card.
     final published = parseArtifactMarker(text);
     final caption = published == null ? text : published.caption.trimRight();
+    final attachmentCards = AttachmentCards(images: images, files: files);
+    final artifact = published == null ? null : ArtifactCard(
+      key: ValueKey('artifact:${published.artifact.artifactId}:${published.artifact.revision}'),
+      marker: published.artifact,
+      sessionId: sessionId,
+    );
     final name = a?.label ?? fallbackName ?? '';
     return Padding(
       padding: EdgeInsets.only(top: showAuthor ? 6 : 0, bottom: 4),
@@ -591,32 +632,39 @@ class _AgentMessage extends StatelessWidget {
               Text(name, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.agentName)),
               const SizedBox(height: 4),
             ],
-            if (caption.isNotEmpty)
+            if (result case final card?)
               ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: bubbleWidth(context, 0.78)),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: p.agentBubble,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: p.agentBubbleBorder),
-                  ),
-                  child: MessageMarkdown(caption),
-                ),
-              ),
-            if (published != null)
-              Padding(
-                padding: EdgeInsets.only(top: caption.isEmpty ? 0 : 6),
-                child: ConstrainedBox(
+                child: TaskResultCard(result: card, content: [
+                  if (caption.isNotEmpty) MessageMarkdown(caption),
+                  ?artifact,
+                  attachmentCards,
+                ]),
+              )
+            else ...[
+              if (caption.isNotEmpty)
+                ConstrainedBox(
                   constraints: BoxConstraints(maxWidth: bubbleWidth(context, 0.78)),
-                  child: ArtifactCard(
-                    key: ValueKey('artifact:${published.artifact.artifactId}:${published.artifact.revision}'),
-                    marker: published.artifact,
-                    sessionId: sessionId,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: p.agentBubble,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: p.agentBubbleBorder),
+                    ),
+                    child: MessageMarkdown(caption),
                   ),
                 ),
-              ),
-            AttachmentCards(images: images, files: files),
+              if (artifact != null)
+                Padding(
+                  padding: EdgeInsets.only(top: caption.isEmpty ? 0 : 6),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: bubbleWidth(context, 0.78)),
+                    child: artifact,
+                  ),
+                ),
+              attachmentCards,
+            ],
           ]),
         ),
       ]),
@@ -627,9 +675,10 @@ class _AgentMessage extends StatelessWidget {
 /// "> Ran 2 commands": collapsed by default; each command shows its output
 /// preview; a truncated body loads the rest on demand.
 class ToolGroup extends StatefulWidget {
-  const ToolGroup({super.key, required this.tools, this.sessionId, this.by});
+  const ToolGroup({super.key, required this.tools, this.sessionId, this.by, this.redactTool});
   final List<ToolEntry> tools;
   final String? sessionId;
+  final bool Function(ToolEntry)? redactTool;
 
   /// The agent that ran them, named in a multi-agent room ("Agent B ran 2 commands").
   final String? by;
@@ -675,7 +724,12 @@ class _ToolGroupState extends State<ToolGroup> {
             child: Column(children: [
               for (var i = 0; i < widget.tools.length; i++) ...[
                 if (i > 0) Divider(height: 1, color: p.hairline),
-                _ToolRow(tool: widget.tools[i], sessionId: widget.sessionId),
+                _ToolRow(
+                  key: ValueKey((widget.sessionId, widget.tools[i].toolCallId, i)),
+                  tool: widget.tools[i],
+                  sessionId: widget.sessionId,
+                  redacted: widget.redactTool?.call(widget.tools[i]) ?? false,
+                ),
               ],
             ]),
           ),
@@ -685,9 +739,10 @@ class _ToolGroupState extends State<ToolGroup> {
 }
 
 class _ToolRow extends StatefulWidget {
-  const _ToolRow({required this.tool, this.sessionId});
+  const _ToolRow({super.key, required this.tool, this.sessionId, required this.redacted});
   final ToolEntry tool;
   final String? sessionId;
+  final bool redacted;
   @override
   State<_ToolRow> createState() => _ToolRowState();
 }
@@ -740,7 +795,8 @@ class _ToolRowState extends State<_ToolRow> {
     final l = AppLocalizations.of(context);
     final p = context.pal;
     final t = widget.tool;
-    final preview = _full ?? pretty(t.body);
+    final preview = widget.redacted ? '' : _full ?? pretty(t.body);
+    final title = widget.redacted ? 'sendMessage' : t.title;
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -748,7 +804,7 @@ class _ToolRowState extends State<_ToolRow> {
           Text('>_', style: mono(context, size: 12, color: t.status == 'failed' ? p.error : p.tertiary)),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(t.title.isEmpty ? '…' : t.title,
+            child: Text(title.isEmpty ? '…' : title,
                 maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: p.ink)),
           ),
         ]),
@@ -765,7 +821,7 @@ class _ToolRowState extends State<_ToolRow> {
             ),
           ),
         ],
-        if (t.truncated && _full == null && widget.sessionId != null)
+        if (!widget.redacted && t.truncated && _full == null && widget.sessionId != null)
           Padding(
             padding: const EdgeInsets.only(left: 16),
             child: TextButton(onPressed: _loading ? null : _showFull, child: Text(_loading ? l.loadingShort : l.showFull)),

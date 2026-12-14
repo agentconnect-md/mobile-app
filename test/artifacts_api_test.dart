@@ -30,6 +30,7 @@ class _Server {
   int artifactStatus = 200;
   String? artifactCode;
   int latest = 3;
+  final restoreBodies = <Object?>[];
   final body = utf8.encode(List.generate(4000, (i) => 'line $i').join('\n'));
 
   String get base => 'http://127.0.0.1:${server.port}';
@@ -80,6 +81,14 @@ class _Server {
             ],
           },
         });
+      }
+      if (path == '/v1/orgs/o/artifacts/$id/revisions/2/restore') {
+        restoreBodies.add(jsonDecode(await utf8.decoder.bind(req).join()));
+        return json({
+          ...artifactJson(latest: 4, kept: [4, 3, 2, 1]),
+          'permissions': {'restore': true},
+          'restoredRevision': 4,
+        }, restoreBodies.length == 1 ? 201 : 200);
       }
       if (path == '/v1/orgs/o/artifacts/$id/revisions/2/file') {
         signed++;
@@ -151,6 +160,19 @@ void main() {
     expect(await ArtifactsAvailability.of(s.client), isTrue);
     expect(s.requests.where((r) => r.contains('runtime-config')), hasLength(1));
     expect(ArtifactsAvailability.known(s.client.apiBase), isTrue);
+  });
+
+  test('restore POST reads the same revision from a 201 and its 200 replay', () async {
+    final client = s.client;
+    for (var i = 0; i < 2; i++) {
+      final restored = await client.restoreArtifactRevision('o', id, 2, baseRevision: 3, idempotencyKey: 'one-restore');
+      expect(restored.restoredRevision, 4);
+      expect(restored.artifact.latestRevision, 4);
+      expect(restored.artifact.permissions!.restore, isTrue);
+      expect(restored.artifact.revisions!.map((r) => r.number), [4, 3, 2, 1]);
+    }
+    expect(s.requests, List.filled(2, 'POST /v1/orgs/o/artifacts/$id/revisions/2/restore'));
+    expect(s.restoreBodies, List.filled(2, {'baseRevision': 3, 'idempotencyKey': 'one-restore'}));
   });
 
   test('a text entry reads only its first part, with a Range request and no app credentials', () async {

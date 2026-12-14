@@ -482,7 +482,7 @@ class _TextBodyState extends State<_TextBody> {
   Future<void> _openLink(String? href) async {
     final uri = href == null ? null : Uri.tryParse(href);
     if (uri == null || !const {'http', 'https', 'mailto'}.contains(uri.scheme)) return;
-    if (openIfArtifactLink(context, uri)) return;
+    if (openIfArtifactLink(context, uri, raw: href)) return;
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {}

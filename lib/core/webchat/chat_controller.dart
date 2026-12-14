@@ -18,6 +18,7 @@ enum LiveKind { user, agent, thinking, tool, notice, permission, fill, elicit, c
 class LiveItem {
   LiveItem(this.kind, this.text,
       {this.key,
+      this.timeUs,
       this.status,
       this.requestId,
       this.detail,
@@ -27,6 +28,7 @@ class LiveItem {
       this.waitTurn,
       this.agentId});
   final LiveKind kind;
+  final int? timeUs;
 
   /// The agent whose stream (or post) this came in; null for the person's own rows
   /// and when the frame named none.
@@ -67,7 +69,7 @@ class LiveItem {
   /// `not_connected` when the last answer didn't go out.
   String? elicitError;
 
-  /// The turn this item came in (question cards: a card can't outlive its turn).
+  /// The turn associated with a sent message, a tool call or a question card.
   String? turnId;
 
   /// A capability request card; where it stands is read from the request itself.
@@ -85,6 +87,8 @@ class LiveItem {
   bool steer = false;
   bool steered = false;
   final String? key; // segmentId / toolCallId
+  String? postId; // acknowledged identity of a locally sent user message
+  String? toolSessionId; // the session whose runtime reported the tool
   String? status;
   final String? requestId;
   final String? detail;
@@ -225,12 +229,19 @@ class ChatController extends ChangeNotifier {
     this.thread,
     this.anyThread = false,
     this.continuationThread = false,
+    this.onTaskPost,
+    this.hideTaskPosts = false,
     this.newRoster = const [],
   });
   final ApiClient client;
   final String orgId;
   final String agentId;
   final String? sessionId;
+
+  /// A Web coordinator's publications are independent of the running turn.
+  /// Its thread and the task's own continuation omit the published copy.
+  final void Function(PostFrame post)? onTaskPost;
+  final bool hideTaskPosts;
 
   /// The thread (root `postId`) this chat writes in; null at the root. Only
   /// frames of this thread are shown, unless [anyThread].
@@ -602,6 +613,11 @@ class ChatController extends ChangeNotifier {
   void _onFrame(String raw) {
     final f = decodeFrame(raw);
     if (f == null) return;
+    if (f case AckFrame(accepted: true, turnId: final turn?, postId: final post?) when post.isNotEmpty) {
+      for (final item in items) {
+        if (item.kind == LiveKind.user && item.turnId == turn) item.postId = post;
+      }
+    }
     switch (f) {
       case ReadyFrame():
         roster = f.roster;
@@ -715,6 +731,14 @@ class ChatController extends ChangeNotifier {
         _ownTurns.remove(id);
       case OutputFrame(thread: final t) when !_mine(t):
         break;
+      case PostFrame(taskReply: final reply?) when hideTaskPosts || onTaskPost != null:
+        // Only publications can cross the thread boundary. They never settle
+        // a turn, merge into a same-text segment or affect its controls.
+        if (!hideTaskPosts && !reply.internal && !multi && thread == null && !anyThread &&
+            f.agentId == agentId && (f.conversationId == null || f.conversationId == conversationId)) {
+          onTaskPost!(f);
+        }
+        return;
       case PostFrame(thread: final t) when !_mine(t):
         break;
       // Our own turn ends here even when the agent answered it in a thread
@@ -744,13 +768,14 @@ class ChatController extends ChangeNotifier {
         final (body, files) = splitFilesMarker(text);
         final by = f.agentId;
         if (fromAgent && !_hasText(body, by)) {
-          items.add(LiveItem(LiveKind.agent, body, key: postId, images: images, files: files, agentId: by));
+          items.add(LiveItem(LiveKind.agent, body, key: postId, images: images, files: files, agentId: by,
+              timeUs: f.timeUs ?? clock().microsecondsSinceEpoch));
         } else if (fromAgent && (images.isNotEmpty || files.isNotEmpty)) {
           // The streamed text is already shown: attach the post's files to it.
           final i = items.lastIndexWhere((x) => x.kind == LiveKind.agent && x.text == body && _same(x.agentId, by));
           final cur = items[i];
           items[i] = LiveItem(LiveKind.agent, cur.text,
-              key: cur.key, images: images, files: files, agentId: cur.agentId ?? by);
+              key: cur.key, images: images, files: files, agentId: cur.agentId ?? by, timeUs: cur.timeUs);
           _segments.updateAll((k, v) => identical(v, cur) ? items[i] : v);
         }
       case DoneFrame(:final turnId, :final error) when multi && turnId != null:
@@ -1165,7 +1190,7 @@ class ChatController extends ChangeNotifier {
         if (cur != null) {
           cur.text += e.text;
         } else {
-          final it = LiveItem(LiveKind.agent, e.text, key: id, agentId: by);
+          final it = LiveItem(LiveKind.agent, e.text, key: id, agentId: by, timeUs: clock().microsecondsSinceEpoch);
           _segments[id] = it;
           items.add(it);
         }
@@ -1176,19 +1201,23 @@ class ChatController extends ChangeNotifier {
         if (last != null && last.kind == LiveKind.thinking && _same(last.agentId, by)) {
           last.text += e.text;
         } else {
-          items.add(LiveItem(LiveKind.thinking, e.text, agentId: by));
+          items.add(LiveItem(LiveKind.thinking, e.text, agentId: by, timeUs: clock().microsecondsSinceEpoch));
         }
       case ToolEvent():
         final cur = _tools[e.toolCallId];
+        final toolSession = o.status?.sessionId ?? (multi ? null : run?.sessionId);
         if (cur != null) {
           cur.status = e.status;
           if (e.title != null && e.title!.isNotEmpty) cur.text = e.title!;
         } else if (!e.isUpdate || e.title != null) {
-          final it = LiveItem(LiveKind.tool, e.title ?? '', key: e.toolCallId, status: e.status, agentId: by);
+          final it = LiveItem(LiveKind.tool, e.title ?? '', key: e.toolCallId, status: e.status, agentId: by,
+              timeUs: clock().microsecondsSinceEpoch);
           _tools[e.toolCallId] = it;
           items.add(it);
         }
         statusLine = 'tool';
+        if (o.turnId != null) _tools[e.toolCallId]?.turnId = o.turnId;
+        if (toolSession != null) _tools[e.toolCallId]?.toolSessionId = toolSession;
         statusTool = cur?.text ?? e.title;
         lane
           ?..statusLine = 'tool'
@@ -1312,11 +1341,12 @@ class ChatController extends ChangeNotifier {
 
   void _steer(String t) {
     final id = newTurnId();
-    final item = LiveItem(LiveKind.user, t)..steer = true;
+    final item = LiveItem(LiveKind.user, t, timeUs: clock().microsecondsSinceEpoch)..steer = true;
     items.add(item);
     final frame = _encode({'text': t, 'turnId': id, 'steer': true});
     _steers[id] = _Steer(item, frame, ++_seq, _socket);
     _steerIds.add(id);
+    item.turnId = id;
     _write(frame);
   }
 
@@ -1332,7 +1362,7 @@ class ChatController extends ChangeNotifier {
   }
 
   void _start(String t, List<ImageAttachment> images, List<UploadedFile> files, [List<String>? mentions]) {
-    items.add(LiveItem(LiveKind.user, t, images: [
+    items.add(LiveItem(LiveKind.user, t, timeUs: clock().microsecondsSinceEpoch, images: [
       ...images,
       for (final f in files)
         if (f.preview != null) ImageAttachment(name: f.name, mimeType: f.preview!.mimeType, data: f.preview!.data),
@@ -1347,6 +1377,7 @@ class ChatController extends ChangeNotifier {
     _segments.clear();
     _lanes.removeWhere((_, l) => l.done);
     _turnId = newTurnId();
+    items.last.turnId = _turnId;
     final payload = <String, Object?>{
       'text': t,
       'turnId': _turnId,
@@ -1399,6 +1430,8 @@ class ChatController extends ChangeNotifier {
 
   /// A lane is still being written: an agent-started turn can outlive the person's.
   bool get streaming => _lanes.values.any((l) => !l.done);
+
+  String? get activeTurnId => _turnId;
 
   /// Answers an in-stream approval card.
   void answerPermission(LiveItem item, bool allow) {
