@@ -573,7 +573,11 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     if (ready && !_coordinatorReady && _observedReady) widget.onTurnDone?.call();
     _observedReady |= ready;
     _coordinatorReady = ready;
-    probes.observe(tools: actions.liveTools(chat.items), working: chat.busy || chat.streaming, ready: ready);
+    probes.observe(
+      tools: actions.liveTools(chat.items, activeTurnId: chat.activeTurnId),
+      working: chat.busy || chat.streaming,
+      ready: ready,
+    );
   }
 
   void _onChat() {
@@ -959,7 +963,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     _reportCards(entries);
     final toolTitle = c?.statusTool;
     final hideToolTitle = actions != null && c != null &&
-        widget.coordinatorActions!.liveTools(c.items).any((tool) => tool.title == toolTitle);
+        widget.coordinatorActions!.liveTools(c.items, activeTurnId: c.activeTurnId).any((tool) => tool.title == toolTitle);
     final status = c == null
         ? null
         : c.conn == ChatConn.connecting && c.busy

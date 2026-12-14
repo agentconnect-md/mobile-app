@@ -403,7 +403,7 @@ void main() {
     tool(2, 'wrong-agent', _session, agent: 'another-agent');
     tool(3, 'thread-tool', _session, thread: 'task-root');
     final config = _actions([]);
-    expect(config.liveTools(chat.items).map((t) => t.id), [_id]);
+    expect(config.liveTools(chat.items, activeTurnId: chat.activeTurnId).map((t) => t.id), [_id]);
     final saved = entriesFromTranscript([_user(1, 'other'), _user(2, 'root')]);
     final alongside = storedBesideLive(saved, 0, chat.items, matchUserPostId: true);
     final live = entriesFromLive(chat.items, 'Me');
@@ -417,6 +417,14 @@ void main() {
     expect(result.whereType<UserEntry>().map((e) => e.postId), ['other', 'root']);
     expect(result[2], isA<CoordinatorActionEntry>());
     expect(liveTurnStored([saved.first], chat.items, waited: true, matchUserPostId: true), isFalse);
+    chat.debugFrame(
+      jsonEncode({
+        'type': 'done',
+        'done': {'turnId': turn},
+      }),
+    );
+    chat.send('Start another turn');
+    expect(config.liveTools(chat.items, activeTurnId: chat.activeTurnId).single.status, isNull);
   });
 
   test('legacy late reads serialize per call status and keep success through reconnect and settlement', () async {

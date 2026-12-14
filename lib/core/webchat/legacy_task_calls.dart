@@ -40,7 +40,10 @@ class LegacyTaskCalls {
     for (final tool in recent.reversed) {
       final status = tool.status == 'in_progress' ? 'running' : tool.status;
       final previous = _calls[tool.id];
-      if (previous?.status == status || (previous?.terminal == true && status == 'running')) continue;
+      if (previous?.status == status ||
+          (previous?.terminal == true && (status == 'running' || status == 'pending' || status == null))) {
+        continue;
+      }
       _calls.remove(tool.id);
       final probe = _Probe(tool.title, status);
       if (status == 'completed' && previous?.running == true) probe.call = previous?.call;

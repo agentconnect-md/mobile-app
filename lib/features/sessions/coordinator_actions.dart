@@ -45,7 +45,10 @@ class CoordinatorActions {
 
   bool _here(TranscriptItem row) => row.source == null || row.source == sessionId;
 
-  Iterable<({String id, String title, String? status})> liveTools(List<LiveItem> live) sync* {
+  Iterable<({String id, String title, String? status})> liveTools(
+    List<LiveItem> live, {
+    required String? activeTurnId,
+  }) sync* {
     for (final row in live) {
       final id = row.key;
       if (row.kind == LiveKind.tool &&
@@ -53,7 +56,9 @@ class CoordinatorActions {
           (row.agentId == null || row.agentId == agentId) &&
           (row.toolSessionId == null || row.toolSessionId == sessionId) &&
           isCoordinatorSendMessage(row.text, id)) {
-        yield (id: id, title: row.text, status: row.status);
+        final stillRunning = row.status == 'running' || row.status == 'in_progress';
+        final ended = row.turnId != null && row.turnId != activeTurnId;
+        yield (id: id, title: row.text, status: stillRunning && ended ? null : row.status);
       }
     }
   }
@@ -251,7 +256,7 @@ class CoordinatorActionCard extends StatelessWidget {
                       children: [
                         Expanded(
                           child: Column(
-                        mainAxisSize: MainAxisSize.min,
+                            mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(caption, style: const TextStyle(fontWeight: FontWeight.w600)),

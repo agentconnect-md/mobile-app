@@ -67,7 +67,7 @@ class LiveItem {
   /// `not_connected` when the last answer didn't go out.
   String? elicitError;
 
-  /// The turn this item came in (question cards: a card can't outlive its turn).
+  /// The turn associated with a sent message, a tool call or a question card.
   String? turnId;
 
   /// A capability request card; where it stands is read from the request itself.
@@ -1197,6 +1197,7 @@ class ChatController extends ChangeNotifier {
           items.add(it);
         }
         statusLine = 'tool';
+        if (o.turnId != null) _tools[e.toolCallId]?.turnId = o.turnId;
         if (toolSession != null) _tools[e.toolCallId]?.toolSessionId = toolSession;
         statusTool = cur?.text ?? e.title;
         lane
@@ -1410,6 +1411,8 @@ class ChatController extends ChangeNotifier {
 
   /// A lane is still being written: an agent-started turn can outlive the person's.
   bool get streaming => _lanes.values.any((l) => !l.done);
+
+  String? get activeTurnId => _turnId;
 
   /// Answers an in-stream approval card.
   void answerPermission(LiveItem item, bool allow) {
