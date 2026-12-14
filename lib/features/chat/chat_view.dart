@@ -67,6 +67,8 @@ class ChatView extends StatefulWidget {
     this.runDefaults,
     this.thread,
     this.anyThread = false,
+    this.results,
+    this.hideTaskPosts = false,
     this.focusSeq,
     this.focusSource,
     this.fillRequestId,
@@ -86,12 +88,7 @@ class ChatView extends StatefulWidget {
     this.draftController,
     this.usage,
     this.onArtifactCards,
-    this.results,
-    this.hideTaskPosts = false,
   });
-
-  final CoordinatorResults? results;
-  final bool hideTaskPosts;
 
   /// The artifact cards of the transcript's first page and what arrived since (not older pages loaded on
   /// demand), oldest first, each time they change; [composing] is whether the box holds a draft (Mac: open on
@@ -144,6 +141,9 @@ class ChatView extends StatefulWidget {
 
   /// A task's own continuation (see [ChatController.anyThread]).
   final bool anyThread;
+
+  final CoordinatorResults? results;
+  final bool hideTaskPosts;
 
   /// A message a link names: scrolled to and briefly highlighted once shown.
   final int? focusSeq;
@@ -498,6 +498,18 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
       yield AgentEntry(text, postId: post.postId, agentId: post.agentId, images: post.images, files: files,
           timeUs: post.timeUs, result: results.resolve(post.taskReply!, root: post.thread));
     }
+  }
+
+  (List<Entry>, List<Entry> Function(List<Entry>)) _transcriptGroups() {
+    final results = widget.results;
+    if (results == null) return (groupTools(widget.older), groupTools);
+    // Deduplicate across earlier and recent rows before grouping adjacent tool calls.
+    final seen = <String>{};
+    final older = groupTools(mergeTaskResults(widget.older, seen));
+    return (
+      older,
+      (rows) => groupTools(mergeTaskResults([...rows, ..._liveResults(results)], seen)),
+    );
   }
 
   /// The last transcript seq stored when the live chat began showing a turn:
@@ -958,14 +970,8 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final multi = _multi;
     final byAuthor = multi || widget.byAuthor;
     final live = c == null ? const <Entry>[] : entriesFromLive(c.items, app.current?.userName, byAgent: byAuthor);
-    var older = widget.older;
-    var timeline = [..._storedShown, ...live];
-    if (widget.results case final results?) {
-      final seen = <String>{};
-      older = mergeTaskResults(older, seen);
-      timeline = mergeTaskResults([...timeline, ..._liveResults(results)], seen);
-    }
-    final entries = groupTools(timeline);
+    final (older, groupTools) = _transcriptGroups();
+    final entries = groupTools([..._storedShown, ...live]);
     _reportCards(entries);
     final status = c == null
         ? null
@@ -1033,7 +1039,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
           buildAll: focusing && !_highlight && _focusKey.currentContext == null,
           earlier: [
             ?widget.earlier,
-            ...rowsOf(groupTools(older)),
+            ...rowsOf(older),
           ],
           rows: [
             if (widget.headerSliver != null && live.isEmpty) widget.headerSliver!,
