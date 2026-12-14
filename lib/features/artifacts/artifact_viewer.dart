@@ -294,18 +294,17 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     _ => false,
   };
 
-  Future<void> _restore() async {
+  Future<void> _restore(int revision, int visibleBase) async {
     final app = AppScope.read(context);
     final a = _lookup.artifact;
     final cache = _cache;
     final org = app.current?.orgId;
-    if (_restoring || a == null || cache == null || org == null || !_canRestore(app, a)) return;
-    final n = _shown!;
+    if (_restoring || _shown != revision || a == null || cache == null || org == null || !_canRestore(app, a)) return;
     final previous = _restoreAttempt;
     // A lost response or failed copy may have already reserved or published a revision using this exact base.
-    final attempt = previous?.revision == n
+    final attempt = previous?.revision == revision
         ? previous!
-        : (revision: n, baseRevision: a.latestRevision, key: newTurnId());
+        : (revision: revision, baseRevision: visibleBase, key: newTurnId());
     setState(() {
       _restoring = true;
       _restoreAttempt = attempt;
@@ -315,7 +314,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     try {
       final ArtifactRestore result;
       try {
-        result = await client.restoreArtifactRevision(org, a.id, n,
+        result = await client.restoreArtifactRevision(org, a.id, revision,
             baseRevision: attempt.baseRevision, idempotencyKey: attempt.key);
       } catch (e) {
         if (e is ApiException && (e.status == 401 || e.status == 403 || e.status == 404 ||
@@ -576,7 +575,8 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
   /// The notice bar: an aged-out asked revision, following a new one, or an older one with a newer available.
   Widget? _notice(AppLocalizations l, Artifact a) {
     if (_offline != null) return ArtifactNotice(text: l.artifactOfflineNote, action: l.tryAgain, onAction: _retryOnline);
-    if (_noticeDismissed || _shown == null) return null;
+    final shown = _shown;
+    if (_noticeDismissed || shown == null) return null;
     final newest = a.newest?.number ?? a.latestRevision;
     final String text;
     String? action;
@@ -584,10 +584,10 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     if (_restoredTo != null) {
       text = l.artifactRestoredTo(_restoredTo!);
     } else if (_missing != null) {
-      text = l.artifactRevisionGone(_missing!, _shown!);
+      text = l.artifactRevisionGone(_missing!, shown);
     } else if (_updatedTo != null) {
       text = l.artifactUpdatedTo(_updatedTo!);
-    } else if (_shown! < newest) {
+    } else if (shown < newest) {
       text = l.artifactNewerAvailable(newest);
       action = l.artifactViewLatest;
       onAction = _restoring ? null : () => _pick(newest, a);
@@ -600,7 +600,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       onAction: onAction,
       extraAction: action != null && (_restoring || _canRestore(AppScope.of(context), a))
           ? TextButton(
-              onPressed: _restoring ? null : _restore,
+              onPressed: _restoring ? null : () => _restore(shown, newest),
               child: Text(_restoring ? l.artifactRestoring : l.artifactRestoreRevision),
             )
           : null,

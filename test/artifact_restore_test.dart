@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:agentconnect/core/api/api_client.dart';
+import 'package:agentconnect/core/api/artifacts.dart';
 import 'package:agentconnect/core/artifacts/cache.dart';
 import 'package:agentconnect/features/artifacts/artifact_viewer.dart';
 import 'package:agentconnect/features/artifacts/artifacts_page.dart';
@@ -255,6 +256,29 @@ void main() {
         isNot(api.bodies.first['idempotencyKey']),
       );
       expect(find.text('r5'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'restore sends the base displayed before a cache update can repaint',
+    (tester) async {
+      final api = _RestoreApi();
+      await viewer(tester, api);
+      expect(find.text('A newer revision (r3) is available.'), findsOneWidget);
+      api.publish(revision: 4);
+      api.answers.add(
+        () => ApiException(409, 'ARTIFACT_STALE_BASE', null, {
+          'latest': {'revision': 4},
+        }),
+      );
+      ArtifactCache.changed(id, Artifact.fromJson(api.artifactBody));
+      await tester.tap(_restoreButton);
+      await tester.pumpAndSettle();
+      expect(api.bodies.single['baseRevision'], 3);
+      expect(
+        find.text('r4 is now the latest revision. Review it before restoring.'),
+        findsOneWidget,
+      );
     },
   );
 
