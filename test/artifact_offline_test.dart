@@ -7,6 +7,7 @@ import 'package:agentconnect/core/artifacts/files.dart';
 import 'package:agentconnect/core/artifacts/revision_cache.dart';
 import 'package:agentconnect/features/artifacts/artifact_viewer.dart';
 import 'package:agentconnect/features/settings/settings_screen.dart';
+import 'package:docx_file_viewer/docx_file_viewer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -16,6 +17,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'artifact_fakes.dart';
+import 'artifact_docx_fixture.dart';
 import 'artifact_revision_cache_test.dart' show fileOf, revisionBody;
 import 'artifacts_test.dart' show artifactJson, id;
 
@@ -145,9 +147,18 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   });
 
+  testWidgets('DOCX renders from the saved revision without signing or fetching a file', (tester) async {
+    await saved(tester, 'brief.docx', docxMime, artifactDocxFixture());
+    await open(tester, until: find.byType(Image));
+    expect(find.text('Offline — showing a saved copy.'), findsOneWidget);
+    expect(find.byType(Image), findsOneWidget);
+    expect(tester.widgetList<DocxParagraphRenderWidget>(find.byType(DocxParagraphRenderWidget))
+        .map((p) => p.text.toPlainText()), contains(docxHeading));
+  });
+
   for (final (path, type) in [
     ('index.html', 'text/html'),
-    ('brief.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+    ('deck.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'),
   ]) {
     testWidgets('$path stays online-only and says it is offline', (tester) async {
       await saved(tester, path, type, utf8.encode('<p>x</p>'));

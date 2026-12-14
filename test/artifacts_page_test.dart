@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:agentconnect/core/api/artifacts.dart';
+import 'package:agentconnect/core/api/models.dart';
 import 'package:agentconnect/core/artifacts/cache.dart';
 import 'package:agentconnect/core/org_data.dart';
 import 'package:agentconnect/features/artifacts/artifact_manage.dart';
@@ -293,7 +294,8 @@ void main() {
         ..agents = []
         ..machines = []
         ..myChats = []
-        ..recent = [];
+        ..recent = []
+        ..homePage = const ConversationPage(conversations: []);
       addTearDown(data.dispose);
       await tester.pumpWidget(wrapArtifactApp(_App(api)..orgData = data, const HomeShell()));
       await tester.pumpAndSettle();

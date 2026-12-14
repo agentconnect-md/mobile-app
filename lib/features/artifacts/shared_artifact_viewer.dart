@@ -127,7 +127,9 @@ class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
             revision: n,
           )..manifest(a.revision.files);
           // Only a page or an Office file asks the console for its host page.
-          if (a.revision.summary.render == ArtifactRender.web) _plan ??= webHostPlanFor(widget.link.origin, _anonymous);
+          if (artifactPreviewRender(a.revision.render) == ArtifactRender.web) {
+            _plan ??= webHostPlanFor(widget.link.origin, _anonymous);
+          }
         }
       });
       return r;
@@ -167,6 +169,10 @@ class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
   Future<void> _download(SharedArtifact a) async {
     final files = _files;
     final entry = a.revision.entryFile;
+    if (artifactPreviewRender(a.revision.render) == ArtifactRender.docx) {
+      if (files != null && entry != null) await downloadArtifactFile(context, files, entry);
+      return;
+    }
     if (files == null) return _openInBrowser();
     if (a.revision.files.length > 1) {
       return downloadArtifactZip(context, files, a.revision.files, title: a.title, inBrowser: _openInBrowser);
@@ -179,10 +185,11 @@ class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
     final l = AppLocalizations.of(context);
     final a = _result?.artifact;
     final multi = (a?.revision.files.length ?? 1) > 1;
+    final docx = a != null && artifactPreviewRender(a.revision.render) == ArtifactRender.docx;
     final pick = await showActionMenu<String>(context, cancel: l.cancel, actions: [
       if (a != null) MenuAction('download', AppIcons.download, l.artifactDownload),
-      if (a != null && multi) MenuAction('downloadInBrowser', AppIcons.openInNew, l.artifactDownloadInBrowser),
-      MenuAction('browser', AppIcons.openInNew, l.artifactOpenInBrowser),
+      if (a != null && multi && !docx) MenuAction('downloadInBrowser', AppIcons.openInNew, l.artifactDownloadInBrowser),
+      if (!docx) MenuAction('browser', AppIcons.openInNew, l.artifactOpenInBrowser),
       MenuAction('copy', AppIcons.link, l.copyLink),
     ]);
     if (!mounted) return;
@@ -240,7 +247,7 @@ class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
                 onDownload: () => _download(shared),
                 onOpenInBrowser: _openInBrowser,
                 onOpenPage: () => _openInBrowser(inApp: true),
-                onSystemPreview: isApple && office
+                onSystemPreview: isApple && office && artifactPreviewRender(shared.revision.render) == ArtifactRender.web
                     ? () => openArtifactInSystemPreview(context, files, title: shared.title, known: entry)
                     : null,
               ),

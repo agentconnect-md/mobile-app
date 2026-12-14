@@ -117,7 +117,11 @@ void main() {
     expect(artifactRender('application/json', 'a.json'), ArtifactRender.text);
     expect(artifactRender('application/pdf', 'a.pdf'), ArtifactRender.pdf);
     expect(artifactRender('text/html', 'index.html'), ArtifactRender.web);
-    expect(artifactRender('application/octet-stream', 'a.docx'), ArtifactRender.web);
+    expect(artifactRender('application/octet-stream', 'Report.DOCX'), ArtifactRender.docx);
+    expect(artifactRender('application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'report'), ArtifactRender.docx);
+    expect(artifactRender('application/pdf', 'report.docx'), ArtifactRender.pdf);
+    expect(artifactRender('application/octet-stream', 'deck.pptx'), ArtifactRender.web);
+    expect(artifactRender('application/octet-stream', 'sheet.xlsx'), ArtifactRender.web);
     expect(artifactRender('application/zip', 'a.zip'), ArtifactRender.other);
   });
 

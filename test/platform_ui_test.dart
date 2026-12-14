@@ -1,4 +1,5 @@
 import 'package:agentconnect/core/api/models.dart';
+import 'package:agentconnect/core/api/artifacts.dart';
 import 'package:agentconnect/core/api/workspace.dart';
 import 'package:agentconnect/core/auth/account.dart';
 import 'package:agentconnect/core/auth/app_state.dart';
@@ -7,6 +8,7 @@ import 'package:agentconnect/core/auth/oauth_session.dart';
 import 'package:agentconnect/core/auth/token_store.dart';
 import 'package:agentconnect/core/share_links.dart' show ConsoleLink;
 import 'package:agentconnect/features/desktop/desktop_nav.dart';
+import 'package:agentconnect/features/artifacts/artifact_open.dart';
 import 'package:agentconnect/features/desktop/desktop_shell.dart';
 import 'package:agentconnect/features/desktop/session_panel.dart';
 import 'package:agentconnect/features/sessions/participants_sheet.dart';
@@ -53,6 +55,16 @@ void main() {
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
+    });
+  }
+
+  for (final (platform, render) in [
+    (TargetPlatform.iOS, ArtifactRender.docx),
+    (TargetPlatform.android, ArtifactRender.docx),
+    (TargetPlatform.macOS, ArtifactRender.web),
+  ]) {
+    on('${platform.name}: Artifacts DOCX uses the $render preview', platform, (_) async {
+      expect(artifactPreviewRender(ArtifactRender.docx), render);
     });
   }
 
