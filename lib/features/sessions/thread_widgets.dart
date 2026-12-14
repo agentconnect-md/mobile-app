@@ -99,7 +99,7 @@ class ThreadFooter extends StatelessWidget {
           borderRadius: BorderRadius.circular(10),
           onTap: onOpen,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: repliesOnly ? 16 : 9),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               if (task != null)
                 Padding(
