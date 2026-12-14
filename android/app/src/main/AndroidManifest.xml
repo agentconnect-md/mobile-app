@@ -24,6 +24,8 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <!-- The native channel owns console and sign-in links, including their launch-time delivery. -->
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
@@ -39,7 +41,7 @@
                 <data android:scheme="${acAltUrlScheme}" android:host="oauth" android:path="/callback"/>
             </intent-filter>
             <!-- Console session links (https://<console>/<org>/sessions/<id>…), artifact pages
-                 (/<org>/artifacts/<id>) and share links (/share/<token>) open here.
+                 (/<org>/artifacts/<id>) and share links (/share/<token>, /share/folders/<token>) open here.
                  Verified App Links need the console to serve /.well-known/assetlinks.json
                  for this package; until then Android offers the app in the chooser. -->
             <intent-filter android:autoVerify="true">

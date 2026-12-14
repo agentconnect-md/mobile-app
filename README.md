@@ -301,6 +301,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   signed through `/artifact-shares/file` (pinned to the revision read; a latest link that moved on reads the link
   again), and pages and Office files use the same host page and bridge, whose `sign` answers only that revision's
   manifest paths. Code: `lib/core/artifacts/share_open.dart`, `lib/features/artifacts/shared_artifact_viewer.dart`.
+  Public folder links (`/share/folders/<token>`) from a known HTTPS console open in the browser, including links to
+  a child artifact (`?artifact=<id>`) or a nested folder (`?folder=<id>`).
 - **Artifacts page** (`mobile-artifacts.md` §5.1, §5.2; artifacts.md §11.5; `GET /artifacts`): every artifact the
   account can view, most recently updated first. On phones, open it from the Artifacts tab, Home's Recent artifacts
   or a session's All artifacts. On the Mac, open it from the sidebar (the list on the left, the viewer on the right).
