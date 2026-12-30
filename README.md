@@ -7,10 +7,10 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
 ## Screens (from the design)
 - **Home**: org header (the organization's name opens the organization switcher; approvals badge, light/dark toggle, avatar → Settings), greeting, "Needs your approval"
   (first waiting request, "+N more waiting in Approvals"), "Ask <agent> anything…" box with agent picker
-  (opens a new web chat with the message), Agents online / Running now / Daemons up, Recent sessions,
+  (opens a new chat with the message), Agents online / Running now / Daemons up, Recent sessions,
   offline daemons card. On phones, **Infra → Details** opens Infra and Back returns to Home. Recent sessions has
   a **My chats | All** switch, as the console's Home: My chats (the
-  default) are the web chats the signed-in member started (`GET /sessions` with `platform=webchat` and
+  default) are the chats the signed-in member started (`GET /sessions` with `platform=webchat` and
   `mine=true`) plus those shared with them by name, up to the newest 50 across both.
   All shows the newest 30 visible conversations. Both leave out tasks and memory dreams. The
   choice is kept on the device (`shared_preferences`). Either way unread conversations come first within what was
@@ -28,13 +28,20 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   `…/drafts/{draftId}/decision`; the card then says what the decision did (posted, runs as a task, taken, denied,
   failed with its reason, expired, already decided, not confirmed) until **Dismiss**.
 - **Agents**: list (status dot, model · daemon, new-chat button) → detail (description, Chat with,
-  Status / Model / Runtime / Daemon, Channels, Recent sessions). Configuration stays in the desktop console.
+  Status / Model / Runtime / Daemon, Channels, Recent sessions). Members who may edit the agent (the server's
+  `canEdit`, and a sign-in with write access) can change its display name and description there; everyone else sees
+  the page as before. If someone else changed the agent meanwhile, nothing is overwritten: the edits stay in the
+  sheet, the other person's text shows under the field, and Save tries again. **More settings in the console** at the
+  bottom opens the agent's Edit dialog in the web console for the rest (sharing, secrets, tool permissions,
+  integrations and so on): a Custom Tab on Android, Safari on iPhone, the default browser on the Mac. The page reads
+  the agent again when the app comes back to the front. Agents are created and deleted in the console.
 - **Sessions**: filter by agent, integration, channel, trigger and type. Type starts with Conversations.
   Choose any combination of Conversations, Tasks and Dreams. Clear all restores the default.
+  A conversation held in the console or the app is named **Chat** (platform `webchat` on the wire), as in the console.
   The list shows the last reply and offers a new chat action. Unread conversations carry a dot and
-  keep their place. The Sessions tab counts unread web chats the member started.
+  keep their place. The Sessions tab counts unread chats the member started.
 - **Read and unread** (synced with the web console; `lib/core/read_state.dart`): session rows carry the
-  Control Plane's `unread` for the signed-in member, a web chat with activity (its own, or for a coordinator a task
+  Control Plane's `unread` for the signed-in member, a chat with activity (its own, or for a coordinator a task
   it owns) after they last had it open on any device. The app marks a conversation read with
   `PUT /sessions/read-state` (its sessions and the task sessions shown in it, up to 50 ids per call) when it comes
   on screen, when new activity arrives while it is on screen with the app in front (a live event for one of its
@@ -63,17 +70,31 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   the running-task count), transcript with "Ran N commands" groups, task cards under the message that started
   them ("N replies" opens the task's own thread, whose box replies to that task only), approvals waiting in it,
   and the message box with run chips (model · effort, permission). The live chat opens on the first send
-  (continuing via the session's web chat token; 403/409 → read-only note).
+  (continuing via the session's webchat token; 403/409 → read-only note).
+- **Rename a session** (`lib/features/sessions/session_rename.dart`): for whoever may send in it (the detail's
+  `canRename`), **Rename** in the conversation's More menu on a phone, a pencil beside the title on the Mac. The dialog
+  takes up to 200 characters after trimming. An empty title clears the rename: the box then reads "Automatic title"
+  and the line under it says the automatic title comes back. The dialog stays open with the reason and the text
+  when saving fails. The new title shows at once in the open conversation, Sessions (the Mac's side panel too), Home,
+  the agent's recent sessions and approval cards (`lib/core/session_titles.dart`). A conversation of several agents
+  has one name, so its page renames the session the server names it by (a chat's primary agent's, else the one that
+  started first), whichever agent is in focus. Not offered with an older server or a sign-in without write access.
 - **Message text**: agent messages render Markdown like the console's transcript (`flutter_markdown_plus`, GitHub
   flavored: headings, lists, quotes, tables, code in `GeistMono` that scrolls sideways; a single newline breaks the
   line). Only http, https and mailto links open, in the external browser; any other link shows as its label. Over
   100,000 characters, or if the parser fails, the message shows as plain text. Your own messages show as typed.
+  Only `~~text~~` strikes, here and in thinking, artifacts and workspace files: a single tilde is how a range is
+  written (`200~300`) and stays as typed. As in the console, chat rows also strike Slack's own `~text~` when spaces or
+  punctuation surround it (never in code or a URL), except Mattermost's, which are standard Markdown; Google Chat's
+  strike single tildes as Chat does (`lib/ui/markdown_syntax.dart`).
 - **Transcript navigation**: a conversation opens on its latest message. "Load earlier messages" pages back with the
   messages cursor until the start; older pages sit above a fixed anchor (`lib/features/chat/transcript_scroll.dart`),
   so adding one leaves the rows on screen where they are, and a refresh keeps the pages already loaded
   (`lib/features/sessions/transcript_pager.dart`). A finished turn joins the stored transcript without reopening:
   the transcript is read forward from the last page's `liveCursor` (`after=`; the newest page again on daemons
   without one) and merged by seq, and the stored rows take the live copy's place (`lib/features/chat/live_turn.dart`).
+  Once the chat is quiet for 3 seconds the live copy goes even if its own row is older than the newest page, as in a
+  long thread; what arrives for other threads of the conversation doesn't count as activity here.
   The list follows new rows only while the person is at the latest one; scrolled up, a round "Jump to latest" button
   floats over the list's bottom right corner with a count of the messages that arrived meanwhile. Sending goes to
   the latest row. A "New" divider marks the first row that arrived since the conversation was last read on this
@@ -81,7 +102,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   conversation opens on it instead of the latest row. The conversation counts as read while its latest row is on
   screen with the app in front. `lib/core/last_read_store.dart` keeps only session id and seq (`shared_preferences`,
   the 300 most recently read sessions, cleared when the last account signs out); never message content.
-- **Threads** (coordinator web chats on daemons with `webchat-threads-v1`): the timeline is read with `view=roots`, so
+- **Threads** (coordinator chats on daemons with `webchat-threads-v1`): the timeline is read with `view=roots`, so
   thread replies stay off it. The coordinator shows **Start a task** or **Started a new task** under the message
   that started the task. **Sent to task** confirms a handoff to a known task, with its title, state and thread
   link when readable. The user's prompt stays in the user message. Ordinary replies keep their existing footer
@@ -178,8 +199,16 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   `elicitation_choice` (`null` dismisses or declines); the daemon settles the card with `elicitation_resolved`
   (answered with the chosen label, dismissed, cancelled, completed), so a refused answer leaves it open, and a card
   still open when its turn ends reads Cancelled. What is picked and typed lives only in the card's widget state.
-  A saved `elicit` row is the same card, read-only, with how it ended.
-- **MCP write approval** (web chats the person owns): a change an agent asks AgentConnect's own MCP tools to make
+  A saved `elicit` row is the same card. While it has no outcome and its session is running (or the app can't tell),
+  it takes an answer too: the answer goes over the conversation's connection, opened for it if needed. A task's
+  question is answered on its coordinator's conversation, then, if it stays open, on the task's own continuation,
+  where a turn started by a reply in the thread asks. The daemon ignores an answer sent to the wrong conversation
+  without a word, so after sending the app reads the transcript again: an outcome there settles the card, also when
+  the answer came from the console or another device, and a question still open after a few seconds is offered again
+  with a note that the agent hasn't taken the answer. A card that takes no answer (settled other than by an answer,
+  its session no longer running, asked in Slack or another chat app, or no write access) keeps its questions and
+  options to read, with its state in words.
+- **MCP write approval** (chats the person owns): a change an agent asks AgentConnect's own MCP tools to make
   waits for the conversation's owner. The chat lists what is pending
   (`GET /agents/{id}/webchat/{conversationId}/mcp-operations`, asked again every 3 s and when a turn ends) with
   the tool and its arguments; **Approve and run** / **Deny** post `…/{operationId}/decision`. The settled card
@@ -355,16 +384,16 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
 - **Edit with agent / Fork** (`mobile-artifacts.md` §3, §5.1, phase 3; artifacts.md §11.7): the first entry of the
   viewer's More and of an Artifacts page row's menu, chosen by the CP's `edit` alone, and Fork whenever an older
   revision shows (the console's `artifactEditButton`). Never in the share viewer, and not with a view-only sign-in.
-  Edit reopens the person's own web conversation when `edit.session` names one; otherwise a new web chat with the
+  Edit reopens the person's own web conversation when `edit.session` names one; otherwise a new chat with the
   producing agent opens with the console's draft in the box, not sent ("Update artifact <id> (latest revision rN): ",
   the id in backticks), built from the id and revision number only, never the title. Fork asks first, with the console's wording; one
   idempotency key per confirmation, reused by every retry (a failed copy, a lost answer) and replaced only on
   `ARTIFACT_IDEMPOTENCY_CONFLICT`. When the producing agent was deleted or isn't the person's to use (the verdict,
-  or the CP's `ARTIFACT_FORK_AGENT_REQUIRED`), the person picks an agent. Once made, the fork opens as a new web chat
+  or the CP's `ARTIFACT_FORK_AGENT_REQUIRED`), the person picks an agent. Once made, the fork opens as a new chat
   with the returned agent and the fork's draft. On the sharing model (agentconnect#4757) Edit stays Edit for the
   owner and editors when the CP names no agent (`edit.agentId` null, with `reason` agent-deleted or
   agent-unavailable) or the named one isn't in the person's list: a sheet says why and lists the agents to pick from,
-  and Open chat starts the new web chat with the draft; Fork there is only a viewer's ("You can't edit this
+  and Open chat starts the new chat with the draft; Fork there is only a viewer's ("You can't edit this
   artifact"). App builds before this turned such an Edit into Fork. Code: `lib/core/artifacts/edit.dart`,
   `lib/features/artifacts/artifact_edit.dart`.
 - **Artifact web view** (`mobile-artifacts.md` §4.2, §4.3; Android, iOS, the Mac): a `webview_flutter` view whose only top level is
@@ -432,13 +461,13 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   as `events` with each push registration and gate the app's own notices and Android's background checks the same
   way; an agent going offline and the badge are not affected. The `approvalAlerts` preference of earlier builds is removed on launch. One set of
   rules (`AttentionWatcher`, `lib/core/desktop/attention.dart`, tested in `test/attention_test.dart`): one of the
-  member's own web chats **turns unread** while it is not open in front (the agent replied or finished;
+  member's own chats **turns unread** while it is not open in front (the agent replied or finished;
   "<agent> replied"), a conversation starts waiting for the member, an approval request arrives, an agent goes
   offline. Nothing for what was already there when watching started, nothing twice for one event, nothing for the
   conversation open in front. One notification per conversation, a later one replaces it; when the conversation
   turns read anywhere (opened here, or read on the web so a later list says `unread: false`) its notification is
   removed. Tapping one opens that conversation. They carry the agent's name and the conversation's title, never
-  message text or what an agent asked to run. The app icon's badge is the member's unread web chats (of the 50
+  message text or what an agent asked to run. The app icon's badge is the member's unread chats (of the 50
   newest) plus the approval requests waiting (iOS and the Mac set it directly; Android launchers that show a count
   take it from the latest notification). Code: `lib/core/desktop/presence.dart` (`Presence`), with the native side
   in `ios/Runner/AppDelegate.swift` (`Notifier`), `MainActivity.kt` and `macos/Runner/Notifier.swift`. On a phone
@@ -594,7 +623,7 @@ Build and run: `flutter build macos --debug`, then open `build/macos/Build/Produ
   History: until 2026-12 "your conversation finished" was the app's own guess (a running conversation of yours
   went idle); observed 2026-11-20 on the Test organization, announcing every finished conversation gave 16
   notifications in half an hour, and a turn shorter than the list's refresh (about 3 s) was never seen as
-  running. It now follows the server's `unread` for the member's own web chats, which also catches short turns
+  running. It now follows the server's `unread` for the member's own chats, which also catches short turns
   and coordinator tasks; that rule is unit tested and has not been watched against live events yet.
 - **Sign-in**: the same OAuth flow through `ASWebAuthenticationSession` (the default browser), completing on the
   URL scheme (`agentconnect-test://oauth/callback`). The https callback and console links that open the app need
@@ -969,7 +998,7 @@ as ids and a timestamp.
   whose DELETE did not get through (the server's grant revocation removes that device); with the app in front it
   is. The badge on Android is only the count a launcher takes from the latest notification.
 - Read state: unread rows float only within what was loaded (My chats: 50, All: 30), as the console's Home; the
-  badge counts the newest 50 of the member's web chats. A conversation being read is marked again when its
+  badge counts the newest 50 of the member's chats. A conversation being read is marked again when its
   activity shows, so between the activity and the mark (a second or two) a list on another device can show it
   unread. iOS and Android notification delivery, the permission prompts, the badge and tapping a notification
   were built against the platform APIs and have not been run on a device or simulator yet.

@@ -30,6 +30,7 @@ import '../sessions/transcript.dart';
 import 'fill_card.dart';
 import 'message_markdown.dart';
 import 'new_divider.dart';
+import 'saved_questions.dart';
 import '../../ui/icons.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/platform.dart';
@@ -199,10 +200,13 @@ class FillEntry extends Entry {
   final LiveItem item;
 }
 
-/// A question card from the live chat (answered with `elicitation_choice`).
+/// A question card, from the live chat or a saved `elicit` row (answered with `elicitation_choice`).
 class ElicitEntry extends Entry {
-  const ElicitEntry(this.item);
+  const ElicitEntry(this.item, {this.source});
   final LiveItem item;
+
+  /// The member session a saved row came from, in a merged transcript.
+  final String? source;
 }
 
 /// A capability request card, from the live chat or a saved `capability` row.
@@ -223,13 +227,14 @@ Entry _savedCard(TranscriptItem i) {
     }
   }
   if (i.rawKind == 'elicit') {
-    // Read-only: a question still open is answered on the live stream's copy.
     final saved = savedElicit(i.body, i.text);
     if (saved != null) {
-      return ElicitEntry(LiveItem(LiveKind.elicit, saved.card.message, requestId: saved.card.requestId)
-        ..elicit = saved.card
-        ..elicitOutcome = saved.outcome
-        ..elicitLabel = saved.label);
+      return ElicitEntry(
+          LiveItem(LiveKind.elicit, saved.card.message, requestId: saved.card.requestId, agentId: i.sender)
+            ..elicit = saved.card
+            ..elicitOutcome = saved.outcome
+            ..elicitLabel = saved.label,
+          source: i.source);
     }
   }
   return const UnsupportedEntry();
@@ -390,7 +395,9 @@ class EntryView extends StatelessWidget {
       required this.agent,
       this.sessionId,
       this.linkThread,
+      this.platform,
       this.chat,
+      this.questions,
       this.redactTool,
       this.highlight = false,
       this.agentOf,
@@ -409,7 +416,13 @@ class EntryView extends StatelessWidget {
 
   /// The thread these messages are in: their share links name its root.
   final String? linkThread;
+
+  /// The conversation's platform (see [MessageMarkdown.platform]).
+  final String? platform;
   final ChatController? chat;
+
+  /// Answers the question cards, saved ones too.
+  final SavedQuestions? questions;
 
   /// Briefly marks the message a link landed on.
   final bool highlight;
@@ -473,6 +486,7 @@ class EntryView extends StatelessWidget {
               images: e.images,
               files: e.files,
               sessionId: sessionId,
+              platform: platform,
               showAuthor: showAuthor)),
       ThreadFooterEntry() => ThreadFooter(summary: e.summary, agent: agent, onOpen: e.onOpen, repliesOnly: e.repliesOnly),
       HandedEntry() => ThreadLink(icon: AppIcons.subdirectoryArrowRight, text: l.repliedToThread(e.title ?? l.untitled), onOpen: e.onOpen),
@@ -482,6 +496,7 @@ class EntryView extends StatelessWidget {
           // Markdown, de-bolded, as the web console's THINK rows.
           child: Text.rich(
               reasoningSpan(e.text,
+                  platform: platform,
                   code: mono(context, size: 12, color: p.secondary).copyWith(fontStyle: FontStyle.normal)),
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
@@ -504,7 +519,7 @@ class EntryView extends StatelessWidget {
       NewDividerEntry() => const NewDivider(),
       LivePermissionEntry() => _LivePermission(item: e.item, chat: chat, agent: agent),
       FillEntry() => FillCardView(key: ValueKey('fill:${e.item.requestId}'), item: e.item, chat: chat),
-      ElicitEntry() => ElicitCardView(key: ValueKey('elicit:${e.item.requestId}'), item: e.item, chat: chat),
+      ElicitEntry() => ElicitCardView(key: ValueKey('elicit:${e.item.requestId}'), item: e.item, chat: chat, questions: questions),
       CapabilityEntry() => CapabilityCardView(key: ValueKey('capability:${e.item.requestId}'), item: e.item),
       TaskEntry() => TaskCard(task: e.task, onOpen: e.onOpen),
       CoordinatorActionEntry() => CoordinatorActionCard(action: e.action, agent: agent),
@@ -591,6 +606,7 @@ class _AgentMessage extends StatelessWidget {
       this.images = const [],
       this.files = const [],
       this.sessionId,
+      this.platform,
       this.showAuthor = true});
   final String text;
   final TaskResult? result;
@@ -604,6 +620,7 @@ class _AgentMessage extends StatelessWidget {
 
   /// The session the message is in: its artifact cards share one read per artifact.
   final String? sessionId;
+  final String? platform;
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -636,7 +653,7 @@ class _AgentMessage extends StatelessWidget {
               ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: bubbleWidth(context, 0.78)),
                 child: TaskResultCard(result: card, content: [
-                  if (caption.isNotEmpty) MessageMarkdown(caption),
+                  if (caption.isNotEmpty) MessageMarkdown(caption, platform: platform),
                   ?artifact,
                   attachmentCards,
                 ]),
@@ -652,7 +669,7 @@ class _AgentMessage extends StatelessWidget {
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: p.agentBubbleBorder),
                     ),
-                    child: MessageMarkdown(caption),
+                    child: MessageMarkdown(caption, platform: platform),
                   ),
                 ),
               if (artifact != null)

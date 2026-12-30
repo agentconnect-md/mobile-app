@@ -6,6 +6,7 @@ import 'api/api_client.dart';
 import 'api/models.dart';
 import 'api/schedules.dart';
 import 'read_state.dart';
+import 'session_titles.dart';
 import 'streaming/live_updates.dart';
 
 /// Org-wide lists shared by Home, Agents and Infra: agents, machines and the
@@ -17,6 +18,7 @@ class OrgData extends ChangeNotifier {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 800), () => refresh(silent: true));
     });
+    titles.addListener(_renamed);
   }
   final ApiClient client;
   final String orgId;
@@ -27,6 +29,9 @@ class OrgData extends ChangeNotifier {
 
   /// The member's read state, to tell which rows read as unread.
   final ReadState? reads;
+
+  /// Renames made in this app, for every list and page that shows a title.
+  final SessionTitles titles = SessionTitles();
   StreamSubscription<LiveEvent>? _sub;
   Timer? _debounce;
   bool _disposed = false;
@@ -144,6 +149,15 @@ class OrgData extends ChangeNotifier {
     _notify();
   }
 
+  /// Puts an agent the server just returned (read again, or saved) in the list.
+  void putAgent(Agent a) {
+    final list = agents;
+    if (list == null) return;
+    agents = [for (final x in list) x.id == a.id ? a : x]
+      ..sort((x, y) => x.label.toLowerCase().compareTo(y.label.toLowerCase()));
+    _notify();
+  }
+
   Future<void> _lastSessions() async {
     try {
       final rows = await client.sessionRows(orgId, limit: 200);
@@ -198,8 +212,23 @@ class OrgData extends ChangeNotifier {
     _notify();
   }
 
+  /// The lists held here show a rename at once.
+  void _renamed() {
+    List<Conversation> now(List<Conversation> list) => titles.applyAll(list, titles.tick - 1);
+    if (recent case final list?) recent = now(list);
+    if (myChats case final list?) _setMyChats(now(list));
+    homePage = homePage?.withConversations(now(homePage!.conversations));
+    _notify();
+  }
+
+  void _setMyChats(List<Conversation> list) {
+    myChats = list;
+    _mine = {for (final c in list) c.key: c};
+  }
+
   Future<void> _home() async {
     final gen = ++_homeGen;
+    final titlesAsOf = titles.tick;
     final asOf = reads?.tick ?? 0;
     final mine = homeMine;
     try {
@@ -209,7 +238,7 @@ class OrgData extends ChangeNotifier {
         filters: mine ? SessionFilters.myChats(userId!) : const SessionFilters(),
       );
       if (_disposed || gen != _homeGen) return;
-      homePage = page;
+      homePage = page.withConversations(titles.applyAll(page.conversations, titlesAsOf));
       _homeAsOf = asOf;
       homeError = null;
       _listed(page.conversations, asOf);
@@ -221,10 +250,11 @@ class OrgData extends ChangeNotifier {
   }
 
   Future<void> _recent() async {
+    final titlesAsOf = titles.tick;
     final asOf = reads?.tick ?? 0;
     try {
       final page = await client.conversations(orgId, limit: 30, filters: SessionFilters.all);
-      recent = page.conversations;
+      recent = titles.applyAll(page.conversations, titlesAsOf);
       recentAsOf = asOf;
       _listed(page.conversations, asOf);
     } catch (_) {
@@ -237,11 +267,11 @@ class OrgData extends ChangeNotifier {
   Future<void> _myChats() async {
     final user = userId;
     if (user == null || user.isEmpty) return;
+    final titlesAsOf = titles.tick;
     final asOf = reads?.tick ?? 0;
     try {
       final page = await client.conversations(orgId, limit: 50, filters: SessionFilters.ownChats(user));
-      myChats = page.conversations;
-      _mine = {for (final c in page.conversations) c.key: c};
+      _setMyChats(titles.applyAll(page.conversations, titlesAsOf));
       myChatsAsOf = asOf;
       myChatsError = null;
       _listed(page.conversations, asOf);
@@ -270,6 +300,7 @@ class OrgData extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    titles.dispose();
     _sub?.cancel();
     _debounce?.cancel();
     super.dispose();

@@ -268,6 +268,35 @@ class ApiClient {
           .map(Agent.fromJson)
           .toList();
 
+  /// One agent (`GET /agents/{id}`); 404 when it is gone or hidden.
+  Future<Agent> agent(String org, String id) async {
+    final a = Agent.fromJson(await request('GET', '/orgs/$org/agents/$id'));
+    if (a.id.isEmpty) throw BadResponseException();
+    return a;
+  }
+
+  /// Saves [changes] (only the fields that changed) on an agent and returns it as saved. [base] is the
+  /// `lastModifiedAt` the edit started from: when the agent changed since, nothing is saved and this throws 409
+  /// [agentChanged]. A server older than that check (agentconnect #5217) refuses the unknown field; the agent is
+  /// then read and compared here, just before saving without it.
+  Future<Agent> updateAgent(String org, String id, Map<String, Object?> changes, {String? base}) async {
+    final path = '/orgs/$org/agents/$id';
+    if (base != null) {
+      try {
+        return Agent.fromJson(await request('PATCH', path, body: {...changes, _baseField: base}));
+      } on ApiException catch (e) {
+        if (e.status != 400 || !jsonEncode(e.details).contains(_baseField)) rethrow;
+      }
+      if ((await agent(org, id)).lastModifiedAt != base) throw ApiException(409, agentChanged);
+    }
+    return Agent.fromJson(await request('PATCH', path, body: changes));
+  }
+
+  static const _baseField = 'expectedLastModifiedAt';
+
+  /// The code of a 409 that means someone else changed the agent after it was read.
+  static const agentChanged = 'AGENT_CHANGED';
+
   /// One Computer this member can see; 404 when it is gone or hidden.
   Future<Computer> computer(String org, String id) async {
     final c = Computer.fromJson(await request('GET', '/orgs/$org/computers/$id'));
@@ -790,6 +819,14 @@ class ApiClient {
   Future<SessionAccess> setSessionVisibility(String org, String sessionId, String visibility) async =>
       SessionAccess.fromJson(
           await request('PUT', '/orgs/$org/sessions/$sessionId/visibility', body: {'visibility': visibility}));
+
+  /// Renames a session (at most 200 characters after trimming); an empty [title] clears the rename. Answers the title
+  /// shown now and whether it is a person's. 403 for who may not send in it, 404 when it is gone or not visible.
+  Future<({String? title, bool manual})> setSessionTitle(String org, String sessionId, String title) async {
+    final m = asMap(await request('PUT', '/orgs/$org/sessions/${Uri.encodeComponent(sessionId)}/title',
+        body: {'title': title}));
+    return (title: asStr(m['title']), manual: m['manual'] == true);
+  }
 
   Future<(SessionRow, String?)> session(String org, String sessionId) async {
     final m = asMap(await request('GET', '/orgs/$org/sessions/$sessionId'));

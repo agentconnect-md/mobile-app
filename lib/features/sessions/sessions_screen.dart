@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
+import '../../core/session_titles.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
@@ -37,6 +38,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
   StreamSubscription<dynamic>? _sub;
   Timer? _debounce;
   bool _started = false;
+  SessionTitles? _titles;
   int _gen = 0;
 
   /// [ReadState.tick] when the list was requested.
@@ -50,6 +52,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
     final app = AppScope.read(context);
     final acc = app.current;
     if (acc != null) _filter = SessionFilterController(app.client, acc.orgId)..addListener(_onFilter);
+    _titles = app.orgData?.titles?..addListener(_renamed);
     _sub = app.live?.events.listen((_) {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 700), () {
@@ -65,11 +68,20 @@ class _SessionsScreenState extends State<SessionsScreen> {
 
   @override
   void dispose() {
+    _titles?.removeListener(_renamed);
     _sub?.cancel();
     _debounce?.cancel();
     _filter?.dispose();
     super.dispose();
   }
+
+  /// A rename made here or in the open conversation: its row follows without a reload, which would drop later pages.
+  void _renamed() {
+    final titles = _titles!;
+    if (mounted) setState(() => _items = titles.applyAll(_items, titles.tick - 1));
+  }
+
+  List<Conversation> _titled(List<Conversation> list, int asOf) => _titles?.applyAll(list, asOf) ?? list;
 
   SessionFilters _applied = const SessionFilters();
   SessionFilters get _filters => _filter?.filters ?? const SessionFilters();
@@ -103,13 +115,14 @@ class _SessionsScreenState extends State<SessionsScreen> {
       }
     });
     final asOf = app.reads?.tick ?? 0;
+    final titlesAsOf = _titles?.tick ?? 0;
     try {
       final page = await app.client.conversations(acc.orgId, filters: filters);
       if (!mounted || gen != _gen) return;
       _filter?.setTotal(page.total);
       setState(() {
         _asOf = asOf;
-        _items = page.conversations;
+        _items = _titled(page.conversations, titlesAsOf);
         _cursor = page.nextCursor;
         _degraded = page.degraded;
         _accessIssues = page.accessIssues;
@@ -130,6 +143,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
     if (_loading || _loadingMore || _cursor == null) return;
     final app = AppScope.read(context);
     final gen = _gen;
+    final titlesAsOf = _titles?.tick ?? 0;
     setState(() => _loadingMore = true);
     try {
       final page = await app.client
@@ -137,7 +151,10 @@ class _SessionsScreenState extends State<SessionsScreen> {
       if (!mounted || gen != _gen) return;
       final keys = _items.map((c) => c.key).toSet();
       setState(() {
-        _items = [..._items, ...page.conversations.where((c) => !keys.contains(c.key))];
+        _items = [
+          ..._items,
+          ..._titled(page.conversations, titlesAsOf).where((c) => !keys.contains(c.key)),
+        ];
         _cursor = page.nextCursor;
         _degraded = _degraded || page.degraded;
         _accessIssues = [..._accessIssues, ...page.accessIssues];
