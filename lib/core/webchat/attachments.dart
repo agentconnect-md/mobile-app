@@ -26,12 +26,15 @@ const inlineImageTypes = {'image/png', 'image/jpeg', 'image/webp'};
 
 /// `WebchatImageAttachment`: an image carried in the message itself.
 class ImageAttachment {
-  const ImageAttachment({required this.name, required this.mimeType, required this.data});
+  const ImageAttachment({required this.name, required this.mimeType, required this.data, this.original});
   final String name;
   final String mimeType;
 
   /// Base64, no `data:` prefix.
   final String data;
+
+  /// An image an agent shared: where its full-size original is. Null for every other image.
+  final SharedImageOriginal? original;
 
   Uint8List? get bytes {
     try {
@@ -40,6 +43,8 @@ class ImageAttachment {
       return null;
     }
   }
+
+  bool get isSvg => mimeType == 'image/svg+xml';
 
   int get byteLength => (data.length * 3) ~/ 4 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
 
@@ -56,6 +61,39 @@ class ImageAttachment {
 
   static List<ImageAttachment> listFrom(dynamic j) =>
       asList(j).map(ImageAttachment.fromJson).whereType<ImageAttachment>().toList();
+
+  /// An image an agent shared (a post's `image`, a row's `sharedImage`): its preview and its original.
+  static ImageAttachment? sharedFrom(dynamic j) {
+    final m = asMap(j);
+    final a = fromJson(m['attachment']);
+    if (a == null) return null;
+    return ImageAttachment(
+        name: a.name, mimeType: a.mimeType, data: a.data, original: SharedImageOriginal.fromJson(m['original']));
+  }
+}
+
+/// Where the original of an image an agent shared is: `inline` (the preview is it), `cache` (the server's store, by
+/// [attachmentId]) or `workspace` (the file its `[shared: …]` line names).
+class SharedImageOriginal {
+  const SharedImageOriginal(this.kind, {this.attachmentId, this.name, this.bytes, this.sha256, this.status});
+  final String kind;
+  final String? attachmentId;
+  final String? name;
+  final int? bytes;
+  final String? sha256;
+  final String? status;
+
+  static SharedImageOriginal? fromJson(dynamic j) {
+    final m = asMap(j);
+    final kind = asStr(m['kind']);
+    if (kind == 'inline' || kind == 'workspace') return SharedImageOriginal(kind!);
+    final id = asStr(m['attachmentId']);
+    final sha = asStr(m['sha256']);
+    final bytes = m['bytes'];
+    if (kind != 'cache' || id == null || sha == null || bytes is! int) return null;
+    return SharedImageOriginal('cache',
+        attachmentId: id, name: asStr(m['name']), bytes: bytes, sha256: sha, status: asStr(m['status']));
+  }
 }
 
 /// `WebchatFileAttachment`: a file uploaded to the transfer store before the

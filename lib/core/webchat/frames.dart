@@ -289,6 +289,14 @@ class MessageEvent extends ChatEvent {
   final String? postId;
 }
 
+/// An image the agent shared, a message of its own: the caption and `[shared: …]` line, and the picture.
+class SharedImageEvent extends ChatEvent {
+  const SharedImageEvent(this.text, this.image, this.postId);
+  final String text;
+  final ImageAttachment image;
+  final String? postId;
+}
+
 class ThinkingEvent extends ChatEvent {
   const ThinkingEvent(this.text);
   final String text;
@@ -584,7 +592,7 @@ ChatFrame? decodeFrame(String raw) {
         thread: asStr(p['thread']),
         images: [
           ...ImageAttachment.listFrom(p['attachments']),
-          ?ImageAttachment.fromJson(asMap(p['image'])['attachment']),
+          ?ImageAttachment.sharedFrom(p['image']),
         ],
       );
     case 'done':
@@ -618,6 +626,11 @@ ChatEvent _event(Map<String, dynamic> e) {
   switch (kind) {
     case 'message':
       return MessageEvent(asStr(e['text']) ?? '', asStr(e['segmentId']), asStr(e['postId']));
+    case 'image':
+      final image = ImageAttachment.sharedFrom(e);
+      return image == null
+          ? const UnsupportedEvent('image')
+          : SharedImageEvent(asStr(e['text']) ?? '', image, asStr(e['postId']));
     case 'thinking':
       return ThinkingEvent(asStr(e['text']) ?? '');
     case 'tool_call':

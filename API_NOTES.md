@@ -210,6 +210,15 @@ All with existing endpoints / frames:
 - **File previews**: text pages with `.../workspace/file?offset=` (`nextOffset` while `truncated`; `type: dir` for a
   folder). Images and PDFs read `GET .../workspace/file/download?path=&sessionId=` — the original bytes (≤ 8 MiB,
   413 `WORKSPACE_FILE_TOO_LARGE` above, 409 on daemons without downloads). Folder listings page with `cursor`.
+- **Files an agent shares** (agentconnect #3841, #4247, #4284; read from the server source): the marker's digest is the
+  first 16 hex characters of the SHA-256, or all of it. `GET /orgs/{org}/sessions/{id}/shared-files/{digest}?name=` →
+  `{name, bytes, url, expiresAt}`, the copy kept at the share, 404 when none was kept (or on an older server); then
+  `.../workspace/file/download?sessionId=&root=&path=&sha256=` (`root` for `files:uploads/…` and `files:outputs/…`), 409
+  `WORKSPACE_FILE_CHANGED` when the bytes differ. The app checks length and digest again, so a server without `sha256`
+  can't pass a changed file off. Images carry `sharedImage` (a row) or `image` (a post, and the live `image` event):
+  `original.kind` `inline` (the preview is it), `cache` (`POST .../sessions/{id}/shared-images/{attachmentId}/original` →
+  `{original, download?: {url, expiresAt}}`) or `workspace` (the marker's file). The `image_update` frame is not read:
+  the original's state is asked for on tap.
 - **Computer** (watch only; agentconnect `docs/designs/mobile-computer-viewer.md`): the agent's `computerUse`
   (`computers[]` ids, `managed`) on `GET /agents`; `GET /computers/{id}` and `GET /computers` (an agent's pool computers:
   `ownerAgentId` + `allocation` `per-agent`, or `ephemeral` with `poolSessionId` = this session); `GET /members` for

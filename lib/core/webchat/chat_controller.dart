@@ -1197,6 +1197,14 @@ class ChatController extends ChangeNotifier {
           _segments[id] = it;
           items.add(it);
         }
+      case SharedImageEvent():
+        // The same picture may also come as a post (before or after this).
+        final shown = items.any((i) => i.kind == LiveKind.agent && e.postId != null && i.key == e.postId) ||
+            (e.text.isNotEmpty && _hasText(e.text, by));
+        if (!shown) {
+          items.add(LiveItem(LiveKind.agent, e.text,
+              key: e.postId, images: [e.image], agentId: by, timeUs: clock().microsecondsSinceEpoch));
+        }
       case ThinkingEvent():
         statusLine = 'thinking';
         lane?.statusLine = 'thinking';

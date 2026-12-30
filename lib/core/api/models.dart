@@ -1026,7 +1026,7 @@ class ApiMessage {
       handedTo: asStr(m['handedTo']),
       images: [
         ...ImageAttachment.listFrom(m['attachments']),
-        ?ImageAttachment.fromJson(asMap(m['sharedImage'])['attachment']),
+        ?ImageAttachment.sharedFrom(m['sharedImage']),
       ],
     );
   }
