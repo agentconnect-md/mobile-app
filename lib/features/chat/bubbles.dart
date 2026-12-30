@@ -247,6 +247,13 @@ class _ToolGroupEntry extends Entry {
   final List<ToolEntry> tools;
 }
 
+/// The titles of the steps still running, which an approval card completes its request from.
+List<String> runningSteps(List<Entry> entries) => [
+      for (final e in entries)
+        for (final t in e is _ToolGroupEntry ? e.tools : [if (e is ToolEntry) e])
+          if (t.status != 'completed' && t.status != 'failed') t.title,
+    ];
+
 List<Entry> entriesFromTranscript(List<TranscriptItem> items, {CoordinatorResults? results}) => [
       for (final i in items)
         if (results == null || i.taskReply?.internal != true)

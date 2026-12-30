@@ -138,6 +138,8 @@
   "toolDetails": "Details",
   "showWholeCommand": "Show whole command",
   "showLessCommand": "Show less",
+  "showMoreCommand": "Show more",
+  "commandCut": "Only the start of this request was sent. Its step in the conversation may show the rest.",
   "loadingShort": "Loading…",
   "loadRestFailed": "Couldn't load the rest",
   "openIn": "Open in {source}",
