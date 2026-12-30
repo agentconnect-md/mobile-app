@@ -1,5 +1,6 @@
 import '../api/api_client.dart';
 import '../api/models.dart';
+import 'shared_screens.dart';
 
 /// A stretch of a meeting, in milliseconds from its start.
 typedef Stretch = ({int startMs, int endMs});
@@ -73,8 +74,14 @@ class MeetingRecording {
     this.partial = false,
     this.record,
     this.audioKept,
+    this.screens = const [],
+    this.screensPartial = false,
   });
   final List<RecordingPart> parts;
+
+  /// The files of what was shared on screen, and whether something of that is lost.
+  final List<ScreenFile> screens;
+  final bool screensPartial;
 
   /// The meeting's state, as `MeetingStatus.state`.
   final String? state;
@@ -93,6 +100,7 @@ class MeetingRecording {
 
   static MeetingRecording fromJson(dynamic j) {
     final m = asMap(j);
+    final screens = asMap(m['screens']);
     return MeetingRecording(
       parts: [for (final f in asList(m['files'])) ?RecordingPart.fromJson(f)],
       state: asStr(m['state']),
@@ -102,6 +110,8 @@ class MeetingRecording {
       partial: m['partial'] == true,
       record: asStr(m['record']),
       audioKept: m['audioKept'] is bool ? m['audioKept'] as bool : null,
+      screens: [for (final f in asList(screens['files'])) ?ScreenFile.fromJson(f)],
+      screensPartial: screens['partial'] == true,
     );
   }
 

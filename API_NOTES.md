@@ -607,6 +607,11 @@ no new server route.
 - Each file is Ogg Opus behind a signed link of 15 minutes, as the transcript's. `startMs`/`endMs` place it on the
   transcript's clock; `sound` lists the stretches with audio on, and is left out when that was all of it. The file has
   silence where audio was off, so a moment in it is the meeting's time less `startMs`.
+- `screens?: {partial, files: [{part, share, presenter?, startMs, endMs, contentType, bytes, url, expiresAt}]}` are the
+  shared screens (agentconnect #5207): ten minutes of one share at most per file, `share` counting within its `part`,
+  times on the same clock. WebM with the call's sound of that time; the video is VP9 or AV1, as Google Meet sent it, which
+  only the file itself says (`V_AV1` in its first bytes). The 14 files looked at on test were all AV1. The console shows them
+  at `/{slug}/meetings/{meetingId}/recording` and has no link to one of them.
 - Session rows carry `meeting: true` on a conversation opened for a meeting. `mine=true` leaves those out (#5356), so
   Home's My chats has none.
 

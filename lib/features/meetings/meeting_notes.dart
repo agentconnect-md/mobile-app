@@ -8,6 +8,7 @@ import '../../core/artifacts/files.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/meetings/notes_follow.dart';
 import '../../core/meetings/player.dart';
+import '../../core/meetings/screen_player.dart';
 import '../../core/meetings/transcript.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/icons.dart';
@@ -16,6 +17,7 @@ import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import 'meeting_transcript_view.dart';
 import 'recording_bar.dart';
+import 'screen_page.dart';
 
 enum _View { notes, transcript }
 
@@ -32,6 +34,7 @@ class MeetingNotes extends StatefulWidget {
     this.title = '',
     this.fetch,
     this.newPlayer,
+    this.newPage,
   });
   final String? meetingId;
   final Widget notes;
@@ -45,6 +48,7 @@ class MeetingNotes extends StatefulWidget {
   /// Fetches signed files, and plays the recording; a test passes its own.
   final SignedFetch? fetch;
   final MeetingPlayer Function(ApiClient client, String org, String meetingId)? newPlayer;
+  final NewScreenPage? newPage;
 
   @override
   State<MeetingNotes> createState() => _MeetingNotesState();
@@ -60,6 +64,7 @@ class _MeetingNotesState extends State<MeetingNotes> with WidgetsBindingObserver
   final _transcriptKey = GlobalKey();
   MeetingTranscript? _transcript;
   MeetingPlayer? _player;
+  ScreenPlayer? _screens;
   String? _asked;
 
   /// The transcript has been read: while it grows there is no recording yet.
@@ -95,6 +100,7 @@ class _MeetingNotesState extends State<MeetingNotes> with WidgetsBindingObserver
     final on = _onScreen && _inFront;
     _transcript?.active = on;
     _player?.active = on;
+    _screens?.active = on;
     _follow.active = on;
   }
 
@@ -111,7 +117,9 @@ class _MeetingNotesState extends State<MeetingNotes> with WidgetsBindingObserver
     _asked = id;
     _transcript?.dispose();
     _transcript = null;
+    _screens?.dispose();
     _player?.dispose();
+    _screens = null;
     _player = null;
     _settled = false;
     _follow.meeting(live: false);
@@ -124,9 +132,10 @@ class _MeetingNotesState extends State<MeetingNotes> with WidgetsBindingObserver
     t.addListener(() => _transcriptChanged(t));
     setState(() {
       _transcript = t;
-      _player = (widget.newPlayer?.call(client, org, id) ??
+      final player = _player = (widget.newPlayer?.call(client, org, id) ??
           MeetingPlayer(client: client, org: org, meetingId: id, fetch: widget.fetch))
         ..title = widget.title;
+      _screens = ScreenPlayer(player: player, newPage: widget.newPage ?? WebScreenPage.new, fetch: widget.fetch);
     });
     _setActive();
     unawaited(t.load());
@@ -160,6 +169,7 @@ class _MeetingNotesState extends State<MeetingNotes> with WidgetsBindingObserver
     WidgetsBinding.instance.removeObserver(this);
     _follow.dispose();
     _transcript?.dispose();
+    _screens?.dispose();
     _player?.dispose();
     super.dispose();
   }
@@ -172,7 +182,7 @@ class _MeetingNotesState extends State<MeetingNotes> with WidgetsBindingObserver
     if (transcript == null || player == null) return notes;
     return Column(children: [
       Expanded(child: _withTranscript(notes, transcript, player)),
-      if (_settled) RecordingBar(player: player),
+      if (_settled) RecordingBar(player: player, screens: _screens!),
     ]);
   }
 

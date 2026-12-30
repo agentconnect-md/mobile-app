@@ -442,8 +442,16 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   an ended app left behind goes at the next start). On iOS and the Mac it is put from Ogg into a CAF file first, without
   coding it anew (`ogg_caf.dart`), because Apple's player finds the wrong places in a long Ogg file. It goes on with the
   phone locked or another app in front, stops for a call, and shows in the system's playback controls (`Playback.swift`,
-  `Playback.kt`). Where nothing was kept the bar says why. Meeting notes are read-only here: no Edit, Fork, Share, Rename,
-  Delete or Restore, whatever the CP's `permissions` say; More has **Open the conversation** where the account can
+  `Playback.kt`). Where nothing was kept the bar says why. What was **shared on screen** is marked on the time bar, and a
+  line above it says whose screen is on and how large its file is, or when the next one is; **Show** opens the picture
+  (going to the next one if none is on), and nothing of it is fetched before. It plays without sound in the system's web
+  view, in a page the app supplies (`screen_page.dart`), and follows the app's player: over to the next file, at any
+  speed, resting while out of sight. Of several at once the newest shows and another can be chosen. **Enlarge** fills the
+  screen; a tap there puts the bars away. The web view is asked first whether it can play the file's format: iPhones
+  before the 15 Pro and Macs before the M3 can't play AV1, which is what Google Meet mostly sends. The sound and the
+  transcript stay, and the bar says why there is no picture; **Watch in browser** opens the recording's page in the console
+  (not offered there on an iPhone, whose browsers have the same limit). Meeting notes are read-only here: no Edit,
+  Fork, Share, Rename, Delete or Restore, whatever the CP's `permissions` say; More has **Open the conversation** where the account can
   view it. In Sessions, a conversation opened for a meeting is marked **Meeting**, also once
   the deployment's notetaker is turned off, as in the console. Code: `lib/core/meetings/`,
   `lib/core/api/meetings.dart`, `lib/features/meetings/`.
@@ -1053,6 +1061,8 @@ Android's background checks keep only session and approval ids of what they last
 title, a name or message text.
 A meeting's recording is downloaded only to play it, to a temporary folder deleted with the page. While it plays, the
 system's playback controls (the lock screen too) show the meeting's title.
+A shared screen's video goes straight from its signed link to the web view, whose page gets that link and nothing else:
+no sign-in, no cookie of the console and no referrer. The app itself reads only its first 64 KB, for the format.
 How far a conversation was read is kept on the device as a session id and a transcript seq, nothing else; what
 the app sends the server about reading is session ids (`PUT /sessions/read-state`), which the Control Plane keeps
 as ids and a timestamp.
@@ -1065,6 +1075,8 @@ as ids and a timestamp.
   fake servers only, not on a device.
 - A meeting's recording: the lock screen, a call coming in, and headphones pulled out have not been tried on a phone.
   A line is found by the transcript's times, which can be a few hundredths of a second off late in a long recording.
+  A shared screen's picture has been tried with made-up files only; on iOS and the Mac the whole file (up to ten minutes)
+  is downloaded, and a jump ahead waits for the download to get there.
 - Artifact web view on iOS and the Mac: it uses WebKit's default website data store (webview_flutter can't hand it
   a separate one), cleared when the last account signs out. On iOS, artifacts of a server other than the build's two
   (console and content domain in `WKAppBoundDomains`) open in the browser or QuickLook, since WKWebView runs no
