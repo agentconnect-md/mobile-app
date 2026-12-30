@@ -28,7 +28,13 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   `…/drafts/{draftId}/decision`; the card then says what the decision did (posted, runs as a task, taken, denied,
   failed with its reason, expired, already decided, not confirmed) until **Dismiss**.
 - **Agents**: list (status dot, model · daemon, new-chat button) → detail (description, Chat with,
-  Status / Model / Runtime / Daemon, Channels, Recent sessions). Configuration stays in the desktop console.
+  Status / Model / Runtime / Daemon, Channels, Recent sessions). Members who may edit the agent (the server's
+  `canEdit`, and a sign-in with write access) can change its display name and description there; everyone else sees
+  the page as before. If someone else changed the agent meanwhile, nothing is overwritten: the edits stay in the
+  sheet, the other person's text shows under the field, and Save tries again. **More settings in the console** at the
+  bottom opens the agent's Edit dialog in the web console for the rest (sharing, secrets, tool permissions,
+  integrations and so on): a Custom Tab on Android, Safari on iPhone, the default browser on the Mac. The page reads
+  the agent again when the app comes back to the front. Agents are created and deleted in the console.
 - **Sessions**: filter by agent, integration, channel, trigger and type. Type starts with Conversations.
   Choose any combination of Conversations, Tasks and Dreams. Clear all restores the default.
   The list shows the last reply and offers a new chat action. Unread conversations carry a dot and

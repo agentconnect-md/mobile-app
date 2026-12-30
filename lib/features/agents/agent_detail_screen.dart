@@ -9,10 +9,13 @@ import '../../ui/widgets.dart';
 import '../files/agent_workspace_screen.dart';
 import '../nav.dart';
 import '../../ui/icons.dart';
+import 'agent_basics_sheet.dart';
+import 'agent_console.dart';
+import 'agent_editor.dart';
 
 /// Agent detail: description, "Chat with", status/model/runtime/daemon, its
-/// workspace, channels and recent sessions (read-only; configuration stays in
-/// the console).
+/// workspace, channels and recent sessions. Those who may edit the agent change
+/// its name and description here, and find the rest in the console.
 class AgentDetailScreen extends StatefulWidget {
   const AgentDetailScreen({super.key, required this.agent});
   final Agent agent;
@@ -21,17 +24,37 @@ class AgentDetailScreen extends StatefulWidget {
   State<AgentDetailScreen> createState() => _AgentDetailScreenState();
 }
 
-class _AgentDetailScreenState extends State<AgentDetailScreen> {
+class _AgentDetailScreenState extends State<AgentDetailScreen> with WidgetsBindingObserver {
+  AgentEditor? _editor;
+
+  /// Edits not saved yet, kept while this page is open: a sheet closes by swiping it down.
+  final _basics = BasicsDraft();
+
   /// This agent's sessions with their own worktree, shared with its workspace page.
   WorktreeList? _worktrees;
 
   Agent get agent => widget.agent;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  /// Back from the console (or anywhere): the agent may have been changed there.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _editor?.refresh();
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_worktrees != null) return;
     final app = AppScope.read(context);
+    _editor = AgentEditor(app.client, app.current!.orgId, agent.id, data: app.orgData)
+      ..addListener(_changed)
+      ..refresh();
     _worktrees = WorktreeList(app.client, app.current!.orgId, agent.id)..addListener(_changed);
     _worktrees!.more();
   }
@@ -42,20 +65,32 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _editor?.removeListener(_changed);
+    _editor?.dispose();
     _worktrees?.removeListener(_changed);
     _worktrees?.dispose();
     super.dispose();
+  }
+
+  /// Shows an editing sheet and says so when it saved.
+  Future<void> _edit(Future<bool?> Function() sheet) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final saved = AppLocalizations.of(context).agentEditSaved;
+    if (await sheet() == true && mounted) messenger.showSnackBar(SnackBar(content: Text(saved)));
   }
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
-    final data = AppScope.of(context).orgData;
+    final app = AppScope.of(context);
+    final data = app.orgData;
     return ListenableBuilder(
       listenable: data ?? ValueNotifier(0),
       builder: (context, _) {
-        final a = data?.agent(agent.id) ?? agent;
+        final a = data?.agent(agent.id) ?? _editor?.latest ?? agent;
+        final canEdit = app.canWrite && a.canEdit;
         final sessions = (data?.recent ?? const <Conversation>[])
             .where((c) => c.sessions.any((s) => s.agentId == a.id))
             .toList();
@@ -96,6 +131,12 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> {
                   ],
                 ]),
               ),
+              if (canEdit)
+                IconButton(
+                  tooltip: l.agentEditBasics,
+                  onPressed: () => _edit(() => showAgentBasicsSheet(context, _editor!, a, _basics)),
+                  icon: Icon(AppIcons.driveFileRenameOutline, size: 20, color: p.secondary),
+                ),
             ]),
             if (canChat) ...[
               const SizedBox(height: 16),
@@ -190,6 +231,10 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> {
                     ),
                   ),
               ]),
+            if (canEdit && hasAgentConsole(app)) ...[
+              const SizedBox(height: 24),
+              AgentConsoleCard(onTap: () => openAgentConsole(context, a.id)),
+            ],
           ]),
         );
       },

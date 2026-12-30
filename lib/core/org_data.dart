@@ -144,6 +144,15 @@ class OrgData extends ChangeNotifier {
     _notify();
   }
 
+  /// Puts an agent the server just returned (read again, or saved) in the list.
+  void putAgent(Agent a) {
+    final list = agents;
+    if (list == null) return;
+    agents = [for (final x in list) x.id == a.id ? a : x]
+      ..sort((x, y) => x.label.toLowerCase().compareTo(y.label.toLowerCase()));
+    _notify();
+  }
+
   Future<void> _lastSessions() async {
     try {
       final rows = await client.sessionRows(orgId, limit: 200);

@@ -62,7 +62,17 @@ class Agent {
     this.placementKind,
     this.setId,
     this.computers,
+    this.canEdit = false,
+    this.lastModifiedAt,
   });
+
+  /// This member may change the agent (never an organization Viewer, nor someone it is shared with to chat only).
+  /// An older server that does not say: no.
+  final bool canEdit;
+
+  /// When it was last changed, exactly as the server wrote it: an edit sends it back so a change made meanwhile by
+  /// someone else is refused instead of overwritten.
+  final String? lastModifiedAt;
 
   /// The Computers it may use; null when it has none.
   final AgentComputers? computers;
@@ -136,6 +146,8 @@ class Agent {
       workspace: AgentRepo.fromJson(m['workspace']),
       assistant: asMap(m['assistantMode'])['enabled'] == true,
       computers: AgentComputers.fromJson(m['computerUse']),
+      canEdit: m['canEdit'] == true,
+      lastModifiedAt: asStr(m['lastModifiedAt']),
     );
   }
 }
