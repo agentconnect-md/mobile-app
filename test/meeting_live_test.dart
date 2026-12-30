@@ -259,6 +259,25 @@ void main() {
     expect(find.textContaining('First'), findsNothing);
     expect(find.textContaining('Second'), findsWidgets);
     expect(position.pixels, at);
+
+    // A revision that can't be read says so instead of leaving another one's text under its name.
+    files.answer = Completer();
+    await tester.pumpWidget(body(3));
+    files.answer.completeError(SignedFetchException(404));
+    await read();
+    expect(find.textContaining('Second'), findsNothing);
+    expect(find.text('Artifact unavailable'), findsOneWidget);
+
+    // Nor does a late failure of a revision that was left count against the next one.
+    final slow = files.answer = Completer();
+    await tester.pumpWidget(body(4));
+    await read();
+    files.answer = Completer()..complete(_long('Fifth'));
+    await tester.pumpWidget(body(5));
+    await read();
+    slow.completeError(SignedFetchException(404));
+    await read();
+    expect(find.textContaining('Fifth'), findsWidgets);
     await tester.pumpWidget(const SizedBox());
   });
 
