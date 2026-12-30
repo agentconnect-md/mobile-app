@@ -18,6 +18,7 @@ import 'package:agentconnect/features/chat/elicit_card.dart';
 import 'package:agentconnect/features/sessions/session_screen.dart';
 import 'package:agentconnect/features/sessions/task_widgets.dart';
 import 'package:agentconnect/features/sessions/thread_screen.dart';
+import 'package:agentconnect/features/sessions/workspace_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -321,6 +322,25 @@ void main() {
                   agentName: 'Agent'))));
       await _settle(tester);
       _expectAnswerable();
+      await _answer(tester);
+      await _confirm(tester);
+      expect(api.answers, [['c', _staging]]);
+      expect(find.text('Submit answers'), findsNothing);
+    });
+
+    testWidgets("in a task opened from the workspace's list, whose details can't be read", (tester) async {
+      final api = _Api()..detail = null;
+      _tall(tester);
+      await tester.pumpWidget(wrapArtifactApp(
+          FakeArtifactApp(api),
+          Scaffold(
+              body: WorkspaceTasks(
+                  ws: const WorkspaceRef(agentId: 'agent', agentName: 'Agent', sessionId: 's', conversationId: 'c'),
+                  tasks: [AgentTask.fromJson(const {'sessionId': 'task', 'title': 'Deploy'})]))));
+      await _settle(tester);
+      await tester.tap(find.text('Deploy'));
+      await _settle(tester);
+      await _settle(tester);
       await _answer(tester);
       await _confirm(tester);
       expect(api.answers, [['c', _staging]]);

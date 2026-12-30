@@ -537,6 +537,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           sessionId: s.sessionId,
           agent: AppScope.read(context).orgData?.agent(s.agentId),
           title: _title,
+          conversationId: s.webchatConversationId,
         ),
         tasks: _tasks,
         threads: _threadList,
@@ -1055,7 +1056,12 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
               onPressed: () => openWorkspace(
                 context,
                 WorkspaceRef(
-                    agentId: s.agentId, agentName: s.agentName, sessionId: s.sessionId, agent: agent, title: title),
+                    agentId: s.agentId,
+                    agentName: s.agentName,
+                    sessionId: s.sessionId,
+                    agent: agent,
+                    title: title,
+                    conversationId: s.webchatConversationId),
                 tasks: _tasks,
                 threads: _threadList,
                 onOpenThread: (root) => _openThread(root, agent),
