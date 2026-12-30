@@ -492,6 +492,20 @@ void main() {
       expect(find.textContaining('enough artifact storage left'), findsOneWidget);
       expect(find.text('Try again'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      final handle = tester.ensureSemantics();
+      final cancel = find.semantics.byPredicate((n) => n.tooltip.contains('Cancel uploading'));
+      uploads.items.single
+        ..failure = null
+        ..stage = UploadStage.sending;
+      uploads.notifyListeners();
+      await tester.pump();
+      expect(cancel, findsOne);
+      uploads.items.single.stage = UploadStage.finishing;
+      uploads.notifyListeners();
+      await tester.pump();
+      expect(cancel, findsNothing, reason: 'nor for a screen reader');
+      handle.dispose();
+      uploads.items.single.stage = UploadStage.failed;
       uploads.dismiss(uploads.items.single);
       await tester.pump();
       expect(find.text('empty.txt'), findsNothing);

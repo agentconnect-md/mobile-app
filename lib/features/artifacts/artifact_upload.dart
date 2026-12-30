@@ -248,8 +248,11 @@ class _UploadRow extends StatelessWidget {
           if (item.stage == UploadStage.done && id != null)
             TextButton(onPressed: () => onOpen(id, name), child: Text(l.artifactOpen)),
           // Too late to cancel while it finishes; the space stays, so the row doesn't jump.
-          Visibility.maintain(
+          Visibility(
             visible: item.stage != UploadStage.finishing,
+            maintainState: true,
+            maintainAnimation: true,
+            maintainSize: true,
             child: IconButton(
               tooltip: item.going ? l.artifactUploadCancel(name) : l.artifactUploadDismiss(name),
               onPressed: () => uploads.dismiss(item),
