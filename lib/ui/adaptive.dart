@@ -65,7 +65,8 @@ Future<bool?> confirmDialog(
     context: context,
     builder: (c) => AlertDialog(
       title: Text(title),
-      content: Text(body),
+      // A long body scrolls between the title and the buttons.
+      content: SingleChildScrollView(child: Text(body)),
       actions: [
         TextButton(onPressed: () => Navigator.pop(c, false), child: Text(cancel)),
         TextButton(
