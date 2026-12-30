@@ -283,7 +283,9 @@ From `packages/control-plane/src/http/routes/crons.ts` and the console's `lib/ap
 - Older servers ignore the new keys. They honor `triggeredBy` (own chats only) and `tasks=exclude` and
   `dreams=exclude` for each unselected type. They cannot exclude ordinary conversations, so selections without
   Conversations may include those rows in the list, total and facets. The client keeps server pagination intact.
-- Badges and notifications still use the member's own web chats (`triggeredBy` without `mine`).
+- Badges and notifications still use the member's own web chats (`triggeredBy` without `mine`). That request
+  still returns meetings, so the app drops conversations with a `meeting: true` session itself, as `mine=true`
+  (agentconnect #5356) and `unreadMyChats` (agentconnect #5363) do. Older servers don't send `meeting`: nothing is dropped.
 - **`unread`** on session rows (flat and grouped `GET /sessions`): `true` on a webchat session whose `lastActivityAt`
   is after the caller's watermark; absent otherwise. A coordinator also counts its tasks' activity
   (`taskParentSessionId`), though its own `lastActivityAt` does not move. A session the member never opened has

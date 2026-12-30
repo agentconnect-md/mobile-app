@@ -450,7 +450,11 @@ class SessionRow {
     this.continuationAttachments = AttachPolicy.none,
     this.unread = false,
     this.pullRequestLinked,
+    this.meeting = false,
   });
+
+  /// A conversation opened for a Google Meeting (`meeting`); absent on older servers.
+  final bool meeting;
 
   /// The server links a GitHub pull request to this session (a review run, or one it opened); null from a server
   /// that predates the hint. A pull request found only through the session's branch is not counted.
@@ -555,6 +559,7 @@ class SessionRow {
         continuationAttachments: continuationAttachments,
         unread: unread,
         pullRequestLinked: pullRequestLinked,
+        meeting: meeting,
       );
 
   factory SessionRow.fromJson(dynamic j) {
@@ -594,6 +599,7 @@ class SessionRow {
       continuationAttachments: AttachPolicy.fromWire(m['continuationAttachments']),
       unread: m['unread'] == true,
       pullRequestLinked: m['pullRequestLinked'] is bool ? m['pullRequestLinked'] as bool : null,
+      meeting: m['meeting'] == true,
     );
   }
 }
@@ -645,6 +651,11 @@ class Conversation {
   }
 
   DateTime? get lastActivity => primary.lastActivityAt;
+
+  /// [list] without the conversations opened for a meeting, for what the app counts and announces itself. The
+  /// server's count and `mine=true` leave them out too; a chat that asked an agent to join one is an ordinary chat.
+  static List<Conversation> withoutMeetings(List<Conversation> list) =>
+      [for (final c in list) if (!c.sessions.any((s) => s.meeting)) c];
 
   ActivityState get state {
     var best = ActivityState.idle;

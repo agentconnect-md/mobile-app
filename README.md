@@ -33,7 +33,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   Choose any combination of Conversations, Tasks and Dreams. Clear all restores the default.
   A conversation held in the console or the app is named **Chat** (platform `webchat` on the wire), as in the console.
   The list shows the last reply and offers a new chat action. Unread conversations carry a dot and
-  keep their place. The Sessions tab counts unread chats the member started.
+  keep their place. The Sessions tab counts unread chats the member started, without meetings.
 - **Read and unread** (synced with the web console; `lib/core/read_state.dart`): session rows carry the
   Control Plane's `unread` for the signed-in member, a chat with activity (its own, or for a coordinator a task
   it owns) after they last had it open on any device. The app marks a conversation read with
@@ -419,7 +419,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   turns read anywhere (opened here, or read on the web so a later list says `unread: false`) its notification is
   removed. Tapping one opens that conversation. They carry the agent's name and the conversation's title, never
   message text or what an agent asked to run. The app icon's badge is the member's unread chats (of the 50
-  newest) plus the approval requests waiting (iOS and the Mac set it directly; Android launchers that show a count
+  newest, without meetings, which are not announced as replied either) plus the approval requests waiting (iOS and
+  the Mac set it directly; Android launchers that show a count
   take it from the latest notification). Code: `lib/core/desktop/presence.dart` (`Presence`), with the native side
   in `ios/Runner/AppDelegate.swift` (`Notifier`), `MainActivity.kt` and `macos/Runner/Notifier.swift`. On a phone
   they come only while the app runs: with notifications allowed, the live stream is kept for 3 minutes after the app
@@ -469,7 +470,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   checked; with nothing to check the work is cancelled. WorkManager runs it (`BackgroundPoll.kt`: periodic,
   15 minutes, network required, one unique work, kept across reboots), and the check itself is Dart
   (`lib/core/push/fallback.dart`, tested in `test/fallback_poll_test.dart`): for each such account it reads My
-  chats, the pending approval requests and `/me/attention`, compares them with what it last saw (session and
+  chats (without meetings), the pending approval requests and `/me/attention`, compares them with what it
+  last saw (session and
   approval ids only, in preferences: `poll.ledger.v1.<account>`) and posts, replaces or clears the same local
   notifications as the app (same rules, tag `conv:<sessionId>`, agent name and conversation title only; tapping
   one switches to its organization). The first check of an account only remembers what is there, nothing is
