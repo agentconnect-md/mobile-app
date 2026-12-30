@@ -1782,8 +1782,13 @@ class ChatController extends ChangeNotifier {
 
   /// Run settings for the session's next turn. Optimistic: the next status
   /// snapshot confirms. Callers must have write access (403 otherwise).
-  void setModel(String model) => _runChange({'type': 'set_model', 'model': model},
-      RunStatus(model: model));
+  void setModel(String model) {
+    // The efforts reported belong to the model before.
+    if (run != null && run!.model != model) run = run!.withoutEfforts();
+    _runChange({'type': 'set_model', 'model': model}, RunStatus(model: model));
+  }
+
+  /// An empty [effort] goes back to the model's own.
   void setEffort(String effort) => _runChange({'type': 'set_effort', 'effort': effort},
       RunStatus(effort: effort));
   void setPermissionMode(String mode) => _runChange(

@@ -40,8 +40,12 @@ List<String> _values(dynamic options) => [
 
 /// What a runtime on a daemon offers a conversation before its session reports anything itself.
 class RuntimeOffer {
-  const RuntimeOffer({this.models = const [], this.permissionModes = const [], this.defaultPermissionMode});
+  const RuntimeOffer(
+      {this.models = const [], this.defaultModel, this.permissionModes = const [], this.defaultPermissionMode});
   final List<RuntimeModel> models;
+
+  /// What runs when no model is chosen.
+  final String? defaultModel;
   final List<String> permissionModes;
   final String? defaultPermissionMode;
 
@@ -51,13 +55,17 @@ class RuntimeOffer {
     final catalog = asMap(profile['modelCatalog']);
     return RuntimeOffer(
       models: RuntimeModel.listFromProfile(profile),
+      defaultModel: asStr(catalog['defaultModel']),
       permissionModes: _values(catalog['permissionModes']),
       defaultPermissionMode: asStr(catalog['defaultPermissionMode']),
     );
   }
 
-  /// What the model a session names offers; null when it isn't one of [models].
-  RuntimeModel? model(String? reported) => reported == null ? null : runtimeModelFor(reported, models);
+  /// What the model a session names offers (none named: the runtime's default); null when it isn't one of [models].
+  RuntimeModel? model(String? reported) => switch (reported ?? defaultModel) {
+        final id? => runtimeModelFor(id, models),
+        null => null,
+      };
 }
 
 String _slug(String text) =>

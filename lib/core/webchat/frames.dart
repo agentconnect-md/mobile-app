@@ -176,6 +176,23 @@ class RunStatus {
     );
   }
 
+  RunStatus withoutEfforts() => RunStatus(
+        sessionId: sessionId,
+        model: model,
+        effort: effort,
+        permissionMode: permissionMode,
+        models: models,
+        permissionModes: permissionModes,
+        fastMode: fastMode,
+        fastModeAvailable: fastModeAvailable,
+        steerable: steerable,
+        contextUsed: contextUsed,
+        contextSize: contextSize,
+        totalTokens: totalTokens,
+        costAmount: costAmount,
+        costCurrency: costCurrency,
+      );
+
   /// A later partial snapshot only replaces the fields it carries.
   RunStatus merge(RunStatus o) => RunStatus(
         sessionId: o.sessionId ?? sessionId,

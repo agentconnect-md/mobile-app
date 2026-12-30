@@ -977,7 +977,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     }
     if (efforts != null && efforts.isNotEmpty) {
       out.add(ControlCommand(
-          ControlName.effort, [for (final e in efforts) ControlChoice(e, effortLabel(l, e), current: e == effort)]));
+          ControlName.effort, [for (final e in efforts) ControlChoice(e, effortLabel(l, _runAgent?.runtime, e), current: e == effort)]));
     }
     if (perms != null && perms.isNotEmpty) {
       out.add(ControlCommand(ControlName.permission,
@@ -1036,7 +1036,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
       case ControlName.newSession:
         unawaited(_startOver());
       case ControlName.model:
-        if (value != null) chat.setModel(value);
+        if (value != null) RunOptions.setModel(chat, widget.runDefaults!, _offer(), value);
       case ControlName.effort:
         if (value != null) chat.setEffort(value);
       case ControlName.permission:

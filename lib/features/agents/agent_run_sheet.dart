@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/models.dart';
 import '../../core/api/runtime_catalog.dart';
+import '../../core/api/runtime_efforts.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/theme.dart';
@@ -257,13 +258,13 @@ class _AgentRunSheetState extends State<AgentRunSheet> {
   }
 
   /// The runtime's names, without a prefix it repeats on every one ("Thinking: low").
-  static List<String> _effortNames(AppLocalizations l, List<RuntimeOption> efforts) {
-    final names = [for (final e in efforts) e.name ?? effortLabel(l, e.value)];
+  List<String> _effortNames(AppLocalizations l, List<RuntimeOption> efforts) {
+    final names = [for (final e in efforts) e.name ?? effortLabel(l, _choice.runtime, e.value)];
     final cut = names.first.indexOf(': ') + 2;
     if (names.length < 2 || cut < 2) return names;
     final prefix = names.first.substring(0, cut);
     if (names.any((n) => !n.startsWith(prefix) || n.length == cut)) return names;
-    return [for (final n in names) effortLabel(l, n.substring(cut))];
+    return [for (final n in names) n[cut].toUpperCase() + n.substring(cut + 1)];
   }
 
   @override
@@ -276,9 +277,10 @@ class _AgentRunSheetState extends State<AgentRunSheet> {
     final locked = _modelLocked || _busy;
     final model = _choice.model ?? profile?.preferredModel;
     final capability = profile?.capability(model);
-    final efforts = capability?.efforts ?? const <RuntimeOption>[];
-    final effort = _choice.effort ??
-        (efforts.any((e) => e.value == 'default') ? 'default' : capability?.defaultEffort);
+    final efforts = profile?.efforts(model) ??
+        // The daemon was read and doesn't list the runtime.
+        [if (_profiles != null) for (final e in fixedEfforts(_choice.runtime)) RuntimeOption(e)];
+    final effort = effortShown(_choice.effort, [for (final e in efforts) e.value], capability?.defaultEffort);
     final at = efforts.indexWhere((e) => e.value == effort);
     final modes = profile?.permissionModes ?? const <RuntimeOption>[];
     final mode = _choice.permissionMode ?? profile?.defaultPermissionMode;
@@ -324,7 +326,7 @@ class _AgentRunSheetState extends State<AgentRunSheet> {
                   ? _effortNames(l, efforts)[at]
                   : effort == null
                       ? l.agentModeRuntimeDefault
-                      : effortLabel(l, effort),
+                      : effortLabel(l, _choice.runtime, effort),
               onTap: locked || efforts.isEmpty ? null : () => _pickEffort(efforts, effort),
             ),
           if (!_modelLocked && (capability?.fastMode ?? false))

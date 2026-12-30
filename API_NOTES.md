@@ -204,9 +204,19 @@ All with existing endpoints / frames:
   (a session reports a concrete id such as `claude-sonnet-5-6` for the offered `sonnet`; `runtimeModelFor` matches them as
   the console's `catalogModelFor` does). Efforts, the default effort and fast mode then come from that catalog model
   (`efforts[]`, `defaultEffort`, `fastMode`), permission presets from `modelCatalog.permissionModes[]`; what neither
-  says is not offered. A list the session reports counts even when empty. `Agent.chatActions` (`talk` / `approve` /
+  says is not offered, except effort (next entry). A list the session reports counts even when empty; its efforts count
+  for the model it reported them for. `Agent.chatActions` (`talk` / `approve` /
   `settings`) gates the settings commands as in the console; absent, the server decides. The relay stamps the caller's
   role; non-editors may be refused.
+- **Effort levels** (`runtime_efforts.dart`, one rule for an agent and a chat, the console's): a model's reported
+  `efforts` are what it offers, `[]` meaning none. A model without the field (Claude Code reports them for `default`
+  only), or an older server without `modelCatalog`, gets the runtime's fixed list: `low` … `xhigh` for Codex, those and
+  `max`, `ultracode` for the others, none for opencode. No model means `modelCatalog.defaultModel`. Shown: the stored
+  level, else `default` where offered, else the model's `defaultEffort`, else none. Another model keeps the level if it
+  offers it, else takes its `defaultEffort`, else the nearest offered (lower first), else none; another runtime starts
+  over. An agent in a group or in Cloud has no `daemonId`: an online daemon of its set is read. As in the console, a
+  chat offers levels only when there is one to show, and none for an agent whose models are picked by decision unless
+  the session reports them; `set_effort` with `''` goes back to the model's own.
 - **Starting over** (`/new`): `{type:'new_session'}` on the web chat socket, answered
   `{type:'new_session', ack:{accepted, reason}}` with `rotated` (a coordinator went on in a new session), `cleared` or
   `empty`, else `busy` or a refusal in words; no answer within 15 s counts as failed. Needs `webchat-new-session-v1`
@@ -632,7 +642,7 @@ no new server route.
   Tools tab.
 - `runtime`, `model`, `reasoningEffort`, `fastMode` and `permissionMode` are saved without checking that the daemon has
   them, so the app offers only what `GET /orgs/{org}/daemons/{id}` reports (`runtimeProfiles`; the fleet reads leave
-  each model's efforts out). An agent's `execution` strategy can have its own model list
+  each model's efforts out), plus the fixed effort levels where it says nothing about them ("Effort levels" above). An agent's `execution` strategy can have its own model list
   (`runtimeProfiles[].strategies`).
 - A new `runtime` without a `permissionMode` makes the server pick one: the runtime's automatic mode, else the one
   that never asks. The app sends the mode it shows.

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/api/models.dart';
+import '../../core/api/runtime_efforts.dart';
 import '../../core/api/runtime_models.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/webchat/chat_controller.dart';
@@ -20,7 +21,10 @@ import '../../ui/adaptive.dart';
       _ => (id, null),
     };
 
-String effortLabel(AppLocalizations l, String id) => switch (id) {
+/// An effort level as the web console names it; Codex has names of its own.
+String effortLabel(AppLocalizations l, String? runtime, String id) => switch (id) {
+      'low' when isCodex(runtime) => l.effortLight,
+      'xhigh' => isCodex(runtime) ? l.effortExtraHigh : l.effortExtra,
       'low' => l.effortLow,
       'medium' => l.effortMedium,
       'high' => l.effortHigh,
@@ -37,6 +41,12 @@ class RunDefaults {
 
   /// The model the conversation runs on: what it reported last, else what it was opened with.
   String? modelOf(ChatController? chat) => chat?.run?.model ?? model;
+
+  /// The effort it runs with: what it reported last, else what it was opened with, else its agent's. Null: the model's.
+  String? effortOf(ChatController? chat) {
+    final e = chat?.run?.effort ?? effort ?? agent?.effort;
+    return e == null || e.isEmpty ? null : e;
+  }
 }
 
 /// "claude-sonnet… · high" and "Auto" chips under the message box.
@@ -56,7 +66,7 @@ class RunChips extends StatelessWidget {
     final p = context.pal;
     final run = chat?.run;
     final model = defaults.modelOf(chat);
-    final effort = run?.effort ?? defaults.effort;
+    final effort = defaults.effortOf(chat);
     final perm = run?.permissionMode ?? defaults.permissionMode;
     Widget chip(Widget child) => InkWell(
           onTap: onOpen,
@@ -83,7 +93,11 @@ class RunChips extends StatelessWidget {
                   showDot: false),
               const SizedBox(width: 6),
               Flexible(
-                child: Text([modelName(model, models), if (effort != null) effortLabel(l, effort).toLowerCase()].join(' · '),
+                child: Text(
+                    [
+                      modelName(model, models),
+                      if (effort != null) effortLabel(l, defaults.agent?.runtime, effort).toLowerCase(),
+                    ].join(' · '),
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 12, color: p.ink)),
               ),
             ])),
@@ -124,16 +138,34 @@ class RunOptions {
     final current = defaults.modelOf(chat);
     final (models, model) = modelChoices(run?.models, offer.models, current);
     final known = offer.model(current);
+    final offered = run?.efforts ?? _effortsOf(defaults, known);
+    final effort = effortShown(defaults.effortOf(chat), offered, known?.defaultEffort);
     return RunOptions._(
       models,
       model,
-      run?.efforts ?? known?.efforts,
-      run?.effort ?? defaults.effort ?? known?.defaultEffort,
+      // As in the console, a chat offers levels only when there is one to mark.
+      effort == null || offered.isEmpty ? null : [if (!offered.contains(effort)) effort, ...offered],
+      effort,
       run?.permissionModes ?? (offer.permissionModes.isEmpty ? null : offer.permissionModes),
       run?.permissionMode ?? defaults.permissionMode ?? offer.defaultPermissionMode,
       run?.fastModeAvailable ?? known?.fastMode ?? false,
       run?.fastMode == true,
     );
+  }
+
+  /// The levels [model] offers. Without a runtime of its own (By decision) only what is reported counts.
+  static List<String> _effortsOf(RunDefaults defaults, RuntimeModel? model) =>
+      model?.efforts ??
+      ((defaults.agent?.modelByDecision ?? true) ? const [] : fixedEfforts(defaults.agent?.runtime));
+
+  /// Changes the model, and the effort with it where the new one lacks the level. The one that runs changes nothing.
+  static void setModel(ChatController chat, RunDefaults defaults, RuntimeOffer offer, String id) {
+    if (id == RunOptions.of(chat, defaults, offer).model) return;
+    final was = defaults.effortOf(chat);
+    final to = offer.model(id);
+    final effort = effortAfter(was, _effortsOf(defaults, to), to?.defaultEffort);
+    chat.setModel(id);
+    if (effort != was) chat.setEffort(effort ?? '');
   }
 
   final List<String>? models;
@@ -149,7 +181,7 @@ class RunOptions {
 }
 
 /// Model / Effort / Permission for the session's next turn, from what the
-/// session reports or its runtime offers (no invented options). Changes go over the live chat.
+/// session reports or its runtime offers. Changes go over the live chat.
 Future<void> showRunSettings(BuildContext context,
     {required ChatController chat, required RunDefaults defaults, RuntimeOffer offer = RuntimeOffer.none}) {
   final app = AppScope.read(context);
@@ -218,14 +250,14 @@ class _RunSheet extends StatelessWidget {
               SectionHeader(l.fieldModel, trailing: defaults.agent?.runtime),
               GroupCard(children: [
                 for (final m in models) if (modelName(m, offered) case final name)
-                    radioRow(name, null, m == model, () => chat.setModel(m), monoTitle: name == m),
+                    radioRow(name, null, m == model, () => RunOptions.setModel(chat, defaults, offer, m), monoTitle: name == m),
               ]),
             ],
             if (efforts != null && efforts.isNotEmpty) ...[
               SectionHeader(l.effort),
               Segmented<String>(
-                items: [for (final e in efforts) (e, effortLabel(l, e))],
-                value: efforts.contains(effort) ? effort! : efforts.first,
+                items: [for (final e in efforts) (e, effortLabel(l, defaults.agent?.runtime, e))],
+                value: effort!,
                 onChanged: chat.setEffort,
               ),
             ],
