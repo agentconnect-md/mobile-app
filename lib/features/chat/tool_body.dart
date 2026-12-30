@@ -57,8 +57,11 @@ List<(ToolPart, String)> toolBodyParts(String? body) {
 
   if (m['rawInput'] case final input?) add(ToolPart.input, _value(input));
   if (m['rawOutput'] ?? m['output'] ?? m['result'] case final output?) add(ToolPart.output, _value(output));
-  if (m['content'] case final List content) {
-    add(ToolPart.content, content.map(_block).where((s) => s.isNotEmpty).join('\n'));
+  switch (m['content']) {
+    case final List content:
+      add(ToolPart.content, content.map(_block).where((s) => s.isNotEmpty).join('\n'));
+    case final String text:
+      add(ToolPart.content, text);
   }
   // Nothing to show of a call that is only named; a body of another shape is shown as it is.
   if (out.isEmpty && !m.containsKey('toolCallId') && !m.containsKey('status') && m.isNotEmpty) {
