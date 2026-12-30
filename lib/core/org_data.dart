@@ -9,6 +9,7 @@ import 'api/schedules.dart';
 import 'read_state.dart';
 import 'session_titles.dart';
 import 'streaming/live_updates.dart';
+import 'webchat/shared_file.dart' show messageCopyText;
 
 /// Org-wide lists shared by Home, Agents and Infra: agents, machines and the
 /// most recent conversations. Refreshed on every live event (debounced) and on
@@ -361,7 +362,7 @@ class PreviewCache extends ChangeNotifier {
       String? last;
       for (final m in page.messages.reversed) {
         if (m.kind == 'text' && m.sender == s.agentId && m.text.trim().isNotEmpty) {
-          last = m.text.trim();
+          last = messageCopyText(m.text.trim());
           break;
         }
       }

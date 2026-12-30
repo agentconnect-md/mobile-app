@@ -188,7 +188,7 @@ void main() {
         expect(api.queriesFor(path).single['dreams'], 'exclude');
       }
       expect(find.text('16 sessions'), findsOneWidget);
-      expect(find.text('Coordinator'), findsOneWidget);
+      expect(find.textContaining('Coordinator', findRichText: true), findsOneWidget);
       expect(find.text('Ordinary discussion'), findsOneWidget);
       expect(find.text('Release task'), findsNothing);
 

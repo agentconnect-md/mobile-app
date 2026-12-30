@@ -222,9 +222,14 @@ void main() {
                   SessionRow.fromJson({'sessionId': 's', 'title': 'Launch review', 'platform': 'webchat', if (meeting) 'meeting': true}),
                 ]))));
     await tester.pumpWidget(tile(true));
-    expect(find.text('Meeting'), findsOneWidget);
+    expect(find.textContaining(' · Meeting', findRichText: true), findsOneWidget);
     await tester.pumpWidget(tile(false));
-    expect(find.text('Meeting'), findsNothing);
+    expect(find.textContaining('Meeting', findRichText: true), findsNothing);
+    // Large text leaves no room beside the place: a line of its own.
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(tile(true));
+    expect(find.text('Meeting'), findsOneWidget);
   });
 
   test('a renamed session is still a meeting’s', () {

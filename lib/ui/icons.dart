@@ -73,6 +73,7 @@ abstract final class AppIcons {
   static IconData get inventory2Outlined => _sf ? CupertinoIcons.archivebox : Icons.inventory_2_outlined;
   static IconData get iosShare => _sf ? CupertinoIcons.share : Icons.ios_share;
   static IconData get keyOutlined => _sf ? CupertinoIcons.lock_shield : Icons.key_outlined;
+  static IconData get keyboardArrowUp => _sf ? CupertinoIcons.chevron_up : Icons.keyboard_arrow_up;
   static IconData get keyboardArrowDown => _sf ? CupertinoIcons.chevron_down : Icons.keyboard_arrow_down;
   static IconData get layersOutlined => _sf ? CupertinoIcons.layers : Icons.layers_outlined;
   static IconData get lightModeOutlined => _sf ? CupertinoIcons.sun_max : Icons.light_mode_outlined;
