@@ -242,36 +242,64 @@ void main() {
       await _close(tester);
     });
 
-    testWidgets('changing who a new chat is with loses neither draft nor files', (tester) async {
+    testWidgets('changing who a new chat is with loses neither draft nor files, and mixes up none', (tester) async {
       final app = _App();
       const open = ValueKey('open chat');
       final store = DraftStore.instance;
       final owner = DraftStore.ownerOf(app.current!);
       ChatView fresh(List<String> roster, [Key? key]) =>
           _view(sessionId: null, conversationId: null, roster: roster, key: key);
-      await _open(tester, app, fresh(['a']));
-      await tester.enterText(find.byType(TextField), 'for Alpha');
-      await _close(tester);
-      final files = AttachTray(client: app.client, orgId: 'o', agentId: 'a', uploads: true)
-        ..add([('notes.txt', Uint8List.fromList([65]), 'text/plain')]);
-      store.stash(owner, 'n:a', files);
+      AttachTray file(String name) => AttachTray(client: app.client, orgId: 'o', agentId: 'a', uploads: false)
+        ..add([(name, Uint8List.fromList(utf8.encode('hi')), 'image/png')]);
+      Finder field() => find.byType(TextField);
+
+      // Taken out of a room before the first message: what waits for Alpha alone comes up.
+      store
+        ..write(owner, 'n:a', 'for Alpha')
+        ..write(owner, 'n:a,b', 'for both');
       await _open(tester, app, fresh(['a', 'b'], open));
-      await tester.enterText(find.byType(TextField), 'for both');
+      expect(_box(tester), 'for both');
       await _open(tester, app, fresh(['a'], open));
-      expect(_box(tester), 'for both', reason: 'the open text stays in front of the person');
-      await tester.enterText(find.byType(TextField), 'for both, longer');
+      expect(_box(tester), 'for Alpha');
+      await tester.enterText(field(), 'for Alpha, private');
       await _close(tester);
-      expect(store.read(owner, 'n:a'), 'for Alpha');
-      expect(store.read(owner, 'n:a,b'), 'for both, longer');
-      expect(store.unstash(owner, 'n:a'), same(files));
-      files.dispose();
+      expect(store.read(owner, 'n:a'), 'for Alpha, private');
+      expect(store.read(owner, 'n:a,b'), 'for both');
+
+      // Added while writing: the text stays in view, and is kept for the ones it was begun for.
+      await _open(tester, app, fresh(['a'], open));
+      await _open(tester, app, fresh(['a', 'b'], open));
+      expect(_box(tester), 'for Alpha, private');
+      await _close(tester);
+      expect(store.read(owner, 'n:a'), 'for Alpha, private');
+      expect(store.read(owner, 'n:a,b'), 'for both');
+
+      // An empty room of two, down to one with only a file waiting.
+      store
+        ..write(owner, 'n:a', '')
+        ..write(owner, 'n:a,b', '');
+      store.stash(owner, 'n:a', file('photo.png'));
+      expect(store.has(owner, 'n:a'), isTrue);
+      await _open(tester, app, fresh(['a', 'b'], open));
+      expect(store.has(owner, 'n:a'), isTrue);
+      // Not settled: the picture's progress wheel turns while it is read.
+      await tester.pumpWidget(_page(app, fresh(['a'], open)));
+      await tester.pump();
+      expect(store.has(owner, 'n:a'), isFalse, reason: 'the picture is on the page now');
+      await tester.enterText(field(), 'secret');
+      await _close(tester);
+      expect(store.has(owner, 'n:a,b'), isFalse);
+      expect(store.read(owner, 'n:a'), 'secret');
+      final back = store.unstash(owner, 'n:a')!;
+      expect(back.items.single.name, 'photo.png');
+      back.dispose();
 
       // Nothing waits for the new set: the draft goes along.
-      await _open(tester, app, fresh(['a', 'b'], open));
-      await _open(tester, app, fresh(['a', 'b', 'c'], open));
+      await _open(tester, app, fresh(['a'], open));
+      await _open(tester, app, fresh(['a', 'c'], open));
       await _close(tester);
-      expect(store.read(owner, 'n:a,b'), isNull);
-      expect(store.read(owner, 'n:a,b,c'), 'for both, longer');
+      expect(store.read(owner, 'n:a'), isNull);
+      expect(store.read(owner, 'n:a,c'), 'secret');
     });
 
     testWidgets('a chat started from Home leaves what was typed for a new one', (tester) async {
