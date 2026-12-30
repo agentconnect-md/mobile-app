@@ -74,6 +74,12 @@ class EditSheet extends StatelessWidget {
   }
 }
 
+/// Closes the sheet at [context] after its save. One the person closed meanwhile is still on its way out: popping then
+/// would take the page under it.
+void closeEditSheet(BuildContext context) {
+  if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context, true);
+}
+
 /// Why something was not saved: read out, and never by color alone.
 class EditError extends StatelessWidget {
   const EditError(this.text, {super.key});

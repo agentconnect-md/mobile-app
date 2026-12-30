@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:agentconnect/core/api/api_client.dart';
 import 'package:agentconnect/core/api/models.dart';
 import 'package:agentconnect/core/org_data.dart';
@@ -211,6 +213,70 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Offline name'), findsOneWidget);
     expect(canSave(tester), isTrue);
+  });
+
+  testWidgets('opened again after someone else changed it: their text is shown before anything is saved', (tester) async {
+    final api = await open(tester);
+    await tester.tap(find.byTooltip(l.agentEditBasics));
+    await tester.pumpAndSettle();
+    await tester.enterText(field(l.agentDescription), 'My text');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    api.change({'description': 'Console text'});
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    // Twice: closing without a decision does not make the note go away.
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byTooltip(l.agentEditBasics));
+      await tester.pumpAndSettle();
+      expect(find.text('My text'), findsOneWidget);
+      expect(find.text(l.agentNowReads('Console text')), findsOneWidget);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+    }
+    expect(api.patches, isEmpty);
+  });
+
+  testWidgets('opened again with the agent unreadable: Save is still refused over a change', (tester) async {
+    final api = await open(tester);
+    await tester.tap(find.byTooltip(l.agentEditBasics));
+    await tester.pumpAndSettle();
+    await tester.enterText(field(l.agentDescription), 'My text');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    api.change({'description': 'Console text'});
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    api.readError = NetworkException();
+    await tester.tap(find.byTooltip(l.agentEditBasics));
+    await tester.pumpAndSettle();
+    api.readError = null;
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(api.agentRow['description'], 'Console text');
+    expect(find.text(l.agentNowReads('Console text')), findsOneWidget);
+  });
+
+  testWidgets('closed while it saves: the page under the sheet stays', (tester) async {
+    final api = await open(tester);
+    await tester.tap(find.byTooltip(l.agentEditBasics));
+    await tester.pumpAndSettle();
+    await tester.enterText(field(l.agentDisplayName), 'Late');
+    await tester.pump();
+    final answer = api.writeGate = Completer<void>();
+    await tester.tap(save);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pump(const Duration(milliseconds: 20));
+    answer.complete();
+    await tester.pumpAndSettle();
+    expect(api.agentRow['displayName'], 'Late');
+    expect(find.byType(AgentDetailScreen), findsOneWidget);
+    expect(find.text('Late'), findsWidgets);
   });
 
   testWidgets('back in front: the agent is read again', (tester) async {

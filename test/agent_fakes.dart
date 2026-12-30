@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:agentconnect/core/api/api_client.dart';
 import 'package:agentconnect/core/api/models.dart';
 import 'package:agentconnect/core/auth/account.dart';
@@ -51,6 +53,12 @@ class FakeAgentApi extends ApiClient {
   /// Thrown by the next writes, instead of saving.
   Object? writeError;
 
+  /// Thrown by reads of the agent.
+  Object? readError;
+
+  /// Holds the next write until completed.
+  Completer<void>? writeGate;
+
   /// Runs before a write is looked at: what someone else does meanwhile.
   void Function()? beforeWrite;
 
@@ -76,7 +84,8 @@ class FakeAgentApi extends ApiClient {
       ];
     }
     if (path == '/orgs/org/agents/a1') {
-      if (method == 'GET') return agentRow;
+      if (method == 'GET') return readError != null ? throw readError! : agentRow;
+      await writeGate?.future;
       final before = beforeWrite;
       beforeWrite = null;
       before?.call();

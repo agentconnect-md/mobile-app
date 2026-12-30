@@ -11,6 +11,19 @@ import 'edit_sheet.dart';
 class BasicsDraft {
   String? name;
   String? description;
+
+  /// The agent the text was typed over. Opened again, the sheet compares with this one, not with a newer copy the page
+  /// read meanwhile, so a change someone else made in between is still noticed.
+  Agent? base;
+
+  /// What someone else saved in a field that was being edited.
+  String? theirName;
+  String? theirDescription;
+
+  void clear() {
+    name = description = theirName = theirDescription = null;
+    base = null;
+  }
 }
 
 /// Edits an agent's display name and description. True when saved.
@@ -36,13 +49,10 @@ class AgentBasicsSheet extends StatefulWidget {
 
 class _AgentBasicsSheetState extends State<AgentBasicsSheet> {
   /// The agent these edits are made to: what an untouched field shows, and what Save compares with.
-  late Agent _base = widget.agent;
+  late Agent _base = widget.draft.base ?? widget.agent;
   late final _name = TextEditingController(text: widget.draft.name ?? _nameOf(_base));
   late final _description = TextEditingController(text: widget.draft.description ?? _descriptionOf(_base));
 
-  /// What someone else saved in a field the person was editing.
-  String? _theirName;
-  String? _theirDescription;
   bool _busy = false;
   String? _error;
 
@@ -73,9 +83,12 @@ class _AgentBasicsSheetState extends State<AgentBasicsSheet> {
   }
 
   void _typed() {
-    widget.draft
+    final draft = widget.draft
       ..name = _name.text == _nameOf(_base) ? null : _name.text
       ..description = _description.text == _descriptionOf(_base) ? null : _description.text;
+    if (draft.name == null) draft.theirName = null;
+    if (draft.description == null) draft.theirDescription = null;
+    draft.base = draft.name == null && draft.description == null ? null : _base;
     setState(() {});
   }
 
@@ -98,14 +111,14 @@ class _AgentBasicsSheetState extends State<AgentBasicsSheet> {
       if (typedName == _nameOf(was)) {
         _name.text = _nameOf(now);
       } else {
-        _theirName = _nameOf(now);
+        widget.draft.theirName = _nameOf(now);
       }
     }
     if (_descriptionOf(now) != _descriptionOf(was)) {
       if (typedDescription == _descriptionOf(was)) {
         _description.text = _descriptionOf(now);
       } else {
-        _theirDescription = _descriptionOf(now);
+        widget.draft.theirDescription = _descriptionOf(now);
       }
     }
     _typed();
@@ -120,10 +133,8 @@ class _AgentBasicsSheetState extends State<AgentBasicsSheet> {
     try {
       await widget.editor.save(_base, _changes);
       // Also when the sheet was closed meanwhile: these edits are done.
-      widget.draft
-        ..name = null
-        ..description = null;
-      if (mounted) Navigator.pop(context, true);
+      widget.draft.clear();
+      if (mounted) closeEditSheet(context);
     } catch (e) {
       if (isAgentConflict(e)) await _readAgain();
       if (mounted) setState(() => _error = agentEditError(l, e));
@@ -156,7 +167,7 @@ class _AgentBasicsSheetState extends State<AgentBasicsSheet> {
           decoration: InputDecoration(
             labelText: l.agentDisplayName,
             hintText: _base.name,
-            helperText: _base.builtin ? l.agentBuiltinName : theirs(_theirName) ?? l.agentDisplayNameHelp(_base.name),
+            helperText: _base.builtin ? l.agentBuiltinName : theirs(widget.draft.theirName) ?? l.agentDisplayNameHelp(_base.name),
             helperMaxLines: 3,
           ),
         ),
@@ -171,7 +182,7 @@ class _AgentBasicsSheetState extends State<AgentBasicsSheet> {
           decoration: InputDecoration(
             labelText: l.agentDescription,
             alignLabelWithHint: true,
-            helperText: theirs(_theirDescription) ?? l.agentDescriptionHelp,
+            helperText: theirs(widget.draft.theirDescription) ?? l.agentDescriptionHelp,
             helperMaxLines: 6,
           ),
         ),
