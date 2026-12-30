@@ -619,15 +619,6 @@ class SteerTag extends StatelessWidget {
   }
 }
 
-/// What "Copy text" takes of an agent's message: without the line that stands for a file or an artifact.
-String messageCopyText(String text) {
-  final caption = parseArtifactMarker(text)?.caption.trimRight();
-  if (caption != null) return caption.isEmpty ? text : caption;
-  final shared = sharedFileMarker(text);
-  if (shared == null) return text;
-  return shared.caption.isEmpty ? shared.file.name : shared.caption;
-}
-
 /// An agent id cut short, for an agent the organization's list doesn't name.
 String shortAgentId(String id) => id.length > 8 ? id.substring(0, 8) : id;
 

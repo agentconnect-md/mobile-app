@@ -251,6 +251,8 @@ void main() {
     expect(ctl.filters.active, isFalse);
     expect(ctl.filters.kinds, {SessionKind.conversation});
 
+    await tester.ensureVisible(find.text('Trigger'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Trigger'));
     await tester.pumpAndSettle();
     for (final h in ['AGENTS', 'PEOPLE', 'SCHEDULES', 'EVENTS']) {
