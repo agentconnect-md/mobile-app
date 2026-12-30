@@ -98,7 +98,9 @@ class _PickerState extends State<_Picker> {
         // The sheet stands on the keyboard, and stays clear of the status bar above it (48: its drag handle).
         final screen = MediaQuery.sizeOf(context).height;
         final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-        final h = min(screen * 0.6, max(0.0, screen - keyboard - MediaQuery.viewPaddingOf(context).top - 48));
+        // On the Mac it is a dialog (its margins and close button: 92), which a low window gives more than its share.
+        final room = isMacOS ? screen - 92 : screen - keyboard - MediaQuery.viewPaddingOf(context).top - 48;
+        final h = min(max(screen * 0.6, 400.0), max(0.0, room));
         Widget body;
         if (data?.agents == null && data?.agentsError == null) {
           body = const Center(child: Spinner());
@@ -236,8 +238,18 @@ class _PickerState extends State<_Picker> {
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    RosterChips(roster: _chosen, onRemove: _toggle, flagged: {...rosterBlocks(_chosen, machines).keys}),
-                    if (problems.isNotEmpty) RosterProblems(lines: problems),
+                    // Many or long names scroll here, the latest in view, and leave the list its room.
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: max(52, h * 0.25)),
+                      child: SingleChildScrollView(
+                        reverse: true,
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          RosterChips(
+                              roster: _chosen, onRemove: _toggle, flagged: {...rosterBlocks(_chosen, machines).keys}),
+                          if (problems.isNotEmpty) RosterProblems(lines: problems),
+                        ]),
+                      ),
+                    ),
                     const SizedBox(height: 8),
                     FilledButton(
                       onPressed: problems.isEmpty ? () => Navigator.pop(context, List<Agent>.of(_chosen)) : null,
