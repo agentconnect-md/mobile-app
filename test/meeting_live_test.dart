@@ -234,17 +234,18 @@ void main() {
     Widget body(int n) => wrapArtifactApp(
         FakeArtifactApp(api),
         Scaffold(body: ArtifactBody(revision: rev(n), files: files, onDownload: () {}, onOpenInBrowser: () {})));
-    // Reading and highlighting leave the tester's clock.
-    Future<void> read() async {
-      for (var i = 0; i < 5; i++) {
+    // Reading and highlighting leave the tester's clock: however long they take, [until] is what they end in.
+    Future<void> read({Finder? until}) async {
+      for (var i = 0; i < (until == null ? 5 : 500); i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
         await tester.pump();
+        if (until != null && until.evaluate().isNotEmpty) return;
       }
     }
 
     files.answer.complete(_long('First'));
     await tester.pumpWidget(body(1));
-    await read();
+    await read(until: find.byType(ListView));
     await tester.drag(find.byType(ListView), const Offset(0, -900));
     await tester.pump();
     final position = tester.state<ScrollableState>(find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable))).position;
@@ -255,7 +256,7 @@ void main() {
     await read();
     expect(find.textContaining('First'), findsWidgets);
     files.answer.complete(_long('Second'));
-    await read();
+    await read(until: find.textContaining('Second'));
     expect(find.textContaining('First'), findsNothing);
     expect(find.textContaining('Second'), findsWidgets);
     expect(position.pixels, at);
@@ -264,7 +265,7 @@ void main() {
     files.answer = Completer();
     await tester.pumpWidget(body(3));
     files.answer.completeError(SignedFetchException(404));
-    await read();
+    await read(until: find.text('Artifact unavailable'));
     expect(find.textContaining('Second'), findsNothing);
     expect(find.text('Artifact unavailable'), findsOneWidget);
 
@@ -274,7 +275,7 @@ void main() {
     await read();
     files.answer = Completer()..complete(_long('Fifth'));
     await tester.pumpWidget(body(5));
-    await read();
+    await read(until: find.textContaining('Fifth'));
     slow.completeError(SignedFetchException(404));
     await read();
     expect(find.textContaining('Fifth'), findsWidgets);
