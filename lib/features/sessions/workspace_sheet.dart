@@ -279,7 +279,11 @@ class WorkspaceTasks extends StatelessWidget {
                 InkWell(
                   onTap: t.sessionId == null
                       ? null
-                      : () => openTaskThread(context, t, agent: ws.agent, agentId: ws.agentId, agentName: ws.agentName),
+                      : () => openTaskThread(context, t,
+                          agent: ws.agent,
+                          agentId: ws.agentId,
+                          agentName: ws.agentName,
+                          conversationId: ws.conversationId),
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                     child: Row(

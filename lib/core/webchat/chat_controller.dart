@@ -66,7 +66,11 @@ class LiveItem {
   /// An answer went out; the daemon settles the card (or refuses the answer).
   bool elicitSent = false;
 
-  /// `not_connected` when the last answer didn't go out.
+  /// An answer waits for the connection to go out on.
+  bool elicitSending = false;
+
+  /// `not_connected` when the last answer didn't go out, `not_taken` when it
+  /// did and the question stayed open.
   String? elicitError;
 
   /// The turn associated with a sent message, a tool call or a question card.
@@ -394,6 +398,7 @@ class ChatController extends ChangeNotifier {
 
   Future<void> connect() async {
     if (_disposed) return;
+    _retry?.cancel();
     conn = ChatConn.connecting;
     notifyListeners();
     final creatingRoom = _creatingRoom;
@@ -477,7 +482,15 @@ class ChatController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Tests: stands in for the socket every chat opens.
+  @visibleForTesting
+  static void Function(ChatController chat, WebchatGrant grant)? debugSocket;
+
   Future<void> _open(WebchatGrant g) async {
+    if (debugSocket case final socket?) {
+      if (!_disposed) socket(this, g);
+      return;
+    }
     final ws = await WebSocket.connect(g.socketUri().toString(),
         headers: {'User-Agent': 'AgentConnect/1.0'});
     if (_disposed) {
@@ -1495,15 +1508,24 @@ class ChatController extends ChangeNotifier {
   bool answerElicit(LiveItem item, Object? value) {
     final id = item.requestId;
     if (id == null || item.elicit == null || item.elicitSent || item.elicitOutcome != null) return false;
-    if (!_ready || (_ws == null && _testWrite == null)) {
+    if (!sendElicitAnswer(id, value, item.agentId)) {
       item.elicitError = 'not_connected';
       notifyListeners();
       return false;
     }
-    _write(_encode({'type': 'elicitation_choice', 'requestId': id, 'value': value, 'agentId': item.agentId ?? agentId}));
     item.elicitSent = true;
     item.elicitError = null;
     notifyListeners();
+    return true;
+  }
+
+  /// Puts an answer to question [requestId] of [agent] on the socket; false
+  /// when the chat isn't connected. The daemon ignores one for a question
+  /// asked in another conversation, or settled already.
+  bool sendElicitAnswer(String requestId, Object? value, String? agent) {
+    if (!_ready || (_ws == null && _testWrite == null)) return false;
+    _write(_encode(
+        {'type': 'elicitation_choice', 'requestId': requestId, 'value': value, 'agentId': agent ?? agentId}));
     return true;
   }
 

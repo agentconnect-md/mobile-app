@@ -5,10 +5,13 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/webchat/chat_controller.dart';
 import '../../core/webchat/elicit.dart';
 import '../../l10n/app_localizations.dart';
+import '../approvals/approval_parts.dart' show ApprovalChoice, ApprovalChoices;
+import '../../ui/format.dart';
 import '../../ui/icons.dart';
 import '../../ui/platform.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
+import 'saved_questions.dart';
 
 /// A question the agent asks in the conversation: one choice, several
 /// choices, a typed answer, a form of those, or a link to open.
@@ -17,10 +20,17 @@ import '../../ui/widgets.dart';
 /// Sending puts it on the socket and clears it at once; nothing is saved as
 /// a draft or logged, and the controllers are wiped on dispose too. The
 /// daemon decides how the card ends: an answer it refuses leaves it open.
+///
+/// A card that takes no answer (settled, over, or asked in a chat app) still
+/// shows what was asked and offered, and says where it stands in words.
 class ElicitCardView extends StatefulWidget {
-  const ElicitCardView({super.key, required this.item, required this.chat, this.openUrl});
+  const ElicitCardView({super.key, required this.item, required this.chat, this.questions, this.openUrl});
   final LiveItem item;
   final ChatController? chat;
+
+  /// Answers the card and says whether it can be; without it a live card is
+  /// answered on [chat].
+  final SavedQuestions? questions;
 
   /// Opens a consent link in the browser; tests replace it.
   final Future<bool> Function(Uri url)? openUrl;
@@ -56,7 +66,7 @@ class _ElicitCardViewState extends State<ElicitCardView> with AutomaticKeepAlive
   void didUpdateWidget(ElicitCardView old) {
     super.didUpdateWidget(old);
     // Another question in this slot: nothing entered for the last one carries over.
-    if (!identical(old.item, widget.item)) {
+    if (old.item.requestId != widget.item.requestId) {
       _wipe();
       _seed();
     }
@@ -104,10 +114,12 @@ class _ElicitCardViewState extends State<ElicitCardView> with AutomaticKeepAlive
 
   /// Sends [value] (null dismisses). Sent: what was entered leaves the card
   /// at once, whatever the verdict.
-  bool _answer(Object? value) {
-    final chat = widget.chat;
-    if (chat == null) return false;
-    final sent = chat.answerElicit(widget.item, value);
+  Future<bool> _answer(Object? value) async {
+    final questions = widget.questions;
+    final sent = questions != null
+        ? await questions.answer(widget.item, value)
+        : widget.chat?.answerElicit(widget.item, value) ?? false;
+    if (!mounted) return sent;
     if (sent) {
       Haptics.medium();
       setState(() {
@@ -122,7 +134,7 @@ class _ElicitCardViewState extends State<ElicitCardView> with AutomaticKeepAlive
 
   Future<void> _open(String url) async {
     // Consent first: a link opened while the chat is away would leave the agent waiting.
-    if (!_answer(url)) return;
+    if (!await _answer(url)) return;
     final uri = Uri.parse(url);
     await (widget.openUrl ?? (u) => launchUrl(u, mode: LaunchMode.externalApplication))(uri);
   }
@@ -136,7 +148,12 @@ class _ElicitCardViewState extends State<ElicitCardView> with AutomaticKeepAlive
     final item = widget.item;
     final outcome = item.elicitOutcome;
     final settled = outcome != null;
-    final live = !settled && !item.elicitSent && widget.chat != null;
+    final standing = widget.questions?.standing(item) ??
+        (widget.chat == null ? QuestionStanding.over : QuestionStanding.open);
+    final busy = item.elicitSent || item.elicitSending;
+    final live = !settled && !busy && standing == QuestionStanding.open;
+    // Nobody waits for it any more.
+    final closed = settled || (!busy && standing == QuestionStanding.over);
     final mode = card.mode;
     final positive = outcome == 'accepted' || outcome == 'completed';
     final rows = [
@@ -148,7 +165,7 @@ class _ElicitCardViewState extends State<ElicitCardView> with AutomaticKeepAlive
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: AppCard(
-        leftBar: settled ? (positive ? p.online : null) : p.accent,
+        leftBar: closed ? (positive ? p.online : null) : p.accent,
         padding: const EdgeInsets.fromLTRB(14, 6, 6, 14),
         child: Padding(
           padding: const EdgeInsets.only(right: 8),
@@ -185,15 +202,18 @@ class _ElicitCardViewState extends State<ElicitCardView> with AutomaticKeepAlive
             if (card.headLine.isNotEmpty)
               Text(card.headLine,
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink, height: 1.4)),
-            if (card.preamble.isNotEmpty && !settled) ...[
+            if (card.preamble.isNotEmpty && !positive) ...[
               const SizedBox(height: 6),
               Text(card.preamble, style: TextStyle(color: p.secondary, fontSize: 14, height: 1.4)),
             ],
             const SizedBox(height: 10),
+            if (!live && !busy && !positive) ..._asked(context, rows),
             if (settled)
               _settled(context, outcome)
-            else if (!live)
+            else if (busy)
               _waiting(context)
+            else if (!live)
+              _standing(context, standing)
             else ...[
               ...switch (mode) {
                 ElicitMode.url => _url(context, card.url!),
@@ -206,7 +226,7 @@ class _ElicitCardViewState extends State<ElicitCardView> with AutomaticKeepAlive
                 const SizedBox(height: 8),
                 Semantics(
                     liveRegion: true,
-                    child: Text(l.elicitNotConnected, style: TextStyle(color: p.error, fontSize: 13))),
+                    child: Text(item.elicitError == 'not_taken' ? l.elicitNotTaken : l.elicitNotConnected, style: TextStyle(color: p.error, fontSize: 13))),
               ],
             ],
           ]),
@@ -225,7 +245,6 @@ class _ElicitCardViewState extends State<ElicitCardView> with AutomaticKeepAlive
       'completed' => l.elicitCompleted,
       'cancelled' => l.elicitCancelled,
       'unrenderable' => l.elicitUnrenderable,
-      'unanswered' => l.elicitUnanswered,
       _ => l.elicitDismissed,
     };
     return Semantics(
@@ -253,18 +272,76 @@ class _ElicitCardViewState extends State<ElicitCardView> with AutomaticKeepAlive
     );
   }
 
-  /// The answer went out and the daemon hasn't said how the card ended.
+  /// What was asked and offered, with nothing to tap.
+  List<Widget> _asked(BuildContext context, List<ElicitField> rows) {
+    final p = context.pal;
+    Widget option(ElicitOption o) => Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('•', style: TextStyle(color: p.tertiary, fontSize: 14, height: 1.35)),
+            const SizedBox(width: 8),
+            Expanded(child: Text(o.label, style: TextStyle(color: p.ink, fontSize: 14, height: 1.35))),
+          ]),
+        );
+    final url = _card.url;
+    final asked = [
+      if (url != null)
+        Text(url, style: mono(context, size: 13, color: p.secondary))
+      else if (_card.fields == null)
+        for (final o in _card.options) option(o)
+      else
+        for (final (i, f) in rows.indexed) ...[
+          if (i > 0) const SizedBox(height: 8),
+          Text('${i + 1}. ${f.label}', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink)),
+          if ((f.description ?? '').isNotEmpty)
+            Text(f.description!, style: TextStyle(fontSize: 13, color: p.secondary, height: 1.4)),
+          const SizedBox(height: 4),
+          for (final o in f.options) option(o),
+        ],
+    ];
+    return [...asked, if (asked.isNotEmpty) const SizedBox(height: 8)];
+  }
+
+  /// Why an open question takes no answer here.
+  Widget _standing(BuildContext context, QuestionStanding standing) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    final place = sourceName(l, widget.questions?.platformOf(widget.item) ?? '');
+    final text = switch (standing) {
+      QuestionStanding.over => widget.questions == null ? l.elicitUnanswered : l.elicitOver,
+      QuestionStanding.elsewhere => place.isEmpty ? l.elicitElsewhereUnnamed : l.elicitElsewhere(place),
+      QuestionStanding.noAccess => l.elicitNoAccess,
+      QuestionStanding.checking || QuestionStanding.open => null,
+    };
+    if (text == null) return const SizedBox.shrink();
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Icon(standing == QuestionStanding.over ? AppIcons.block : AppIcons.accessTime,
+            size: 16, color: p.secondary),
+      ),
+      const SizedBox(width: 6),
+      Expanded(
+        child: Text(text, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.secondary, height: 1.4)),
+      ),
+    ]);
+  }
+
+  /// The answer went out (or waits for the connection) and the daemon hasn't said how the card ended.
   Widget _waiting(BuildContext context) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
     final chat = widget.chat;
+    final questions = widget.questions;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Semantics(
         liveRegion: true,
-        child: Text(l.elicitSent, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink)),
+        child: Text(widget.item.elicitSending ? l.elicitSending : l.elicitSent, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: p.ink)),
       ),
-      if (chat != null && widget.item.elicitSent)
-        TextButton(onPressed: () => chat.reopenElicit(widget.item), child: Text(l.elicitAnswerAgain)),
+      if (widget.item.elicitSent && (questions != null || chat != null))
+        TextButton(
+            onPressed: () => questions != null ? questions.reopen(widget.item) : chat!.reopenElicit(widget.item),
+            child: Text(l.elicitAnswerAgain)),
     ]);
   }
 
@@ -377,17 +454,12 @@ class _ElicitCardViewState extends State<ElicitCardView> with AutomaticKeepAlive
         _hint(context, noteText(l, problem)),
       ],
       const SizedBox(height: 10),
-      Row(children: [
-        Expanded(child: OutlinedButton(onPressed: () => _answer(null), child: Text(l.elicitDismiss))),
-        const SizedBox(width: 6),
-        Expanded(
-          child: FilledButton(
-            onPressed: problem != null
-                ? null
-                : () => _answer(card.number != null ? parseNumber(_draft.text) : _draft.text),
-            child: Text(l.elicitSubmit),
-          ),
-        ),
+      ApprovalChoices([
+        ApprovalChoice(l.elicitDismiss, () => _answer(null)),
+        ApprovalChoice(
+            l.elicitSubmit,
+            problem != null ? null : () => _answer(card.number != null ? parseNumber(_draft.text) : _draft.text),
+            primary: true),
       ]),
     ];
   }
@@ -403,15 +475,10 @@ class _ElicitCardViewState extends State<ElicitCardView> with AutomaticKeepAlive
         _question(context, i, rows[i], companionOf(fields, rows[i]), drafts),
       ],
       const SizedBox(height: 12),
-      Row(children: [
-        Expanded(child: OutlinedButton(onPressed: () => _answer(null), child: Text(l.elicitDismiss))),
-        const SizedBox(width: 6),
-        Expanded(
-          child: FilledButton(
-            onPressed: blocked ? null : () => _answer(formAnswer(fields, drafts, _picks)),
-            child: Text(l.elicitSubmitAnswers, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-        ),
+      ApprovalChoices([
+        ApprovalChoice(l.elicitDismiss, () => _answer(null)),
+        ApprovalChoice(l.elicitSubmitAnswers, blocked ? null : () => _answer(formAnswer(fields, drafts, _picks)),
+            primary: true),
       ]),
       const SizedBox(height: 6),
       Text(l.elicitOptionalNote, style: TextStyle(color: p.tertiary, fontSize: 12)),
