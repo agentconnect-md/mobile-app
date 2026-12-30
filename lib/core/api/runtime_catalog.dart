@@ -71,8 +71,12 @@ class RuntimeProfile {
     this.missing = false,
     this.strategies = const {},
     this.mcpTransports,
+    this.modelsCached = false,
   });
   final String runtime;
+
+  /// [models] is from before the daemon's last start and not confirmed since, so a model missing from it may exist.
+  final bool modelsCached;
 
   /// An older id of another runtime in the list.
   final String? aliasOf;
@@ -113,6 +117,7 @@ class RuntimeProfile {
       defaultPermissionMode: asStr(catalog['defaultPermissionMode']),
       loginRequired: m['authRequired'] == true,
       missing: asStr(m['unavailableReason']) != null,
+      modelsCached: m['modelsSource'] == 'cached',
       mcpTransports: mcp is! Map ? null : {if (mcp['http'] == true) 'http', if (mcp['sse'] == true) 'sse'},
       strategies: {
         for (final e in asMap(m['strategies']).entries)
@@ -137,6 +142,7 @@ class RuntimeProfile {
       missing: !entry.$1,
       strategies: strategies,
       mcpTransports: mcpTransports,
+      modelsCached: modelsCached,
     );
   }
 

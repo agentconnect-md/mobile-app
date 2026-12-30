@@ -20,7 +20,7 @@ class AgentEditor extends ChangeNotifier {
   /// The agent as last read or saved here; null until then.
   Agent? latest;
 
-  Future<Agent> read() async => _put(await client.agent(orgId, agentId));
+  Future<Agent> read() async => put(await client.agent(orgId, agentId));
 
   /// [read] for the page: a failure keeps what is shown.
   Future<void> refresh() async {
@@ -31,7 +31,7 @@ class AgentEditor extends ChangeNotifier {
 
   /// Saves the [changes] made to [base]; see [ApiClient.updateAgent] for a change made meanwhile.
   Future<Agent> save(Agent base, Map<String, Object?> changes) async =>
-      _put(await client.updateAgent(orgId, agentId, changes, base: base.lastModifiedAt));
+      put(await client.updateAgent(orgId, agentId, changes, base: base.lastModifiedAt));
 
   /// The daemon that answers for [a]: its own, or an online one of its group or of Cloud. Null when none is visible.
   Machine? sourceOf(Agent a) {
@@ -45,7 +45,8 @@ class AgentEditor extends ChangeNotifier {
     return id == null ? const DaemonReport() : await client.daemonReport(orgId, id);
   }
 
-  Agent _put(Agent a) {
+  /// Takes the agent as another route answered it.
+  Agent put(Agent a) {
     latest = a;
     data?.putAgent(a);
     if (!_disposed) notifyListeners();
