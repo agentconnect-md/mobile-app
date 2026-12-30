@@ -522,33 +522,40 @@ class ArtifactPage {
   }
 }
 
-/// The Artifacts page's filters (`listArtifacts`): the caller's own or everything they can view, one kind, and only
-/// those with an active `public` share.
+/// Which artifacts the Artifacts page lists: every one the caller can view, wherever it is kept, their own, or what
+/// others shared with them. The console's `place=all` is another list: it leaves out what is inside the caller's own
+/// folders, which this app can't open.
+enum ArtifactPlace { all, mine, shared }
+
+/// The Artifacts page's place and filters (`listArtifacts`): one kind, and only those with an active `public` share.
 class ArtifactFilters {
-  const ArtifactFilters({this.mine = false, this.kind, this.publiclyShared = false});
-  final bool mine;
+  const ArtifactFilters({this.place = ArtifactPlace.all, this.kind, this.publiclyShared = false});
+  final ArtifactPlace place;
   final ArtifactKind? kind;
   final bool publiclyShared;
 
-  bool get any => mine || kind != null || publiclyShared;
+  /// Whether something narrows the place.
+  bool get any => kind != null || publiclyShared;
 
-  ArtifactFilters copyWith({bool? mine, ArtifactKind? Function()? kind, bool? publiclyShared}) => ArtifactFilters(
-        mine: mine ?? this.mine,
+  ArtifactFilters copyWith({ArtifactPlace? place, ArtifactKind? Function()? kind, bool? publiclyShared}) => ArtifactFilters(
+        place: place ?? this.place,
         kind: kind == null ? this.kind : kind(),
         publiclyShared: publiclyShared ?? this.publiclyShared,
       );
 
   Map<String, String?> get query => {
-        'scope': mine ? 'mine' : null,
+        // `scope` for Mine, which servers without places know too.
+        'scope': place == ArtifactPlace.mine ? 'mine' : null,
+        'place': place == ArtifactPlace.shared ? 'shared' : null,
         'type': kind?.name,
         'publiclyShared': publiclyShared ? 'true' : null,
       };
 
   @override
   bool operator ==(Object other) =>
-      other is ArtifactFilters && other.mine == mine && other.kind == kind && other.publiclyShared == publiclyShared;
+      other is ArtifactFilters && other.place == place && other.kind == kind && other.publiclyShared == publiclyShared;
   @override
-  int get hashCode => Object.hash(mine, kind, publiclyShared);
+  int get hashCode => Object.hash(place, kind, publiclyShared);
 }
 
 /// `GET /artifacts/:id/revisions/:n`: one ready revision with its manifest.

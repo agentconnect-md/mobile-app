@@ -13,6 +13,7 @@ class ArtifactsAvailability {
   static final Map<String, ArtifactMobileHost?> _hosts = {};
   static final Map<String, String?> _contentDomains = {};
   static final Map<String, Future<bool>> _asking = {};
+  static final Map<String, Object> _failures = {};
 
   /// What is known about [apiBase] without asking; null until asked.
   static bool? known(String apiBase) => _known[apiBase];
@@ -27,15 +28,30 @@ class ArtifactsAvailability {
         _known[base] = config.artifactsEnabled;
         _hosts[base] = config.artifactsMobileHost;
         _contentDomains[base] = config.artifactsContentDomain;
+        _failures.remove(base);
         return config.artifactsEnabled;
-      } catch (_) {
+      } catch (e) {
         // Not remembered: the next entry point asks again.
+        _failures[base] = e;
         return false;
       } finally {
         _asking.remove(base);
       }
     });
   }
+
+  static final Set<String> _places = {};
+
+  /// Whether [apiBase] is known to list what was shared with a person (`place=shared`). An older server ignores the
+  /// parameter and would answer with everything, so it counts only once a list row says which folder it is in.
+  static bool listsShared(String apiBase) => _places.contains(apiBase);
+
+  static void sawRows(String apiBase, Iterable<Artifact> rows) {
+    if (rows.any((a) => a.json?.containsKey('folder') ?? false)) _places.add(apiBase);
+  }
+
+  /// Why the last ask of [apiBase] failed; null once it answered.
+  static Object? failure(String apiBase) => _known.containsKey(apiBase) ? null : _failures[apiBase];
 
   /// The console's artifact host page, as the same read reported it; null when it has none.
   static Future<ArtifactMobileHost?> mobileHost(ApiClient client) async {
@@ -56,6 +72,8 @@ class ArtifactsAvailability {
   static void debugSet(String apiBase, bool? enabled, {ArtifactMobileHost? mobileHost, String? contentDomain}) {
     _hosts[apiBase] = mobileHost;
     _contentDomains[apiBase] = contentDomain;
+    _places.remove(apiBase);
+    _failures.remove(apiBase);
     if (enabled == null) {
       _known.remove(apiBase);
     } else {
@@ -71,12 +89,15 @@ typedef ArtifactChange = ({String artifactId, Artifact? artifact, bool revisionC
 enum ArtifactLookupState { loading, ready, unavailable, notEnabled, failed }
 
 class ArtifactLookup {
-  const ArtifactLookup(this.state, [this.artifact, this.network = false]);
+  const ArtifactLookup(this.state, [this.artifact, this.error]);
   final ArtifactLookupState state;
   final Artifact? artifact;
 
+  /// Why the last read failed; each failure is an [ArtifactLookup] of its own.
+  final Object? error;
+
   /// A failed read that never reached the server (offline): a saved copy may stand in.
-  final bool network;
+  bool get network => error is NetworkException;
 }
 
 /// The artifacts read for one session's cards, so the cards (and the viewer) of a session share one `getArtifact`
@@ -97,6 +118,9 @@ class ArtifactCache extends ChangeNotifier {
     return _entries[artifactId] ?? const ArtifactLookup(ArtifactLookupState.loading);
   }
 
+  /// What was read or failed before, without reading.
+  ArtifactLookup? known(String artifactId) => _entries[artifactId];
+
   /// Reads the artifact again; what was known stays shown meanwhile.
   Future<void> refresh(String artifactId) => _inFlight.putIfAbsent(artifactId, () async {
     _entries.putIfAbsent(artifactId, () => const ArtifactLookup(ArtifactLookupState.loading));
@@ -108,9 +132,9 @@ class ArtifactCache extends ChangeNotifier {
           ? const ArtifactLookup(ArtifactLookupState.notEnabled)
           : e.status == 404
           ? const ArtifactLookup(ArtifactLookupState.unavailable)
-          : ArtifactLookup(ArtifactLookupState.failed, _entries[artifactId]?.artifact);
+          : ArtifactLookup(ArtifactLookupState.failed, _entries[artifactId]?.artifact, e);
     } catch (e) {
-      next = ArtifactLookup(ArtifactLookupState.failed, _entries[artifactId]?.artifact, e is NetworkException);
+      next = ArtifactLookup(ArtifactLookupState.failed, _entries[artifactId]?.artifact, e);
     } finally {
       _inFlight.remove(artifactId);
     }

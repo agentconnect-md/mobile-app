@@ -1,7 +1,10 @@
 import 'dart:convert';
 
+import 'package:agentconnect/core/api/api_client.dart';
 import 'package:agentconnect/core/api/artifacts.dart';
 import 'package:agentconnect/core/artifacts/cache.dart';
+import 'package:agentconnect/core/artifacts/files.dart';
+import 'package:agentconnect/core/artifacts/load_retry.dart';
 import 'package:agentconnect/core/artifacts/web_host.dart';
 import 'package:agentconnect/core/artifacts/web_host_native.dart';
 import 'package:agentconnect/features/artifacts/artifact_viewer.dart';
@@ -154,6 +157,60 @@ void main() {
     await viewer(tester, api());
     await tester.pump(hostHelloTimeout + const Duration(seconds: 1));
     expect(find.text('This artifact couldn\'t be loaded. Try again later.'), findsOneWidget);
+  });
+
+  WebResourceError lost() => const _Lost();
+
+  testWidgets('a page the connection lost loads again by itself, then names the connection', (tester) async {
+    LoadRetry.networkReturns = () => const Stream.empty();
+    LoadRetry.spread = () => 1;
+    addTearDown(LoadRetry.debugReset);
+    await viewer(tester, api());
+    platform.delegates.last.onWebResourceError!(lost());
+    await tester.pump();
+    expect(find.text('Try again'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(platform.controllers, hasLength(2));
+    for (final s in [2, 4, 8, 15, 30, 30]) {
+      platform.delegates.last.onWebResourceError!(lost());
+      await tester.pump();
+      await tester.pump(Duration(seconds: s));
+      await tester.pump();
+    }
+    expect(platform.controllers, hasLength(8));
+    platform.delegates.last.onWebResourceError!(lost());
+    await tester.pump();
+    expect(find.text('The connection failed'), findsOneWidget);
+    expect(find.text('Open in browser'), findsOneWidget);
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    await tester.pump();
+    expect(platform.controllers, hasLength(9));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a page whose files the server would not sign loads again by itself', (tester) async {
+    LoadRetry.networkReturns = () => const Stream.empty();
+    LoadRetry.spread = () => 1;
+    addTearDown(LoadRetry.debugReset);
+    RevisionSigner.debugReset();
+    final a = _SignFails()
+      ..entry = 'index.html'
+      ..entryType = 'text/html'
+      ..entryInSummary = true;
+    await viewer(tester, a);
+    await page({'v': 1, 'id': 'h1', 't': 'hello'});
+    expect((await page({'v': 1, 'id': 's1', 't': 'sign', 'path': 'index.html'}))!['t'], 'error');
+    await page({'v': 1, 't': 'failed', 'message': 'the entry could not be loaded'});
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(platform.controllers, hasLength(2));
+    await page({'v': 1, 'id': 'h1', 't': 'hello'});
+    await page({'v': 1, 't': 'rendered'});
+    await tester.pump(const Duration(minutes: 3));
+    expect(platform.controllers, hasLength(2));
   });
 
   testWidgets('an outdated system web view falls back to the browser', (tester) async {
@@ -362,4 +419,16 @@ class _Permission extends PlatformWebViewPermissionRequest {
   Future<void> grant() async => _answers.add(true);
   @override
   Future<void> deny() async => _answers.add(false);
+}
+
+class _Lost extends WebResourceError {
+  const _Lost() : super(errorCode: -1005, description: 'lost', isForMainFrame: true);
+}
+
+class _SignFails extends FakeArtifactApi {
+  @override
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
+    if (path.contains('/files')) throw ApiException(503);
+    return super.request(method, path, query: query, body: body);
+  }
 }

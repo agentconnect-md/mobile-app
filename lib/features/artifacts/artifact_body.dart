@@ -30,6 +30,7 @@ import '../files/file_kind.dart';
 import '../files/file_view_screen.dart' show MiniToggle, documentMarkdownStyle;
 import 'artifact_card.dart';
 import 'artifact_docx.dart';
+import 'artifact_loading.dart';
 import 'artifact_open.dart';
 import 'artifact_table.dart';
 import 'artifact_web_view.dart';
@@ -60,9 +61,9 @@ class ArtifactBody extends StatelessWidget {
   /// A saved copy shown offline: reads the artifact again online.
   final VoidCallback? onRetry;
 
-  /// Where a web entry shows; default the open account's console ([webHostPlan]). A share link's console is the
+  /// Reads where a web entry shows, again on a retry; default the open account's console ([webHostPlan]). A share link's console is the
   /// link's own.
-  final Future<WebHostPlan>? hostPlan;
+  final Future<WebHostPlan> Function()? hostPlan;
 
   /// iOS and the Mac: QuickLook for an Office document or spreadsheet.
   final VoidCallback? onSystemPreview;
@@ -78,19 +79,20 @@ class ArtifactBody extends StatelessWidget {
     final l = AppLocalizations.of(context);
     final entry = revision.entryFile;
     final render = artifactPreviewRender(revision.render);
+    final retry = files.offline ? onRetry : null;
     if (entry == null) return StateView(icon: AppIcons.errorOutline, title: l.artifactPreviewFailed);
     return switch (render) {
-      ArtifactRender.markdown => _TextBody(files: files, revision: revision, entry: entry, markdown: true),
-      ArtifactRender.text => _TextBody(files: files, revision: revision, entry: entry),
-      ArtifactRender.csv => _TableBody(files: files, revision: revision, entry: entry),
-      ArtifactRender.svg => _TextBody(files: files, revision: revision, entry: entry, svg: true),
-      ArtifactRender.image => _CellularGate(entry: entry, child: () => _ImageBody(files: files, entry: entry)),
-      ArtifactRender.pdf => _CellularGate(entry: entry, child: () => _PdfBody(files: files, entry: entry)),
+      ArtifactRender.markdown => _TextBody(files: files, revision: revision, entry: entry, onRetry: retry, markdown: true),
+      ArtifactRender.text => _TextBody(files: files, revision: revision, entry: entry, onRetry: retry),
+      ArtifactRender.csv => _TableBody(files: files, revision: revision, entry: entry, onRetry: retry),
+      ArtifactRender.svg => _TextBody(files: files, revision: revision, entry: entry, onRetry: retry, svg: true),
+      ArtifactRender.image => _CellularGate(entry: entry, child: () => _ImageBody(files: files, entry: entry, onRetry: retry)),
+      ArtifactRender.pdf => _CellularGate(entry: entry, child: () => _PdfBody(files: files, entry: entry, onRetry: retry)),
       ArtifactRender.docx => _CellularGate(
           key: ObjectKey(files),
           entry: entry,
           needsConsent: !files.offline && entry.bytes <= maxArtifactMemoryBytes,
-          child: () => ArtifactDocx(files: files, entry: entry, onDownload: onDownload),
+          child: () => ArtifactDocx(files: files, entry: entry, onDownload: onDownload, onRetry: retry),
         ),
       ArtifactRender.web => _CellularGate(
           entry: entry,
@@ -104,7 +106,7 @@ class ArtifactBody extends StatelessWidget {
             onSystemPreview: onSystemPreview,
             onOpenPage: onOpenPage ?? onOpenInBrowser,
             // Pages and Office files stay online-only: the host page needs the console and the content domain.
-            hostPlan: files.offline ? Future.value((page: null, fallback: WebFallback.offline)) : hostPlan,
+            hostPlan: files.offline ? () async => (page: null, fallback: WebFallback.offline) : hostPlan,
             onRetry: onRetry,
           ),
         ),
@@ -152,7 +154,12 @@ Future<WebHostPlan> webHostPlanFor(Uri? origin, ApiClient client) async {
   if (!await ArtifactHostDriver.instance.supported()) return (page: null, fallback: WebFallback.unsupported);
   if (origin == null) return (page: null, fallback: WebFallback.noConsole);
   final page = artifactHostPage(origin, await ArtifactsAvailability.mobileHost(client));
-  if (page == null) return (page: null, fallback: WebFallback.console);
+  if (page == null) {
+    // A failed read says nothing about the console; it is tried again.
+    final failure = ArtifactsAvailability.failure(client.apiBase);
+    if (failure != null) throw failure;
+    return (page: null, fallback: WebFallback.console);
+  }
   final bound = await ArtifactHostDriver.instance.appBoundDomains();
   if (bound != null && !appBoundCovers(bound, page.host, await ArtifactsAvailability.contentDomain(client))) {
     return (page: null, fallback: WebFallback.notAppBound);
@@ -176,7 +183,7 @@ class _WebBody extends StatefulWidget {
   });
   final ArtifactRevision revision;
   final ArtifactFiles files;
-  final Future<WebHostPlan>? hostPlan;
+  final Future<WebHostPlan> Function()? hostPlan;
   final VoidCallback? onRetry;
   final String title;
   final ArtifactFile entry;
@@ -188,69 +195,75 @@ class _WebBody extends StatefulWidget {
   State<_WebBody> createState() => _WebBodyState();
 }
 
-class _WebBodyState extends State<_WebBody> {
-  Future<WebHostPlan>? _plan;
+class _WebBodyState extends State<_WebBody> with LoadRetrying {
+  WebHostPlan? _plan;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _plan ??= widget.hostPlan ?? webHostPlan(AppScope.read(context));
+  void initState() {
+    super.initState();
+    read();
+  }
+
+  @override
+  Future<void> read() async {
+    try {
+      final plan = await (widget.hostPlan?.call() ?? webHostPlan(AppScope.read(context)));
+      loading.succeeded();
+      if (mounted) setState(() => _plan = plan);
+    } catch (e) {
+      loading.failed(e);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    return FutureBuilder(
-      future: _plan,
-      builder: (context, snap) {
-        final plan = snap.data;
-        if (plan == null) return const Center(child: Spinner());
-        final page = plan.page;
-        if (page != null) {
-          return ArtifactWebHost(
-            page: page,
-            artifactId: widget.files.artifactId,
-            title: widget.title,
-            revision: widget.revision,
-            files: widget.files,
-            onOpenInBrowser: widget.onOpenInBrowser,
-            onDownload: widget.onDownload,
-            onSystemPreview: widget.onSystemPreview,
-          );
-        }
-        final (title, body) = switch (plan.fallback!) {
-          WebFallback.unsupported => (l.artifactInBrowserTitle, l.artifactInBrowserBody),
-          WebFallback.notAppBound => (l.artifactInBrowserTitle, l.artifactNotAppBoundBody),
-          WebFallback.console => (l.artifactHostConsoleTitle, l.artifactHostConsoleBody),
-          WebFallback.noConsole => (l.artifactHostConsoleTitle, l.artifactNoConsole),
-          WebFallback.offline => (l.artifactOfflineTitle, l.artifactOfflineWebBody),
-        };
-        // Where the web view can't be used, Office files go to the system preview first and pages to the browser inside
-        // the app.
-        final outside = plan.fallback!.outsideApp;
-        final preview = outside ? widget.onSystemPreview : null;
-        final download = widget.onDownload == null ? null : (l.artifactDownload, widget.onDownload!);
-        final retry = widget.onRetry;
-        if (plan.fallback == WebFallback.offline) {
-          return _Placeholder(
-            icon: artifactKindIcon(widget.revision.summary.kind),
-            title: title,
-            body: body,
-            entry: widget.entry,
-            primary: retry != null ? (l.tryAgain, retry) : (l.artifactOpenInBrowser, widget.onOpenInBrowser),
-          );
-        }
-        return _Placeholder(
-          icon: artifactKindIcon(widget.revision.summary.kind),
-          title: title,
-          body: body,
-          entry: widget.entry,
-          primary: preview != null
-              ? (l.artifactSystemPreview, preview)
-              : (l.artifactOpenInBrowser, outside ? widget.onOpenPage : widget.onOpenInBrowser),
-          secondary: preview != null ? (l.artifactOpenInBrowser, widget.onOpenInBrowser) : download,
-        );
-      },
+    final plan = _plan;
+    if (plan == null) return LoadProblemView(loading);
+    final page = plan.page;
+    if (page != null) {
+      return ArtifactWebHost(
+        page: page,
+        artifactId: widget.files.artifactId,
+        title: widget.title,
+        revision: widget.revision,
+        files: widget.files,
+        onOpenInBrowser: widget.onOpenInBrowser,
+        onDownload: widget.onDownload,
+        onSystemPreview: widget.onSystemPreview,
+      );
+    }
+    final (title, body) = switch (plan.fallback!) {
+      WebFallback.unsupported => (l.artifactInBrowserTitle, l.artifactInBrowserBody),
+      WebFallback.notAppBound => (l.artifactInBrowserTitle, l.artifactNotAppBoundBody),
+      WebFallback.console => (l.artifactHostConsoleTitle, l.artifactHostConsoleBody),
+      WebFallback.noConsole => (l.artifactHostConsoleTitle, l.artifactNoConsole),
+      WebFallback.offline => (l.artifactOfflineTitle, l.artifactOfflineWebBody),
+    };
+    // Where the web view can't be used, Office files go to the system preview first and pages to the browser inside
+    // the app.
+    final outside = plan.fallback!.outsideApp;
+    final preview = outside ? widget.onSystemPreview : null;
+    final download = widget.onDownload == null ? null : (l.artifactDownload, widget.onDownload!);
+    final retry = widget.onRetry;
+    if (plan.fallback == WebFallback.offline) {
+      return _Placeholder(
+        icon: artifactKindIcon(widget.revision.summary.kind),
+        title: title,
+        body: body,
+        entry: widget.entry,
+        primary: retry != null ? (l.tryAgain, retry) : (l.artifactOpenInBrowser, widget.onOpenInBrowser),
+      );
+    }
+    return _Placeholder(
+      icon: artifactKindIcon(widget.revision.summary.kind),
+      title: title,
+      body: body,
+      entry: widget.entry,
+      primary: preview != null
+          ? (l.artifactSystemPreview, preview)
+          : (l.artifactOpenInBrowser, outside ? widget.onOpenPage : widget.onOpenInBrowser),
+      secondary: preview != null ? (l.artifactOpenInBrowser, widget.onOpenInBrowser) : download,
     );
   }
 }
@@ -314,6 +327,7 @@ class _TextBody extends StatefulWidget {
     this.svg = false,
     this.loaded,
     this.viewSwitch,
+    this.onRetry,
   });
   final ArtifactFiles files;
   final ArtifactRevision revision;
@@ -326,15 +340,17 @@ class _TextBody extends StatefulWidget {
 
   /// A switch to another view of the same entry, at the end of the header.
   final Widget? viewSwitch;
+
+  /// A saved copy shown offline: reads the artifact again online.
+  final VoidCallback? onRetry;
   @override
   State<_TextBody> createState() => _TextBodyState();
 }
 
-class _TextBodyState extends State<_TextBody> {
+class _TextBodyState extends State<_TextBody> with LoadRetrying {
   String? _text;
   bool _truncated = false;
   List<List<Token>>? _lines;
-  Object? _error;
   late bool _preview = widget.markdown || widget.svg;
   bool _svgFailed = false;
   bool _wrap = true;
@@ -342,16 +358,17 @@ class _TextBodyState extends State<_TextBody> {
   @override
   void initState() {
     super.initState();
-    _load();
+    read();
   }
 
-  Future<void> _load() async {
-    setState(() => _error = null);
+  @override
+  Future<void> read() async {
     try {
       final r = widget.loaded ?? await widget.files.head(widget.entry.path, max: maxArtifactTextBytes);
       final text = utf8.decode(r.bytes, allowMalformed: true);
       final lines = await highlightLines(text, FileKind.of(widget.entry.path).language);
       if (!mounted) return;
+      loading.succeeded();
       setState(() {
         _text = text;
         _truncated = r.truncated;
@@ -360,7 +377,7 @@ class _TextBodyState extends State<_TextBody> {
         if (widget.svg && r.truncated) _preview = false;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = e);
+      loading.failed(e, automatic: widget.files.offline ? false : null);
     }
   }
 
@@ -368,12 +385,9 @@ class _TextBodyState extends State<_TextBody> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
-    if (_error != null) {
-      return StateView(icon: AppIcons.cloudOff, title: l.artifactLoadFailed, actionLabel: l.tryAgain, onAction: _load);
-    }
     final text = _text;
     final lines = _lines;
-    if (text == null || lines == null) return const Center(child: Spinner());
+    if (text == null || lines == null) return LoadProblemView(loading, onRetry: widget.onRetry);
     final kind = FileKind.of(widget.entry.path);
     final canPreview = (widget.markdown || widget.svg) && !(widget.svg && (_truncated || _svgFailed));
     final preview = _preview && canPreview;
@@ -503,39 +517,40 @@ class _TextBodyState extends State<_TextBody> {
 /// A CSV or TSV entry as a table (Table / Source), from its first [maxArtifactMemoryBytes] read with one Range request;
 /// the source shows the first [maxArtifactTextBytes] of the same bytes.
 class _TableBody extends StatefulWidget {
-  const _TableBody({required this.files, required this.revision, required this.entry});
+  const _TableBody({required this.files, required this.revision, required this.entry, this.onRetry});
   final ArtifactFiles files;
   final ArtifactRevision revision;
   final ArtifactFile entry;
+  final VoidCallback? onRetry;
   @override
   State<_TableBody> createState() => _TableBodyState();
 }
 
-class _TableBodyState extends State<_TableBody> {
+class _TableBodyState extends State<_TableBody> with LoadRetrying {
   ({Uint8List bytes, bool truncated})? _head;
   DelimitedTable? _table;
-  Object? _error;
   bool _source = false;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    read();
   }
 
-  Future<void> _load() async {
-    setState(() => _error = null);
+  @override
+  Future<void> read() async {
     try {
       final r = await widget.files.head(widget.entry.path, max: maxArtifactMemoryBytes);
       final tsv = officeFormat(widget.entry.mediaType, widget.entry.path) == OfficeFormat.tsv;
       final table = await readDelimitedAsync(r.bytes, tsv: tsv, cut: r.truncated);
       if (!mounted) return;
+      loading.succeeded();
       setState(() {
         _head = r;
         _table = table;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = e);
+      loading.failed(e, automatic: widget.files.offline ? false : null);
     }
   }
 
@@ -543,12 +558,9 @@ class _TableBodyState extends State<_TableBody> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
-    if (_error != null) {
-      return StateView(icon: AppIcons.cloudOff, title: l.artifactLoadFailed, actionLabel: l.tryAgain, onAction: _load);
-    }
     final head = _head;
     final table = _table;
-    if (head == null || table == null) return const Center(child: Spinner());
+    if (head == null || table == null) return LoadProblemView(loading, onRetry: widget.onRetry);
     final toggle = MiniToggle(
       items: [(false, l.artifactViewTable), (true, l.artifactViewSource)],
       value: _source,
@@ -602,18 +614,18 @@ class _RevisionImage extends StatefulWidget {
   State<_RevisionImage> createState() => _RevisionImageState();
 }
 
-class _RevisionImageState extends State<_RevisionImage> {
+class _RevisionImageState extends State<_RevisionImage> with LoadRetrying {
   File? _file;
   String? _svg;
-  bool _failed = false;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    read();
   }
 
-  Future<void> _load() async {
+  @override
+  Future<void> read() async {
     try {
       if (widget.svg) {
         final r = await widget.files.head(widget.file.path, max: maxArtifactTextBytes);
@@ -624,14 +636,15 @@ class _RevisionImageState extends State<_RevisionImage> {
         final f = await widget.files.local(widget.file.path);
         if (mounted) setState(() => _file = f);
       }
-    } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      loading.succeeded();
+    } catch (e) {
+      loading.failed(e, automatic: widget.files.offline ? false : null);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_failed) return widget.fallback;
+    if (loading.problem != null) return widget.fallback;
     final svg = _svg;
     if (svg != null) return SvgPicture.string(svg, errorBuilder: (_, _, _) => widget.fallback);
     final f = _file;
@@ -660,30 +673,31 @@ ImageProvider downsampled(ImageProvider image, BuildContext context, double widt
 
 /// An image entry: its saved copy, or streamed to disk, decoded downsampled, zoomable.
 class _ImageBody extends StatefulWidget {
-  const _ImageBody({required this.files, required this.entry});
+  const _ImageBody({required this.files, required this.entry, this.onRetry});
   final ArtifactFiles files;
   final ArtifactFile entry;
+  final VoidCallback? onRetry;
   @override
   State<_ImageBody> createState() => _ImageBodyState();
 }
 
-class _ImageBodyState extends State<_ImageBody> {
+class _ImageBodyState extends State<_ImageBody> with LoadRetrying {
   File? _file;
-  Object? _error;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    read();
   }
 
-  Future<void> _load() async {
-    setState(() => _error = null);
+  @override
+  Future<void> read() async {
     try {
       final f = await widget.files.local(widget.entry.path);
+      loading.succeeded();
       if (mounted) setState(() => _file = f);
     } catch (e) {
-      if (mounted) setState(() => _error = e);
+      loading.failed(e, automatic: widget.files.offline ? false : null);
     }
   }
 
@@ -691,11 +705,8 @@ class _ImageBodyState extends State<_ImageBody> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
-    if (_error != null) {
-      return StateView(icon: AppIcons.cloudOff, title: l.artifactLoadFailed, actionLabel: l.tryAgain, onAction: _load);
-    }
     final f = _file;
-    if (f == null) return const Center(child: Spinner());
+    if (f == null) return LoadProblemView(loading, onRetry: widget.onRetry);
     return ColoredBox(
       color: p.sunken,
       child: LayoutBuilder(
@@ -722,21 +733,22 @@ class _ImageBodyState extends State<_ImageBody> {
 
 /// A PDF from its saved copy, saved whole first when a member opens one of up to [maxArtifactSavedOnOpenBytes], else read
 /// by range from the signed URL (pdfrx). A range load that fails, as a 403 after the 30-minute signature expires does,
-/// signs again and retries once.
+/// signs again and retries once; what still fails is tried again as every read is.
 class _PdfBody extends StatefulWidget {
-  const _PdfBody({required this.files, required this.entry});
+  const _PdfBody({required this.files, required this.entry, this.onRetry});
   final ArtifactFiles files;
   final ArtifactFile entry;
+  final VoidCallback? onRetry;
   @override
   State<_PdfBody> createState() => _PdfBodyState();
 }
 
-class _PdfBodyState extends State<_PdfBody> {
+class _PdfBodyState extends State<_PdfBody> with LoadRetrying {
   Uri? _url;
   File? _file;
-  int _attempt = 0;
-  bool _failed = false;
-  Object? _error;
+
+  /// Signed again after the viewer failed on the first URL.
+  bool _resigned = false;
 
   @override
   void initState() {
@@ -744,11 +756,13 @@ class _PdfBodyState extends State<_PdfBody> {
     _sign();
   }
 
+  @override
+  void read() {
+    _resigned = true;
+    unawaited(_sign(fresh: true));
+  }
+
   Future<void> _sign({bool fresh = false}) async {
-    setState(() {
-      _error = null;
-      _failed = false;
-    });
     try {
       final path = widget.entry.path;
       final files = widget.files;
@@ -761,41 +775,38 @@ class _PdfBodyState extends State<_PdfBody> {
       final f = await files.sign(path, fresh: fresh);
       if (mounted) setState(() => _url = f.url);
     } catch (e) {
-      if (mounted) setState(() => _error = e);
+      loading.failed(e, automatic: widget.files.offline ? false : null);
     }
   }
 
-  void _loadFailed() {
-    if (_attempt == 0) {
-      _attempt++;
-      unawaited(_sign(fresh: true));
-    } else if (!_failed) {
-      setState(() => _failed = true);
+  /// The viewer says only that it failed: once a URL signed again fails as well, a small read tells a connection or
+  /// server that passes from a file it can't show.
+  Future<void> _loadFailed() async {
+    if (_file != null) {
+      setState(() => _file = null);
+      return loading.failed(const FormatException(), automatic: false);
     }
+    if (_url == null) return;
+    setState(() => _url = null);
+    if (!_resigned) return read();
+    loading.failed(await widget.files.probe(widget.entry.path) ?? const FormatException());
   }
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
-    if (_error != null || _failed) {
-      return StateView(
-        icon: AppIcons.pictureAsPdfOutlined,
-        title: l.artifactPreviewFailed,
-        actionLabel: l.tryAgain,
-        onAction: () {
-          _attempt = 1;
-          _sign(fresh: true);
-        },
-      );
-    }
     final file = _file;
     final url = _url;
-    if (file == null && url == null) return const Center(child: Spinner());
+    if (file == null && url == null) {
+      return LoadProblemView(loading,
+          icon: AppIcons.pictureAsPdfOutlined, unknownTitle: l.artifactPreviewFailed, onRetry: widget.onRetry);
+    }
     final params = PdfViewerParams(
       backgroundColor: p.sunken,
       margin: 12,
       pageDropShadow: BoxShadow(color: p.shadow, blurRadius: 6, offset: const Offset(0, 2)),
+      onViewerReady: (_, _) => loading.succeeded(),
       errorBannerBuilder: (_, _, _, _) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _loadFailed();

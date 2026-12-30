@@ -341,6 +341,17 @@ class ArtifactFiles {
     return withUrl(path, (url) => fetch.head(url, max));
   }
 
+  /// Why [path] can't be read now, or null when its first byte arrives: what a viewer that only says it failed (the
+  /// PDF viewer, the host page) ran into.
+  Future<Object?> probe(String path) async {
+    try {
+      await withUrl(path, (url) => fetch.head(url, 1));
+      return null;
+    } catch (e) {
+      return e;
+    }
+  }
+
   static Future<({Uint8List bytes, bool truncated})> _headOf(File file, int max) async {
     final raf = await file.open();
     try {
