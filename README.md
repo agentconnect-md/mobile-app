@@ -32,8 +32,11 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   failed with its reason, expired, already decided, not confirmed) until **Dismiss**.
 - **Agents**: list (status dot, model · daemon, new-chat button) → detail (description, Chat with,
   Status / Model / Runtime / Daemon, Channels, Recent sessions). Members who may edit the agent (the server's
-  `canEdit`, and a sign-in with write access) can change its display name and description there; everyone else sees
-  the page as before. If someone else changed the agent meanwhile, nothing is overwritten: the edits stay in the
+  `canEdit`, and a sign-in with write access) can change its display name, description, runtime, model, effort, Fast
+  mode and permission mode there; everyone else sees the page as before. Runtimes, models and modes are only those
+  the agent's daemon reports (for a group or Cloud, one online member's); choosing another runtime or model moves the
+  choices under it as the console does. A permission mode that never asks is confirmed first. With a By decision
+  model or saved provider keys only the permission mode can be changed. If someone else changed the agent meanwhile, nothing is overwritten: the edits stay in the
   sheet, the other person's text shows under the field, and Save tries again. **More settings in the console** at the
   bottom opens the agent's Edit dialog in the web console for the rest (sharing, secrets, tool permissions,
   integrations and so on): a Custom Tab on Android, Safari on iPhone, the default browser on the Mac. The page reads
