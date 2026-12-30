@@ -99,6 +99,7 @@ enum ForkRefusalMessage {
   conflict,
   notEnabled,
   readOnly,
+  orgViewer,
   copyFailed,
   failed,
 }
@@ -125,6 +126,7 @@ class ForkRefusal {
 /// `createArtifactFork`'s refusals; a failed copy or a lost answer retries with the same key, which returns the same fork.
 ForkRefusal forkRefusal(Object error) {
   if (error is! ApiException) return const ForkRefusal(ForkRefusalMessage.failed, retry: true);
+  if (error.organizationViewer) return const ForkRefusal(ForkRefusalMessage.orgViewer);
   if (error.readOnlyGrant) return const ForkRefusal(ForkRefusalMessage.readOnly);
   switch (error.code) {
     case 'ARTIFACT_FORK_AGENT_REQUIRED':
