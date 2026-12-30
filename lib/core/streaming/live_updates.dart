@@ -107,6 +107,10 @@ LiveEvent? decodeLiveEvent(SseEvent e) {
   try {
     m = asMap(jsonDecode(e.data));
   } catch (_) {}
-  return LiveEvent(e.event,
-      sessionId: asStr(m['sessionId']), state: asStr(m['state']));
+  // The server wraps each kind in its own key: `{daemonId, event | activity | state: {sessionId, …}}`.
+  final at = switch (m[{'session': 'event', 'session-activity': 'activity', 'session-state': 'state'}[e.event]]) {
+    final Map<dynamic, dynamic> inner => asMap(inner),
+    _ => m,
+  };
+  return LiveEvent(e.event, sessionId: asStr(at['sessionId']), state: asStr(at['state']));
 }
