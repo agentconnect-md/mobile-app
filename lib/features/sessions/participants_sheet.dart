@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
 import '../../core/api/models.dart';
+import '../../core/api/runtime_models.dart';
+import '../../core/auth/app_state.dart';
 import '../../core/coordinator.dart' show roomCap;
 import '../../l10n/app_localizations.dart';
 import '../../ui/adaptive.dart';
@@ -43,6 +45,13 @@ class RosterActions {
 
   /// The roster is at the cap.
   final bool full;
+}
+
+/// "Sonnet 5.6 · daemon": the model this conversation's session runs on, else the agent's, and the agent's daemon.
+String agentRunsOn(BuildContext context, SessionRow? session, Agent? agent) {
+  final model = session?.model ?? agent?.model;
+  final offered = AppScope.of(context).orgData?.modelsOf(agent) ?? const [];
+  return [if (model != null) modelName(model, offered), agent?.daemonName].whereType<String>().join(' · ');
 }
 
 /// The conversation's agents and people (design §5.6); [edit] adds and removes, [addOnlyAtCreation] says why not.
@@ -107,8 +116,8 @@ class _ParticipantsSheet extends StatelessWidget {
         leading:
             AgentAvatar(iconUrl: a.agent?.iconUrl, runtime: a.agent?.runtime, name: a.name, size: 30, showDot: false),
         title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: a.focused && (a.agent?.model ?? a.session?.model) != null
-            ? Text([a.agent?.model ?? a.session?.model, a.agent?.daemonName].whereType<String>().join(' · '),
+        subtitle: a.focused && (a.session?.model ?? a.agent?.model) != null
+            ? Text(agentRunsOn(context, a.session, a.agent),
                 maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 12))
             : null,
         selected: a.focused && agents.length > 1,

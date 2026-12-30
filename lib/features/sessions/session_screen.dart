@@ -906,6 +906,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           agentName: s.agentName,
           sessionId: s.sessionId,
           platform: s.platform,
+          // The box stays the same one whichever agent of a merged timeline it writes to.
+          draftKey: _merged && !s.isWebchat ? 'm:${conv.key}' : null,
           firstMessage: widget.firstMessage,
           focusSeq: _mainFocus,
           focusSource: _merged ? (widget.focusSessionId ?? _session.sessionId) : null,
@@ -924,7 +926,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           // A webchat conversation opened while an agent may still be writing picks the reply up live.
           attachOnOpen: s.isWebchat && conv.sessions.any(_mayBeWriting),
           usage: s.usage,
-          model: agent?.model ?? s.model,
+          model: s.model ?? agent?.model,
           onReload: () => _load(silent: true),
           onTurnDone: () {
             _load(silent: true);
@@ -933,7 +935,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             _pr?.turnEnded();
           },
           runDefaults: RunDefaults(
-              model: agent?.model ?? s.model, effort: s.effort, permissionMode: s.permissionMode, agent: agent),
+              model: s.model ?? agent?.model, effort: s.effort, permissionMode: s.permissionMode, agent: agent),
           header: header,
           results: results,
           hideTaskPosts: hideTaskPosts,

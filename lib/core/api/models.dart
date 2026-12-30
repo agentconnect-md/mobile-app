@@ -64,6 +64,7 @@ class Agent {
     this.placementKind,
     this.setId,
     this.computers,
+    this.chatActions,
     this.canEdit = false,
     this.lastModifiedAt,
   });
@@ -87,6 +88,12 @@ class Agent {
   /// member set), to find the daemon whose capabilities apply.
   final String? placementKind;
   final String? setId;
+
+  /// What people may do in its chats (`talk`, `approve`, `settings`); null from an older server.
+  final String? chatActions;
+
+  /// Whether chat may change the model, effort and permission mode; an older server decides on each change.
+  bool get chatSettings => chatActions == null || chatActions == 'settings';
 
   /// In assistant mode (`assistantMode.enabled`): it follows things up and
   /// may wait on a person for drafts and proposals.
@@ -146,6 +153,7 @@ class Agent {
       paused: m['pause'] == true,
       placementReady: m['placementReady'] != false,
       workspace: AgentRepo.fromJson(m['workspace']),
+      chatActions: asStr(m['chatActions']),
       assistant: asMap(m['assistantMode'])['enabled'] == true,
       computers: AgentComputers.fromJson(m['computerUse']),
       canEdit: m['canEdit'] == true,
@@ -462,7 +470,11 @@ class SessionRow {
     this.continuationAttachments = AttachPolicy.none,
     this.unread = false,
     this.pullRequestLinked,
+    this.meeting = false,
   });
+
+  /// A conversation opened for a Google Meeting (`meeting`); absent on older servers.
+  final bool meeting;
 
   /// The server links a GitHub pull request to this session (a review run, or one it opened); null from a server
   /// that predates the hint. A pull request found only through the session's branch is not counted.
@@ -567,6 +579,7 @@ class SessionRow {
         continuationAttachments: continuationAttachments,
         unread: unread,
         pullRequestLinked: pullRequestLinked,
+        meeting: meeting,
       );
 
   factory SessionRow.fromJson(dynamic j) {
@@ -606,6 +619,7 @@ class SessionRow {
       continuationAttachments: AttachPolicy.fromWire(m['continuationAttachments']),
       unread: m['unread'] == true,
       pullRequestLinked: m['pullRequestLinked'] is bool ? m['pullRequestLinked'] as bool : null,
+      meeting: m['meeting'] == true,
     );
   }
 }
@@ -657,6 +671,11 @@ class Conversation {
   }
 
   DateTime? get lastActivity => primary.lastActivityAt;
+
+  /// [list] without the conversations opened for a meeting, for what the app counts and announces itself. The
+  /// server's count and `mine=true` leave them out too; a chat that asked an agent to join one is an ordinary chat.
+  static List<Conversation> withoutMeetings(List<Conversation> list) =>
+      [for (final c in list) if (!c.sessions.any((s) => s.meeting)) c];
 
   ActivityState get state {
     var best = ActivityState.idle;
@@ -1038,7 +1057,7 @@ class ApiMessage {
       handedTo: asStr(m['handedTo']),
       images: [
         ...ImageAttachment.listFrom(m['attachments']),
-        ?ImageAttachment.fromJson(asMap(m['sharedImage'])['attachment']),
+        ?ImageAttachment.sharedFrom(m['sharedImage']),
       ],
     );
   }

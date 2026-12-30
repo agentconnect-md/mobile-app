@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../core/webchat/attachments.dart';
 import '../../l10n/app_localizations.dart';
@@ -32,6 +33,7 @@ class AttachmentCards extends StatelessWidget {
           for (var i = 0; i < images.length; i++)
             ImageCard(
               bytes: images[i].bytes,
+              svg: images[i].isSvg,
               label: images[i].name,
               onTap: () => openImageViewer(context, images, i),
             ),
@@ -43,8 +45,9 @@ class AttachmentCards extends StatelessWidget {
 }
 
 class ImageCard extends StatelessWidget {
-  const ImageCard({super.key, required this.bytes, required this.label, this.onTap, this.overlay});
+  const ImageCard({super.key, required this.bytes, required this.label, this.onTap, this.overlay, this.svg = false});
   final Uint8List? bytes;
+  final bool svg;
   final String label;
   final VoidCallback? onTap;
   final Widget? overlay;
@@ -69,7 +72,10 @@ class ImageCard extends StatelessWidget {
           ),
           clipBehavior: Clip.antiAlias,
           child: Stack(fit: StackFit.expand, children: [
-            if (b != null)
+            if (b != null && svg)
+              SvgPicture.memory(b,
+                  fit: BoxFit.cover, errorBuilder: (_, _, _) => Icon(AppIcons.brokenImageOutlined, color: p.tertiary))
+            else if (b != null)
               Image.memory(b,
                   fit: BoxFit.cover,
                   cacheWidth: (attachmentCardSize * dpr).round(),
@@ -193,7 +199,12 @@ class _ImageViewerState extends State<_ImageViewer> {
             child: Center(
               child: b == null
                   ? Icon(AppIcons.brokenImageOutlined, color: Colors.white54, size: 48)
-                  : Image.memory(b,
+                  : imgs[i].isSvg
+                      ? SvgPicture.memory(b,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, _, _) =>
+                              Icon(AppIcons.brokenImageOutlined, color: Colors.white54, size: 48))
+                      : Image.memory(b,
                       fit: BoxFit.contain,
                       errorBuilder: (_, _, _) =>
                           Icon(AppIcons.brokenImageOutlined, color: Colors.white54, size: 48)),

@@ -61,6 +61,7 @@ void main() {
     final chat = tester.widget<EntryView>(find.byType(EntryView).first).chat!..debugConnect((_) {});
     chat.debugFrame(_post('root', 'p-7', 'An earlier post'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('An earlier post', findRichText: true), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 4));

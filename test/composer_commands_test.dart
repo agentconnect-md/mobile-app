@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _controls = [
   ControlCommand(ControlName.stop),
+  ControlCommand(ControlName.newSession),
   ControlCommand(ControlName.model, [ControlChoice('opus', 'opus', current: true), ControlChoice('sonnet', 'sonnet')]),
   ControlCommand(ControlName.effort, [ControlChoice('low', 'Low'), ControlChoice('high', 'High')]),
   ControlCommand(ControlName.permission, [ControlChoice('default', 'Manual'), ControlChoice('auto', 'Auto')]),
@@ -32,15 +33,18 @@ void main() {
 
   test('console commands come first, then skills; aliases match', () {
     final rows = commandRows('/', _controls, _skills);
-    expect(rows.whereType<ControlRow>().length, 5);
+    expect(rows.whereType<ControlRow>().length, 6);
     expect(rows.whereType<SkillRow>().length, 2);
     expect(rows.indexWhere((r) => r is SkillRow), greaterThan(rows.lastIndexWhere((r) => r is ControlRow)));
 
     expect((commandRows('/perm', _controls, _skills).single as ControlRow).command.name, ControlName.permission);
     expect((commandRows('!cancel', _controls, _skills).single as ControlRow).command.name, ControlName.stop);
     expect((commandRows('/models', _controls, _skills).single as ControlRow).command.name, ControlName.model);
+    for (final word in ['/new', '/clear', '!reset']) {
+      expect((commandRows(word, _controls, _skills).single as ControlRow).command.name, ControlName.newSession);
+    }
     // `!` lists console commands only.
-    expect(commandRows('!re', _controls, _skills), isEmpty);
+    expect(commandRows('!rev', _controls, _skills), isEmpty);
     // Prefix before substring: `re` reaches review before code-review.
     final s = commandRows('/re', _controls, _skills).whereType<SkillRow>().map((r) => r.skill.name).toList();
     expect(s, ['review', 'code-review']);

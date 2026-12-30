@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/webchat/chat_controller.dart';
 import '../../core/webchat/elicit.dart';
 import '../../l10n/app_localizations.dart';
+import '../approvals/approval_parts.dart' show ApprovalChoice, ApprovalChoices;
 import '../../ui/format.dart';
 import '../../ui/icons.dart';
 import '../../ui/platform.dart';
@@ -453,17 +454,12 @@ class _ElicitCardViewState extends State<ElicitCardView> with AutomaticKeepAlive
         _hint(context, noteText(l, problem)),
       ],
       const SizedBox(height: 10),
-      Row(children: [
-        Expanded(child: OutlinedButton(onPressed: () => _answer(null), child: Text(l.elicitDismiss))),
-        const SizedBox(width: 6),
-        Expanded(
-          child: FilledButton(
-            onPressed: problem != null
-                ? null
-                : () => _answer(card.number != null ? parseNumber(_draft.text) : _draft.text),
-            child: Text(l.elicitSubmit),
-          ),
-        ),
+      ApprovalChoices([
+        ApprovalChoice(l.elicitDismiss, () => _answer(null)),
+        ApprovalChoice(
+            l.elicitSubmit,
+            problem != null ? null : () => _answer(card.number != null ? parseNumber(_draft.text) : _draft.text),
+            primary: true),
       ]),
     ];
   }
@@ -479,15 +475,10 @@ class _ElicitCardViewState extends State<ElicitCardView> with AutomaticKeepAlive
         _question(context, i, rows[i], companionOf(fields, rows[i]), drafts),
       ],
       const SizedBox(height: 12),
-      Row(children: [
-        Expanded(child: OutlinedButton(onPressed: () => _answer(null), child: Text(l.elicitDismiss))),
-        const SizedBox(width: 6),
-        Expanded(
-          child: FilledButton(
-            onPressed: blocked ? null : () => _answer(formAnswer(fields, drafts, _picks)),
-            child: Text(l.elicitSubmitAnswers, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-        ),
+      ApprovalChoices([
+        ApprovalChoice(l.elicitDismiss, () => _answer(null)),
+        ApprovalChoice(l.elicitSubmitAnswers, blocked ? null : () => _answer(formAnswer(fields, drafts, _picks)),
+            primary: true),
       ]),
       const SizedBox(height: 6),
       Text(l.elicitOptionalNote, style: TextStyle(color: p.tertiary, fontSize: 12)),
