@@ -353,11 +353,46 @@ void main() {
       reconnect(c, sent);
       c
         ..debugFrame(resumed(id, _a))
-        ..debugFrame(resumed(id, _b, accepted: false, reason: 'stream_gap'));
+        ..debugFrame(resumed(id, _b, accepted: false, reason: 'stream_cursor_invalid'));
       expect(c.busy, isTrue);
       expect((c.note?.kind, c.note?.agentId), (ComposerNoteKind.turnLost, _b));
       c.debugFrame(_done(id, _a));
       expect(c.busy, isFalse);
+    });
+
+    test('a lane another device resumed goes on from there; one whose start is gone is waited for', () {
+      final sent = <Map<String, dynamic>>[];
+      final c = _chat(sent)..debugFrame(_ready([_a, _b]));
+      String attached(String agent, {String? turnId, int? generation, String? reason}) => jsonEncode({
+            'type': 'attached',
+            'ack': {
+              'accepted': reason == null,
+              'agentId': agent,
+              'turnId': ?turnId,
+              'generation': ?generation,
+              'reason': ?reason,
+            }
+          });
+      c.send('go');
+      final id = _turn(sent)['turnId'] as String;
+      c
+        ..debugFrame(_ack(id, _a))
+        ..debugFrame(_ack(id, _b));
+      reconnect(c, sent);
+      c
+        ..debugFrame(resumed(id, _a, accepted: false, reason: 'stream_stale'))
+        ..debugFrame(attached(_a, turnId: id, generation: 5))
+        ..debugFrame(resumed(id, _b, accepted: false, reason: 'stream_gap'))
+        ..debugFrame(attached(_b, turnId: id, reason: 'stream_gap'));
+      expect(resumes(sent).last, containsPair('generation', 6));
+      expect((c.busy, c.note), (true, null));
+      c
+        ..debugFrame(resumed(id, _a))
+        ..debugFrame(_done(id, _a));
+      expect(c.busy, isTrue, reason: 'the other agent still writes');
+      c.debugFrame(attached(_b, reason: 'stream_not_found'));
+      expect((c.busy, c.note), (false, null));
+      c.dispose();
     });
 
     test('a turn no agent answered is sent again; a busy copy is resumed and, with no stream, was refused', () {

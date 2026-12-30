@@ -470,6 +470,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _sub = app.live?.events.listen((e) {
       final ids = widget.conversation.sessions.map((s) => s.sessionId);
       if (e.kind != 'connected' && e.sessionId != null && !ids.contains(e.sessionId)) return;
+      if (e.sessionId != null) _activity++;
       _refreshSoon();
     });
     _load();
@@ -478,6 +479,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _newProbe();
     _publish();
   }
+
+  /// Signals that this conversation moved, during this visit.
+  int _activity = 0;
 
   void _refreshSoon() {
     _debounce?.cancel();
@@ -924,7 +928,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           byAuthor: _agentIds.length > 1,
           onRoster: conv.sessions.length > 1 ? _openParticipants : null,
           // A webchat conversation opened while an agent may still be writing picks the reply up live.
-          attachOnOpen: s.isWebchat && conv.sessions.any(_mayBeWriting),
+          attachOnOpen: s.isWebchat && (_activity > 0 || conv.sessions.any(_mayBeWriting)),
+          activity: _activity,
           usage: s.usage,
           model: s.model ?? agent?.model,
           onReload: () => _load(silent: true),
