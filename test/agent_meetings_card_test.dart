@@ -67,12 +67,18 @@ void main() {
     await _settle(tester);
   }
 
-  Future<void> join(WidgetTester tester, [String link = 'https://meet.google.com/abc-defg-hij']) async {
+  Future<void> join(WidgetTester tester,
+      [String link = 'https://meet.google.com/abc-defg-hij', bool transcribeOnly = false]) async {
     if (find.byType(JoinMeetingSheet).evaluate().isEmpty) {
       await tester.tap(find.widgetWithText(OutlinedButton, 'Join'));
       await _settle(tester);
     }
     await tester.enterText(find.byType(TextField), link);
+    if (transcribeOnly) {
+      await tester.ensureVisible(find.text('Transcribe only'));
+      await tester.pump();
+      await tester.tap(find.text('Transcribe only'));
+    }
     final button = find.descendant(of: find.byType(JoinMeetingSheet), matching: find.byType(FilledButton));
     await tester.ensureVisible(button);
     await tester.pump();
@@ -249,6 +255,35 @@ void main() {
     expect(find.textContaining('All notetakers are busy right now'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
+
+  for (final (what, answer, says) in [
+    ('a success', null, null),
+    ('a refusal', ApiException(409, 'MEETING_BUSY'), 'All notetakers are busy right now'),
+    (
+      'a recording nobody asked for',
+      {'meetingId': meetingId, 'sessionId': 's-new', 'state': 'joining', 'record': 'audio'},
+      'is recording this meeting’s audio'
+    ),
+  ]) {
+    testWidgets('$what that arrives while the sheet slides away closes nothing else', (tester) async {
+      final held = Completer<void>();
+      api
+        ..list = {'meetings': <Object?>[], 'transcribeOnly': true}
+        ..hold = held.future
+        ..joinAnswer = answer ?? api.joinAnswer;
+      await show(tester);
+      await join(tester, 'abc-defg-hij', what == 'a recording nobody asked for');
+      Navigator.of(tester.element(find.byType(JoinMeetingSheet))).pop();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(find.byType(JoinMeetingSheet), findsOneWidget, reason: 'still on its way out');
+      held.complete();
+      await _settle(tester);
+      expect(find.byType(JoinMeetingSheet), findsNothing);
+      expect(find.byType(AgentMeetingsCard), findsOneWidget);
+      if (says != null) expect(find.textContaining(says), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('without write access there is no Join, switch or End call', (tester) async {
     api.list = {'meetings': [meetingRow(more: {'audioOn': true, 'screenOn': false})]};

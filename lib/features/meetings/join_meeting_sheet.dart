@@ -61,8 +61,8 @@ class _JoinMeetingSheetState extends State<JoinMeetingSheet> {
     final refused = await meetings.join(
         MeetingJoin(code: code, record: _record, anonymous: _anonymous, oursHosts: asksHost ? _oursHosts : null),
         onCloud: widget.onCloud);
-    if (!mounted) {
-      // The sheet was closed meanwhile: the card says it.
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) {
+      // The sheet was closed meanwhile, or is on its way out: the card says it, and there is nothing left to pop.
       if (refused != null) meetings.untold = refused;
       return;
     }
