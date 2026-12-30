@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/api/agent_move.dart';
 import '../../core/api/models.dart';
 import '../../core/auth/app_state.dart';
 import '../../l10n/app_localizations.dart';
@@ -36,6 +37,9 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> with WidgetsBindi
   final _run = RunDraft();
   AgentMove? _move;
 
+  /// The organization's groups of daemons, read only for an agent that is on one or in Cloud; null until read.
+  List<DaemonGroup>? _groups;
+
   /// This agent's sessions with their own worktree, shared with its workspace page.
   WorktreeList? _worktrees;
 
@@ -60,6 +64,7 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> with WidgetsBindi
     final app = AppScope.read(context);
     _editor = AgentEditor(app.client, app.current!.orgId, agent.id, data: app.orgData)
       ..addListener(_changed)
+      ..addListener(_readGroups)
       ..refresh();
     _worktrees = WorktreeList(app.client, app.current!.orgId, agent.id)..addListener(_changed);
     _worktrees!.more();
@@ -69,10 +74,33 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> with WidgetsBindi
     if (mounted) setState(() {});
   }
 
+  /// Names the place of an agent that no single daemon runs. After each read or change of the agent: it may have moved.
+  Future<void> _readGroups() async {
+    final e = _editor!;
+    if (e.latest?.placementKind != 'set') return;
+    try {
+      final groups = await e.client.daemonGroups(e.orgId);
+      if (mounted) setState(() => _groups = groups);
+    } catch (_) {
+      // The place then stays unnamed, or keeps the name it had.
+    }
+  }
+
+  /// Where [a] runs, as the web console names it (`agentDaemonLabel`); null when that is not known.
+  String? _place(AppLocalizations l, Agent a) {
+    if (a.placementKind == 'pool') return l.moveCloud;
+    if (a.placementKind != 'set') return a.daemonName;
+    final groups = _groups;
+    if (groups == null) return null;
+    // Cloud is a group that is in no organization's list.
+    return groups.where((g) => g.id == a.setId).firstOrNull?.name ?? l.moveCloud;
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _editor?.removeListener(_changed);
+    _editor?.removeListener(_readGroups);
     _move?.dispose();
     _editor?.dispose();
     _worktrees?.removeListener(_changed);
@@ -178,7 +206,7 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> with WidgetsBindi
               field(l.fieldRuntime, runtimeName(a.runtime), onTap: editRun),
               if (a.hasPermissionMode)
                 field(l.agentPermissionMode, permissionModeName(l, a.runtime, a.permissionMode), onTap: editRun),
-              field(l.fieldDaemon, a.daemonName,
+              field(l.fieldDaemon, _place(l, a),
                   onTap: canEdit && a.placed
                       ? () => _edit(() => showAgentMoveSheet(context, _move ??= AgentMove(_editor!), a),
                           done: l.moveDone)

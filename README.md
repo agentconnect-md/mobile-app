@@ -38,10 +38,11 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   console does. A permission mode that never asks is confirmed first. With a By decision model or saved provider keys
   only the permission mode can be changed. **MCP servers** lists what the agent can use, with a switch that saves at
   once for new conversations; a server's row says if it needs signing in and opens its tools and their restrictions,
-  which are changed in the console. **Daemon** moves the agent to another daemon, a group or (when its daemons are
-  visible) Cloud; a target that can't take it says why, and the confirmation names both places and what is lost. The
-  app never sends a move twice: without an answer it reads where the agent is. If someone else changed the agent
-  meanwhile, nothing is overwritten: the edits stay in the sheet, the other person's text shows under the field, and
+  which are changed in the console. **Daemon** names where the agent runs (its daemon, its group or Cloud) and moves
+  it to another daemon, a group or (when its daemons are visible) Cloud; a target that can't take it says why, and the
+  confirmation names both places and what is lost. The app never sends a move twice: without an answer it reads where
+  the agent is. If someone else changed the agent meanwhile, nothing is overwritten: the edits stay in the sheet, the
+  other person's text shows under the field, and
   Save tries again. **More settings in the console** at the bottom opens the agent's Edit dialog in the web console
   for the rest (sharing, secrets, tool permissions, integrations and so on): a Custom Tab on Android, Safari on
   iPhone, the default browser on the Mac. The page reads the agent again when the app comes back to the front. Agents
