@@ -78,7 +78,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
 - **Message text**: agent messages render Markdown like the console's transcript (`flutter_markdown_plus`, GitHub
   flavored: headings, lists, quotes, tables, code in `GeistMono` that scrolls sideways; a single newline breaks the
   line). Only http, https and mailto links open, in the external browser; any other link shows as its label. Over
-  100,000 characters, or if the parser fails, the message shows as plain text. Your own messages show as typed.
+  100,000 characters, or if the parser fails, the message shows as plain text. Your own messages are formatted the same way.
   Only `~~text~~` strikes, here and in thinking, artifacts and workspace files: a single tilde is how a range is
   written (`200~300`) and stays as typed. As in the console, chat rows also strike Slack's own `~text~` when spaces or
   punctuation surround it (never in code or a URL), except Mattermost's, which are standard Markdown; Google Chat's

@@ -174,7 +174,7 @@ void main() {
     }
   });
 
-  testWidgets('agent messages render Markdown, user messages stay as typed, the menu still opens', (tester) async {
+  testWidgets("agent messages render Markdown, a person's own too, the menu still opens", (tester) async {
     final app = AppState(secrets: MemoryStore());
     await tester.pumpWidget(AppScope(
       state: app,
@@ -183,7 +183,7 @@ void main() {
         EntryView(entry: AgentEntry('**theirs** and more'), agent: null),
       ])),
     ));
-    expect(find.text('**mine**'), findsOneWidget);
+    expect(span(tester, 'mine').style!.fontWeight, FontWeight.w600);
     expect(span(tester, 'theirs').style!.fontWeight, FontWeight.w600);
 
     // Long press on the bubble: the message menu, which copies the source text.
@@ -192,7 +192,7 @@ void main() {
       if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
       return null;
     });
-    await tester.longPressAt(tester.getTopLeft(find.byType(MessageMarkdown)) - const Offset(6, 4));
+    await tester.longPressAt(tester.getTopLeft(find.byType(MessageMarkdown).last) - const Offset(6, 4));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Copy text'));
     await tester.pumpAndSettle();
