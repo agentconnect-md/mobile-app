@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../webchat/attachments.dart';
 import 'computers.dart';
 
@@ -522,6 +524,39 @@ class SessionRow {
   String? get webchatConversationId =>
       isWebchat && !subsession && channelId != null && channelId!.isNotEmpty ? channelId : null;
 
+  /// This row under another title (a rename).
+  SessionRow withTitle(String? title) => SessionRow(
+        title: title,
+        sessionId: sessionId,
+        agentId: agentId,
+        agentName: agentName,
+        platform: platform,
+        status: status,
+        lastActivityAt: lastActivityAt,
+        threadUrl: threadUrl,
+        activityState: activityState,
+        channelName: channelName,
+        channelId: channelId,
+        subsession: subsession,
+        coordinator: coordinator,
+        model: model,
+        runtime: runtime,
+        effort: effort,
+        permissionMode: permissionMode,
+        workspaceIsolation: workspaceIsolation,
+        contentPurged: contentPurged,
+        usage: usage,
+        daemonId: daemonId,
+        executorDaemonId: executorDaemonId,
+        stayedHomeReason: stayedHomeReason,
+        triggeredBy: triggeredBy,
+        tenantScope: tenantScope,
+        canContinue: canContinue,
+        continuationAttachments: continuationAttachments,
+        unread: unread,
+        pullRequestLinked: pullRequestLinked,
+      );
+
   factory SessionRow.fromJson(dynamic j) {
     final m = asMap(j);
     final key = asMap(m['sessionKey']);
@@ -569,13 +604,24 @@ class Conversation {
     required this.platform,
     required this.sessions,
     this.serverTitle,
+    this.memberCount,
+    this.representativeId,
   });
+
+  /// How many sessions the conversation has, those a filter left out of [sessions] included; null when not known
+  /// (a page opened from one session).
+  final int? memberCount;
+
+  /// `representativeSessionId` (a lookup by key only): the member whose title a rename of the conversation changes,
+  /// a webchat's primary, else the one that started first.
+  final String? representativeId;
   final String key;
   final String platform;
   final List<SessionRow> sessions;
 
   /// `conversations[].title`: a multi-agent webchat conversation's one title, its primary participant's
-  /// (agentconnect #4727), which the web list and push show too. Null when the server sent none (an older
+  /// (agentconnect #4727), which the web list and push show too; elsewhere a person's rename of a conversation of
+  /// several sessions (agentconnect #4886). Null when the server sent none (an older
   /// control plane, a conversation of one, or a primary with no title yet).
   final String? serverTitle;
 
@@ -619,7 +665,7 @@ class Conversation {
   /// Source id: slack, telegram, discord, feishu, github, chat.
   String get source => sourceOf(platform);
 
-  /// Where it lives, as in the design: "#deploys", "acme/api#1284", "Web chat" (null).
+  /// Where it lives, as in the design: "#deploys", "acme/api#1284", "Chat" (null).
   String? get place {
     for (final s in _recent) {
       final c = s.channelName;
@@ -631,12 +677,20 @@ class Conversation {
   factory Conversation.fromJson(dynamic j) {
     final m = asMap(j);
     final rows = asList(m['sessions']).map(SessionRow.fromJson).toList();
+    final representative = asStr(m['representativeSessionId']);
+    // A lookup by key sends no title: a webchat's is its representative's, as in the list.
+    final named = rows.length > 1 && rows.first.isWebchat
+        ? rows.where((s) => s.sessionId == representative).firstOrNull?.title
+        : null;
+    final members = asList(m['memberSessionIds']).length;
     return Conversation(
       key: asStr(m['key']) ?? (rows.isEmpty ? '' : rows.first.sessionId),
       platform:
           asStr(m['platform']) ?? (rows.isEmpty ? '' : rows.first.platform),
       sessions: rows,
-      serverTitle: asStr(m['title']),
+      serverTitle: asStr(m['title']) ?? named,
+      memberCount: members == 0 ? null : members,
+      representativeId: representative,
     );
   }
 }
@@ -659,6 +713,16 @@ class ConversationPage {
 
   /// Matching conversations across all pages; null when the server can't say.
   final int? total;
+
+  /// This page with its rows changed in place (a rename).
+  ConversationPage withConversations(List<Conversation> conversations) => ConversationPage(
+        conversations: conversations,
+        nextCursor: nextCursor,
+        degraded: degraded,
+        accessIssues: accessIssues,
+        total: total,
+      );
+
   factory ConversationPage.fromJson(dynamic j) {
     final m = asMap(j);
     final total = m['total'];
@@ -1324,8 +1388,20 @@ class SessionInfo {
       this.task = false,
       this.participants,
       this.ownsConversation = false,
-      this.canContinue = false});
+      this.canContinue = false,
+      this.canRename,
+      this.title,
+      this.conversationKey});
   final SessionAccess access;
+
+  /// The caller may rename this session (`PUT /sessions/{id}/title`); null from a server that predates it.
+  final bool? canRename;
+
+  /// The title it is shown by: a person's rename, else the automatic one.
+  final String? title;
+
+  /// The key its conversation is looked up by; null when it stands alone (no channel or thread).
+  final String? conversationKey;
 
   /// The caller may send in this session now (the server's continuation answer).
   final bool canContinue;
@@ -1369,7 +1445,25 @@ class SessionInfo {
           : null,
       ownsConversation: m['ownsConversation'] == true,
       canContinue: m['canContinue'] == true,
+      canRename: m['canRename'] is bool ? m['canRename'] as bool : null,
+      title: asStr(m['title']),
+      conversationKey: encodeConversationKey(
+          platform: asStr(m['platform']),
+          tenantScope: asStr(m['tenantScope']),
+          channel: asStr(m['channel']),
+          thread: asStr(m['thread'])),
     );
   }
+}
+
+final _uuid = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', caseSensitive: false);
+
+/// A conversation's key as the server and the console encode it (`conversation-key.ts`): the bare id of an ordinary
+/// webchat conversation, else base64url of platform, tenant, channel and thread joined by NUL.
+String? encodeConversationKey({String? platform, String? tenantScope, String? channel, String? thread}) {
+  if (channel == null || channel.isEmpty || thread == null || thread.isEmpty) return null;
+  final p = platform == null || platform.isEmpty ? 'slack' : platform;
+  if (p == 'webchat' && _uuid.hasMatch(channel) && thread == 'webchat:$channel') return channel;
+  return base64Url.encode(utf8.encode([p, tenantScope ?? '', channel, thread].join('\u0000'))).replaceAll('=', '');
 }
 

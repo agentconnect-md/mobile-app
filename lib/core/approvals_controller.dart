@@ -153,6 +153,15 @@ class ApprovalsController extends ChangeNotifier {
     }
   }
 
+  /// A session was renamed: its cards name it by the new title at once.
+  void renamed(String sessionId, String? title) {
+    if (_disposed) return;
+    for (final a in [...approvals, ...decidedFromServer]) {
+      if (a.sessionId == sessionId) a.conversationTitle = title;
+    }
+    notifyListeners();
+  }
+
   /// Sends a decision. Returns false when the call needs the UI to react (no).
   Future<void> decide(Approval a, ApprovalOption o) async {
     final st = stateOf(a.id);

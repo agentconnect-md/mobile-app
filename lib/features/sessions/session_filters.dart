@@ -83,7 +83,7 @@ String _capitalized(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substrin
 String _schedule(AppLocalizations l, String id) =>
     '${l.filterSchedule} ${id.length > 8 ? id.substring(0, 8) : id}';
 
-/// Integration names as the console's `platName`, with the app's "Web chat".
+/// Integration names as the console's `platName`, with the console's "Chat".
 String integrationLabel(AppLocalizations l, String integration) {
   final x = integration.toLowerCase();
   return switch (x) {
