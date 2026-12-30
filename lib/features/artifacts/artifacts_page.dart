@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/artifacts.dart';
 import '../../core/artifacts/cache.dart';
-import '../../core/artifacts/upload.dart';
 import '../../core/auth/app_state.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/adaptive.dart';
@@ -247,8 +246,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final app = AppScope.of(context);
-    final org = app.current?.orgId;
-    final uploads = org == null ? null : ArtifactUploads.of(app.client, org);
+    final uploads = app.artifactUploads;
     final actions = [
       if (uploads != null && _takesUploads && !_notEnabled && app.canWrite && !app.orgViewer) ...[
         IconButton(

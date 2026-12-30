@@ -9,7 +9,13 @@ import 'package:agentconnect/core/artifacts/cache.dart';
 import 'package:agentconnect/core/artifacts/cellular.dart';
 import 'package:agentconnect/core/artifacts/edit.dart';
 import 'package:agentconnect/core/artifacts/upload.dart';
+import 'package:agentconnect/core/auth/account.dart';
+import 'package:agentconnect/core/auth/account_store.dart';
+import 'package:agentconnect/core/auth/app_state.dart';
+import 'package:agentconnect/core/auth/oauth.dart';
 import 'package:agentconnect/core/auth/oauth_session.dart';
+import 'package:agentconnect/core/auth/native.dart';
+import 'package:agentconnect/core/auth/token_store.dart';
 import 'package:agentconnect/features/artifacts/artifact_upload.dart';
 import 'package:agentconnect/features/artifacts/artifacts_page.dart';
 import 'package:crypto/crypto.dart';
@@ -47,6 +53,9 @@ class _Server {
 
   /// Holds each PUT's answer until it completes.
   Completer<void>? hold;
+
+  /// The same for the call that makes the artifact.
+  Completer<void>? holdComplete;
 
   String get base => 'http://127.0.0.1:${server.port}';
 
@@ -93,6 +102,7 @@ class _Server {
       }
       if (path.endsWith('/complete')) {
         completed++;
+        await holdComplete?.future;
         return json({
           ...artifactJson(latest: 1, kept: [1]),
           'id': 'up-1',
@@ -233,6 +243,72 @@ void main() {
       expect(uploads.items.single.file.name, 'b.txt');
       expect(uploads.items.single.stage, UploadStage.done);
       expect(s.completed, 1);
+    });
+
+    test('once the file is stored there is no Cancel, and the artifact is made', () async {
+      s.holdComplete = Completer<void>();
+      uploads.add([await file('a.txt', [1])]);
+      await until(() => s.completed == 1);
+      final item = uploads.items.single;
+      expect(item.stage, UploadStage.finishing);
+      expect(item.cancellable, isFalse);
+      uploads.dismiss(item);
+      expect(uploads.items, [item]);
+      s.holdComplete!.complete();
+      await until(settled);
+      expect(item.stage, UploadStage.done);
+    });
+
+    test('uploads go on while another organization is open, and end at sign-out', () async {
+      final secrets = MemoryStore();
+      Account account(String id) => Account(
+            id: id,
+            apiBase: '${s.base}/v1',
+            orgId: 'org-$id',
+            orgName: id,
+            userId: 'me',
+            userName: 'Me',
+            auth: AuthInfo(issuer: s.base, tokenEndpoint: '${s.base}/oauth/token', clientId: 'c'),
+          );
+      final a = account('a'), b = account('b');
+      await AccountStore(secrets).save([a, b]);
+      await AccountStore(secrets).setCurrentId('a');
+      for (final x in ['a', 'b']) {
+        await TokenStore(secrets).write(
+            x,
+            TokenSet(
+                accessToken: 'at-$x',
+                refreshToken: 'rt-$x',
+                expiresAt: DateTime.now().add(const Duration(hours: 1)),
+                scope: 'mcp:read mcp:write'));
+      }
+      final app = AppState(secrets: secrets, build: const BuildConfig(env: AppEnv.placeholder));
+      await app.init();
+      addTearDown(app.dispose);
+      final mine = app.artifactUploads!;
+      s.hold = Completer<void>();
+      final waiting = await file('b.txt', [2], temporary: true);
+      mine.add([await file('a.txt', [1]), waiting]);
+      await until(() => s.puts.length == 1);
+      await app.select(app.accounts.last);
+      expect(app.artifactUploads, isNot(same(mine)));
+      expect(app.artifactUploads!.items, isEmpty);
+      s.hold!.complete();
+      s.hold = null;
+      await until(() => mine.items.every((i) => !i.going));
+      expect(mine.items.map((i) => i.stage), everyElement(UploadStage.done));
+      await app.select(app.accounts.first);
+      expect(app.artifactUploads, same(mine));
+
+      s.hold = Completer<void>();
+      final left = await file('d.txt', [4], temporary: true);
+      mine.add([await file('c.txt', [3]), left]);
+      await until(() => s.puts.length == 3);
+      await app.signOut(app.current!);
+      s.hold!.complete();
+      expect(mine.items, isEmpty);
+      await until(() => !File(left.path).existsSync());
+      expect(s.completed, 2);
     });
 
     test('one cut off in the background starts again once the app is back, with its key', () async {

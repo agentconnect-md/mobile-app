@@ -162,8 +162,8 @@ class _UploadRow extends StatelessWidget {
   String _status(AppLocalizations l) => switch (item.stage) {
         UploadStage.waiting => l.artifactUploadWaiting,
         UploadStage.done => l.artifactUploadDone,
+        UploadStage.finishing => l.artifactUploadFinishing,
         _ when item.sent == 0 => l.artifactUploadPreparing,
-        _ when item.sent >= item.file.bytes => l.artifactUploadFinishing,
         _ => l.artifactUploadPercent(item.percent),
       };
 
@@ -229,7 +229,7 @@ class _UploadRow extends StatelessWidget {
                       .join(' · '),
                   style: TextStyle(fontSize: 12, color: p.secondary),
                 ),
-              if (item.stage == UploadStage.sending) ...[
+              if (item.stage == UploadStage.sending || item.stage == UploadStage.finishing) ...[
                 const SizedBox(height: 6),
                 LinearProgressIndicator(value: item.percent / 100, semanticsLabel: l.artifactUploadProgress(name)),
               ],
@@ -243,10 +243,14 @@ class _UploadRow extends StatelessWidget {
           ),
           if (item.stage == UploadStage.done && id != null)
             TextButton(onPressed: () => onOpen(id, name), child: Text(l.artifactOpen)),
-          IconButton(
-            tooltip: item.going ? l.artifactUploadCancel(name) : l.artifactUploadDismiss(name),
-            onPressed: () => uploads.dismiss(item),
-            icon: Icon(AppIcons.close, size: 18, color: p.secondary),
+          // Too late to cancel while it finishes; the space stays, so the row doesn't jump.
+          Visibility.maintain(
+            visible: item.stage != UploadStage.finishing,
+            child: IconButton(
+              tooltip: item.going ? l.artifactUploadCancel(name) : l.artifactUploadDismiss(name),
+              onPressed: () => uploads.dismiss(item),
+              icon: Icon(AppIcons.close, size: 18, color: p.secondary),
+            ),
           ),
         ]),
       ),

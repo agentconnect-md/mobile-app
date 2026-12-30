@@ -76,7 +76,8 @@ UploadFailure uploadFailureOf(Object error) {
 /// A file picked to upload; [bytes] is negative when it couldn't be read. [temporary]: a copy the picker made, deleted once it is no longer needed.
 typedef PickedUpload = ({String path, String name, int bytes, bool temporary});
 
-enum UploadStage { waiting, sending, done, failed }
+/// [finishing]: the file is stored and becomes an artifact, which a cancel can no longer stop.
+enum UploadStage { waiting, sending, finishing, done, failed }
 
 class ArtifactUploadItem {
   ArtifactUploadItem._(this.file) : _key = newTurnId();
@@ -86,7 +87,7 @@ class ArtifactUploadItem {
   String _key;
   UploadStage stage = UploadStage.waiting;
 
-  /// Bytes stored so far; all of them stored is the short step that makes the artifact.
+  /// Bytes stored so far.
   int sent = 0;
   UploadFailure? failure;
   String? artifactId;
@@ -95,17 +96,22 @@ class ArtifactUploadItem {
   Completer<void>? _cancel;
 
   int get percent => file.bytes == 0 ? 0 : math.min(100, sent * 100 ~/ file.bytes);
-  bool get going => stage == UploadStage.waiting || stage == UploadStage.sending;
+  bool get going => cancellable || stage == UploadStage.finishing;
+  bool get cancellable => stage == UploadStage.waiting || stage == UploadStage.sending;
 }
 
-/// One organization's uploads, sent one at a time. They outlive the page, so leaving it doesn't stop them.
+/// One account's uploads, sent one at a time. `AppState` keeps them, so leaving the page or switching organization
+/// doesn't stop them; signing out does ([dispose]).
 class ArtifactUploads extends ChangeNotifier with WidgetsBindingObserver {
   ArtifactUploads(this.client, this.orgId) {
     WidgetsBinding.instance.addObserver(this);
     _away = _isAway(WidgetsBinding.instance.lifecycleState);
   }
-  final ApiClient client;
+
+  /// Its own, not the open organization's, which closes on a switch.
+  ApiClient client;
   final String orgId;
+  bool _disposed = false;
   final List<ArtifactUploadItem> items = [];
   ArtifactUploadItem? _running;
 
@@ -156,8 +162,15 @@ class ArtifactUploads extends ChangeNotifier with WidgetsBindingObserver {
     _pump();
   }
 
-  /// Cancels an upload still going, or clears a finished or failed one.
+  /// Goes on with [next] after the person signed in again.
+  void reconnect(ApiClient next) {
+    client.close();
+    client = next;
+  }
+
+  /// Cancels an upload still going, or clears a finished or failed one. One that is finishing stays.
   void dismiss(ArtifactUploadItem item) {
+    if (item.stage == UploadStage.finishing) return;
     items.remove(item);
     if (identical(_running, item)) {
       if (item._cancel?.isCompleted == false) item._cancel!.complete();
@@ -173,7 +186,7 @@ class ArtifactUploads extends ChangeNotifier with WidgetsBindingObserver {
     ..sent = 0;
 
   void _pump() {
-    if (_running != null || _away) return;
+    if (_running != null || _away || _disposed) return;
     final next = items.where((i) => i.stage == UploadStage.waiting).firstOrNull;
     if (next == null) return;
     _running = next;
@@ -205,6 +218,8 @@ class ArtifactUploads extends ChangeNotifier with WidgetsBindingObserver {
           ..failure = failure;
       }
     }
+    // Dismissed, or signed out, just as it failed: nobody can try it again.
+    if (!items.contains(item)) _discard(item.file);
     _running = null;
     notifyListeners();
     _pump();
@@ -250,8 +265,10 @@ class ArtifactUploads extends ChangeNotifier with WidgetsBindingObserver {
         notifyListeners();
       });
     }
-    // Past here a cancel is too late: the file is stored and one short call makes it an artifact.
-    item.sent = item.file.bytes;
+    check();
+    item
+      ..sent = item.file.bytes
+      ..stage = UploadStage.finishing;
     notifyListeners();
     try {
       final (artifact, public) = await _atAllowedRate(() => client.completeArtifactUpload(orgId, grant.artifactId), null);
@@ -306,8 +323,24 @@ class ArtifactUploads extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  /// Stops what is going and lets go of every file.
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    for (final i in [...items]) {
+      if (identical(i, _running)) {
+        if (i._cancel?.isCompleted == false) i._cancel!.complete();
+      } else {
+        _discard(i.file);
+      }
+    }
+    items.clear();
+    _disposed = true;
+    client.close();
     super.dispose();
   }
 
@@ -316,18 +349,6 @@ class ArtifactUploads extends ChangeNotifier with WidgetsBindingObserver {
   static Future<String> _hash(String path) =>
       Isolate.run(() async => (await sha256.bind(File(path).openRead()).first).toString());
 
-  static final Map<String, ArtifactUploads> _open = {};
-
-  /// The uploads of [orgId] with this account's [client], kept while the app runs.
-  static ArtifactUploads of(ApiClient client, String orgId) =>
-      _open.putIfAbsent('${identityHashCode(client)}|$orgId', () => ArtifactUploads(client, orgId));
-
   @visibleForTesting
-  static void debugReset() {
-    for (final u in _open.values) {
-      u.dispose();
-    }
-    _open.clear();
-    hash = _hash;
-  }
+  static void debugReset() => hash = _hash;
 }

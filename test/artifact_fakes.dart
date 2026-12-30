@@ -1,4 +1,5 @@
 import 'package:agentconnect/core/api/api_client.dart';
+import 'package:agentconnect/core/artifacts/upload.dart';
 import 'package:agentconnect/core/auth/account.dart';
 import 'package:agentconnect/core/auth/app_state.dart';
 import 'package:agentconnect/core/auth/oauth_session.dart';
@@ -95,6 +96,8 @@ class FakeArtifactApp extends AppState {
   }
   @override
   final FakeArtifactApi client;
+  @override
+  late final ArtifactUploads artifactUploads = ArtifactUploads(client, 'org');
 }
 
 Widget wrapArtifactApp(AppState app, Widget child) => AppScope(

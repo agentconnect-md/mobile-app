@@ -330,17 +330,18 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   from a channel or an editors session can't change, and the menu says so. Code: `lib/features/artifacts/artifacts_page.dart`.
 - **Upload** (artifacts.md §5.3; agentconnect #5178, #5290, #5294): the button at the top right of the Artifacts page.
   Phones offer the photo library (photos and videos; a HEIC photo comes as JPEG) and Files, the Mac opens the file
-  dialog; several files at once, any type. The app has no folder browsing, so files go to the person's own top level,
-  where only they can open them, and the menu and the list of uploads say so. Files go one at a time: hashed off the
-  UI isolate, streamed from disk to a signed URL with their progress, then made an artifact, which shows in the lists
-  by itself. Each row has Cancel, and after a failure the reason and, where it can help, Try again with the same
-  idempotency key. Empty files and files over the limit (200 MB, or the deployment's one-PUT limit) are refused
-  before anything is sent. A rate limit is waited out as long as the server asks. 20 MB or more on a cellular network
-  asks first (the Settings switch). Leaving the page doesn't stop uploads; quitting the app does. On a phone the
-  system suspends the app soon after it goes to the background: an upload cut off there starts again, with its key,
-  once the app is back, and the next file waits for that too. If the server's `generalAccess` says anyone with the
-  link could open the file, it is not sent until the person says so. The button is absent without artifacts, for an
-  organization Viewer, for a view-only sign-in and on a server without the route. Code:
+  dialog; several files at once, any type. The app has no folder browsing, so files go to the person's own top
+  level, where only they can open them, and the menu and the list of uploads say so. Files go one at a time: hashed
+  off the UI isolate, streamed from disk to a signed URL with their progress, then made an artifact, which shows in
+  the lists by itself. Each row has Cancel until the file is stored and becomes an artifact, and after a failure the
+  reason and, where it can help, Try again with the same idempotency key. Empty files and files over the limit (200
+  MB, or the deployment's one-PUT limit) are refused before anything is sent. A rate limit is waited out as long as
+  the server asks. 20 MB or more on a cellular network asks first (the Settings switch). Leaving the page or
+  switching organization doesn't stop uploads; signing out of the organization or quitting the app does. On a phone
+  the system suspends the app soon after it goes to the background: an upload cut off there starts again, with its
+  key, once the app is back, and the next file waits for that too. If the server's `generalAccess` says anyone with
+  the link could open the file, it is not sent until the person says so. The button is absent without artifacts, for
+  an organization Viewer, for a view-only sign-in and on a server without the route. Code:
   `lib/core/artifacts/upload.dart`, `lib/features/artifacts/artifact_upload.dart`.
 - **Opening an artifact tries again by itself** (artifacts.md §11.8; the console's `useLoadRetry`): a read that failed
   for want of an answer, on 408, 425, 429 or 5xx, or on a signature the store refused is made again after 1, 2, 4, 8,
