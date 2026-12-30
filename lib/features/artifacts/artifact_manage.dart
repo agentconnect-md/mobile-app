@@ -53,6 +53,7 @@ Future<bool> runArtifactManageAction(BuildContext context, String pick, Artifact
 
 String _refusal(AppLocalizations l, Object e) {
   if (e is ApiException) {
+    if (e.organizationViewer) return l.artifactOrgViewer;
     if (e.readOnlyGrant) return l.readOnlyGrant;
     if (e.code == 'ARTIFACT_AUDIENCE_FIXED') return l.artifactAudienceFixed;
     if (e.code == 'ARTIFACT_CHANGED') return l.artifactChanged;

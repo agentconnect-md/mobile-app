@@ -177,6 +177,28 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// False when the current sign-in was granted without write access.
   bool get canWrite => _sessions[current?.id]?.canWrite ?? true;
 
+  ({String accountId, String? role})? _orgRole;
+
+  /// The person is known to be a Viewer in the open organization, who is read-only there whatever the sign-in allows.
+  /// False until [refreshOrgRole] has read the role; the server decides meanwhile.
+  bool get orgViewer => _orgRole != null && _orgRole!.accountId == current?.id && _orgRole!.role == 'viewer';
+
+  /// Reads the person's role in the open organization; a failed read keeps what was known.
+  Future<void> refreshOrgRole() async {
+    final a = current;
+    if (a == null) return;
+    final List<Org> orgs;
+    try {
+      orgs = await client.orgs();
+    } catch (_) {
+      return;
+    }
+    if (current?.id != a.id) return;
+    final before = orgViewer;
+    _orgRole = (accountId: a.id, role: orgs.where((o) => o.id == a.orgId).firstOrNull?.role);
+    if (orgViewer != before) notifyListeners();
+  }
+
   /// The servers on offer at sign-in, the package's own first.
   List<AppEnv> get environments {
     final l = [buildEnv, ?_altEnv, ?customEnv];
