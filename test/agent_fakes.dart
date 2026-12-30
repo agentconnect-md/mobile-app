@@ -128,6 +128,9 @@ class FakeAgentApi extends ApiClient {
   /// Thrown by reads of the agent.
   Object? readError;
 
+  /// Holds the answer of the next read of the agent until completed.
+  Completer<void>? readGate;
+
   /// Holds the next write until completed.
   Completer<void>? writeGate;
 
@@ -141,6 +144,15 @@ class FakeAgentApi extends ApiClient {
 
   /// Holds the next reads of the MCP servers until completed.
   Completer<void>? providersGate;
+
+  /// `GET /member-sets`; null: a server without groups.
+  List<Map<String, dynamic>>? groupRows = [];
+
+  /// Thrown by a move; with [movesAnyway] after it happened, as when only the answer is lost.
+  Object? moveError;
+  bool movesAnyway = false;
+  Completer<void>? moveGate;
+  List<Object?> get moves => [for (final c in calls) if (c.$1 == 'PUT') c.$3];
 
   /// What `GET /daemons` and `GET /daemons/{id}` answer.
   List<Map<String, dynamic>> daemons = [daemonJson()];
@@ -159,6 +171,16 @@ class FakeAgentApi extends ApiClient {
         'lastModifiedAt': '2026-12-30T09:${(_minute++).toString().padLeft(2, '0')}:00.000Z',
       };
 
+  void _place(Map<String, dynamic> to) => change({
+        'placementKind': to['placementKind'] == 'daemon' ? 'daemon' : 'set',
+        'daemonId': to['daemonId'],
+        'setId': to['placementKind'] == 'pool' ? 'cloud-set' : to['setId'],
+        'daemonName': [for (final d in daemons) if (d['daemonId'] == to['daemonId']) d['name']].firstOrNull,
+      });
+
+  @override
+  Future<dynamic> requestSlow(String method, String path, {Object? body}) => request(method, path, body: body);
+
   @override
   Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     calls.add((method, path, body));
@@ -168,7 +190,13 @@ class FakeAgentApi extends ApiClient {
       ];
     }
     if (path == '/orgs/org/agents/a1') {
-      if (method == 'GET') return readError != null ? throw readError! : agentRow;
+      if (method == 'GET') {
+        final row = agentRow;
+        final gate = readGate;
+        readGate = null;
+        await gate?.future;
+        return readError != null ? throw readError! : row;
+      }
       await writeGate?.future;
       final before = beforeWrite;
       beforeWrite = null;
@@ -194,6 +222,12 @@ class FakeAgentApi extends ApiClient {
       await providersGate?.future;
       return mcpProviderRows;
     }
+    if (path == '/orgs/org/agents/a1/daemon') {
+      await moveGate?.future;
+      if (moveError == null || movesAnyway) _place(body! as Map<String, dynamic>);
+      return moveError != null ? throw moveError! : agentRow;
+    }
+    if (path == '/orgs/org/member-sets') return groupRows ?? (throw ApiException(404, null, 'Route not found'));
     if (path.startsWith('/orgs/org/mcp-providers/')) {
       return mcpToolRows == null ? throw ApiException(404, null, 'not found') : mcpToolRows![path.split('/')[4]];
     }

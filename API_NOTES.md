@@ -625,3 +625,15 @@ no new server route.
 - `GET …/mcp-providers/{id}/tools` is the list the server last gave (`fetchedAt` null: never asked), and
   `GET …/agents/{id}/mcp-tool-policies` the restrictions: a server without one has full access, and a tool in none of
   its lists is blocked. Saving a restriction takes a console sign-in, so the app only shows them.
+- `PUT /orgs/{org}/agents/{id}/daemon` moves an agent: `{placementKind: daemon, daemonId}`, `{placementKind: set, setId}`
+  or `{placementKind: pool}` (Cloud). An agent on Cloud reads as `placementKind: set` with a set that is not in
+  `GET /member-sets`. There is no `expectedLastModifiedAt` here, so the app reads the agent just before. `force` (for a
+  daemon that is gone) is never sent: if that daemon still ran, two copies would answer.
+- A move is a hard cutover: active turns are cancelled and the workspace and history stay behind. Memory goes along only
+  when `memory.home` is `control-plane`; with a `daemon` home a group or Cloud is refused (409). The old daemon has to be
+  online too.
+- The answer comes after the new daemon has started the agent (the server waits up to a minute for it), so this request
+  may take three minutes. Without an answer, or with a gateway's 5xx, the app reads the agent and offers only to look
+  again. A 503 of the server's own means it stopped: read the agent to learn whether it was put back. 402
+  `ORG_SUSPENDED` and 503 `ORG_STANDING_UNAVAILABLE` are about Cloud and move nothing.
+- The other 409s have no code, only a message; `agentMoveError` matches its words and has a general text for the rest.

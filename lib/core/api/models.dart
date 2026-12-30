@@ -92,7 +92,18 @@ class Agent {
     this.savedCredentials = false,
     this.execution,
     this.mcpServers,
+    this.memoryOnDaemon = false,
+    this.memoryFollows = false,
   });
+
+  /// It runs somewhere (an agent can be saved without a daemon).
+  bool get placed => placementKind == 'set' || placementKind == 'pool' || daemonId != null;
+
+  /// Its memory is kept on the daemon it runs on, and stays there when it moves.
+  final bool memoryOnDaemon;
+
+  /// Its memory is kept by the server, and goes along when it moves.
+  final bool memoryFollows;
 
   /// The names of the MCP servers it uses, some of which this member may not see; null when the server does not say.
   final List<String>? mcpServers;
@@ -182,6 +193,10 @@ class Agent {
 
   factory Agent.fromJson(dynamic j) {
     final m = asMap(j);
+    // No binding is the managed default, and a binding without a home is from when the daemon was the only one.
+    final memory = asMap(m['memory']);
+    final managed = m.containsKey('memory') && (memory.isEmpty || memory['provider'] == 'managed');
+    final serverHome = memory['home'] == 'control-plane';
     return Agent(
       id: asStr(m['id']) ?? '',
       name: asStr(m['name']) ?? '',
@@ -214,6 +229,8 @@ class Agent {
       modelByDecision: m['modelSelection'] != null,
       savedCredentials: m['modelProvider'] != null,
       execution: asStr(m['execution']),
+      memoryOnDaemon: managed && !serverHome,
+      memoryFollows: managed && serverHome,
       mcpServers: m['mcpServers'] is List ? asList(m['mcpServers']).whereType<String>().toList() : null,
     );
   }
