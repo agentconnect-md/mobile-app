@@ -46,10 +46,14 @@ class FakeMeetingApi extends FakeArtifactApi {
     },
   };
 
-  /// What the transcript route answers, in turn; the last one stays. An [ApiException] is thrown.
+  /// What the transcript route answers, in turn; the last one stays. An [ApiException] is thrown, a [FakeLive] gives
+  /// its link of that moment.
   List<Object> transcript = [
     {'meetingId': meetingId, 'startedAt': meetingStart, 'url': 'https://meet.example.test/f/1?sig=a'},
   ];
+
+  /// What the recording route answers; an [ApiException] is thrown.
+  Object recording = {'meetingId': meetingId, 'state': 'ended', 'endedAt': '2026-12-29T10:00:00.000Z', 'files': <Object?>[]};
 
   /// The artifact's `notesSource`.
   Map<String, Object?>? notesSource = {'agentId': 'a-1', 'integrationId': null, 'kind': 'meeting', 'meetingId': meetingId};
@@ -69,6 +73,11 @@ class FakeMeetingApi extends FakeArtifactApi {
     if (path == '/orgs/org/notes') return notes[query?['cursor'] ?? ''];
     if (path == '/orgs/org/meetings/$meetingId/transcript') {
       final answer = transcript.length > 1 ? transcript.removeAt(0) : transcript.first;
+      if (answer is Exception) throw answer;
+      return answer is FakeLive ? answer.link : answer;
+    }
+    if (path == '/orgs/org/meetings/$meetingId/recording') {
+      final answer = recording;
       if (answer is Exception) throw answer;
       return answer;
     }
@@ -105,6 +114,51 @@ class FakeSignedFetch extends SignedFetch {
     if (a is Exception) throw a;
     if (a == null) throw SignedFetchException(403);
     return (bytes: utf8.encode(jsonEncode(a)), truncated: false);
+  }
+}
+
+/// A growing transcript as the meeting service answers it: the lines after `after`, 500 at a time, and [over] once the
+/// notetaker has left. [failure] is thrown instead while set; a link signed with another [sig] answers 403.
+class FakeLive extends SignedFetch {
+  FakeLive([Iterable<Map<String, Object?>> lines = const []]) : lines = [...lines];
+  final List<Map<String, Object?>> lines;
+  List<Object?>? finished;
+  bool over = false;
+  Exception? failure;
+  String sig = 'a';
+
+  /// The `after` of each read of the lines, and the reads of the final file.
+  final asked = <int>[];
+  int files = 0;
+
+  Map<String, Object?> get link => {
+        'meetingId': meetingId,
+        'startedAt': meetingStart,
+        if (finished != null) 'url': 'https://meet.example.test/f/1?sig=$sig' else 'live': {
+          'url': 'https://meet.example.test/live/1?exp=1&sig=$sig',
+          'expiresAt': '2026-12-29T09:15:00.000Z',
+        },
+      };
+
+  void say(String text, {String speaker = 'Dana', int? at}) {
+    final seq = lines.length + 1;
+    final ms = at ?? seq * 1000;
+    lines.add({'seq': seq, 'startMs': ms, 'endMs': ms + 900, 'speaker': speaker, 'text': text});
+  }
+
+  @override
+  Future<({Uint8List bytes, bool truncated})> head(Uri url, int max) async {
+    final file = url.path.startsWith('/f/');
+    final after = int.parse(url.queryParameters['after'] ?? '0');
+    file ? files++ : asked.add(after);
+    if (failure != null) throw failure!;
+    if (url.queryParameters['sig'] != sig) throw SignedFetchException(403);
+    if (!file && finished != null) throw SignedFetchException(410);
+    final page = lines.where((l) => (l['seq']! as int) > after).take(500).toList();
+    final body = file
+        ? {'segments': finished}
+        : {'startedAt': meetingStart, 'over': over, 'segments': page, 'next': page.isEmpty ? after : page.last['seq']};
+    return (bytes: utf8.encode(jsonEncode(body)), truncated: false);
   }
 }
 

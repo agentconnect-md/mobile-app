@@ -40,24 +40,56 @@ class MeetingNotesPage {
   final String? nextCursor;
 }
 
-/// Where a meeting's transcript is (`GET /meetings/{id}/transcript`): a signed file once it is final. The URL opens
-/// the file by itself for 15 minutes, so it is never logged or kept.
+/// Where a meeting's transcript is (`GET /meetings/{id}/transcript`): a signed file once it is final, until then a
+/// signed address that answers the lines so far. Either opens by itself for 15 minutes, so it is never logged or kept.
 class MeetingTranscriptLink {
-  const MeetingTranscriptLink({required this.startedAt, this.url});
+  const MeetingTranscriptLink({required this.startedAt, this.url, this.live});
   final DateTime startedAt;
 
   /// Null while the transcript still grows (the call is on, or was a moment ago).
   final Uri? url;
 
+  /// Answers what was said after the `after` it is asked with, while [url] is null.
+  final Uri? live;
+
   static MeetingTranscriptLink? fromJson(dynamic j) {
     final m = asMap(j);
     final startedAt = asDate(m['startedAt']);
     if (startedAt == null) return null;
-    final url = Uri.tryParse(asStr(m['url']) ?? '');
-    if (url != null && (url.isScheme('https') || url.isScheme('http')) && url.host.isNotEmpty) {
-      return MeetingTranscriptLink(startedAt: startedAt, url: url);
-    }
-    return m['live'] is Map ? MeetingTranscriptLink(startedAt: startedAt) : null;
+    final url = _webUrl(m['url']);
+    if (url != null) return MeetingTranscriptLink(startedAt: startedAt, url: url);
+    final live = m['live'];
+    return live is Map ? MeetingTranscriptLink(startedAt: startedAt, live: _webUrl(live['url'])) : null;
+  }
+}
+
+Uri? _webUrl(dynamic v) {
+  final url = Uri.tryParse(asStr(v) ?? '');
+  return url != null && (url.isScheme('https') || url.isScheme('http')) && url.host.isNotEmpty ? url : null;
+}
+
+/// One page of a growing transcript, read from [MeetingTranscriptLink.live].
+class MeetingLivePage {
+  const MeetingLivePage({required this.segments, required this.next, required this.over});
+
+  /// In the order they were written down, each with its `seq`.
+  final List<Map<String, dynamic>> segments;
+
+  /// The `after` that asks for what comes next.
+  final int next;
+
+  /// The notetaker has left the call; the final transcript follows.
+  final bool over;
+
+  static MeetingLivePage? fromJson(dynamic j) {
+    final m = asMap(j);
+    final next = m['next'];
+    if (next is! num || m['segments'] is! List) return null;
+    return MeetingLivePage(
+      segments: [for (final s in asList(m['segments'])) if (s is Map) asMap(s)],
+      next: next.toInt(),
+      over: m['over'] == true,
+    );
   }
 }
 
@@ -322,4 +354,8 @@ extension MeetingsApi on ApiClient {
     if (link == null) throw BadResponseException();
     return link;
   }
+
+  /// When the notetaker left the call; null while it is in one. Errors as [meetingTranscript].
+  Future<DateTime?> meetingEndedAt(String org, String meetingId) async => asDate(
+      asMap(await request('GET', '/orgs/$org/meetings/${Uri.encodeComponent(meetingId)}/recording'))['endedAt']);
 }

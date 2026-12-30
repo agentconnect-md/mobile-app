@@ -93,12 +93,20 @@ void main() {
       expect(await state(ApiException(503)), TranscriptState.failed);
       expect(await state(NetworkException()), TranscriptState.failed);
       expect(await state({'meetingId': meetingId}), TranscriptState.failed);
-      expect(await state({'startedAt': meetingStart, 'live': {'url': 'https://meet.example.test/live'}}), TranscriptState.growing);
+      expect(await state({'startedAt': meetingStart, 'live': {'url': null}}), TranscriptState.growing);
       expect(await state(link('a'), FakeSignedFetch({'https://meet.example.test/f/1?sig=a': SignedFetchException(410)})),
           TranscriptState.deleted);
       expect(await state(link('a'), FakeSignedFetch({'https://meet.example.test/f/1?sig=a': 'not a transcript'})),
           TranscriptState.failed);
       expect(await state(link('a')), TranscriptState.ready);
+    });
+
+    test('a call the notetaker lost for good says so', () {
+      final gaps = transcriptTimeline(start, [
+        {'startMs': 0, 'endMs': 1000, 'gap': 'audio_lost'},
+        {'startMs': 2000, 'endMs': 2000, 'gap': 'call_lost'},
+      ]).whereType<TranscriptGap>();
+      expect(gaps.map((g) => g.lost), [false, true]);
     });
 
     test('the file is fetched without the app sign-in', () async {

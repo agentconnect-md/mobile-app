@@ -31,18 +31,36 @@ class MeetingTranscriptView extends StatelessWidget {
         ),
       TranscriptState.failed => StateView(
           icon: AppIcons.cloudOff, title: l.meetingTranscriptUnavailable, actionLabel: l.tryAgain, onAction: transcript.load),
+      TranscriptState.live => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (transcript.stalled)
+            Semantics(
+              liveRegion: true,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Text(l.meetingTranscriptStalled,
+                    textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: context.pal.paused)),
+              ),
+            ),
+          Expanded(
+            child: items.isEmpty
+                ? StateView(icon: AppIcons.notesOutlined, title: l.meetingTranscriptEmptyLive)
+                : _list(context, l),
+          ),
+        ]),
       TranscriptState.hidden || TranscriptState.ready when items.isEmpty =>
         StateView(icon: AppIcons.notesOutlined, title: l.meetingTranscriptEmpty),
-      TranscriptState.hidden || TranscriptState.ready => SelectionArea(
-          child: ListView.builder(
-            padding: readablePadding(
-                context, EdgeInsets.fromLTRB(16, 8, 16, 24 + MediaQuery.paddingOf(context).bottom)),
-            itemCount: items.length,
-            itemBuilder: (context, i) => _item(context, l, items[i]),
-          ),
-        ),
+      // In the same place as the live list, so the final transcript opens where the reader was.
+      TranscriptState.hidden || TranscriptState.ready =>
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(child: _list(context, l))]),
     };
   }
+
+  Widget _list(BuildContext context, AppLocalizations l) => _Lines(
+        key: const ValueKey('lines'),
+        growing: transcript.state == TranscriptState.live,
+        count: transcript.items.length,
+        builder: (context, i) => _item(context, l, transcript.items[i]),
+      );
 
   Widget _item(BuildContext context, AppLocalizations l, TranscriptItem item) {
     final p = context.pal;
@@ -56,6 +74,12 @@ class MeetingTranscriptView extends StatelessWidget {
             child: Text(DateFormat.yMMMEd().format(at),
                 textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: p.secondary)),
           ),
+        );
+      case TranscriptGap(:final at, lost: true):
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Text(l.meetingCallLost(time.format(at)),
+              textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: p.error)),
         );
       case TranscriptGap(:final at, :final until):
         return Padding(
@@ -94,4 +118,64 @@ class MeetingTranscriptView extends StatelessWidget {
         );
     }
   }
+}
+
+/// The transcript's lines. A growing one opens at its newest line and stays with it, until the reader goes up to an
+/// earlier one; a finished one opens at its start.
+class _Lines extends StatefulWidget {
+  const _Lines({super.key, required this.growing, required this.count, required this.builder});
+  final bool growing;
+  final int count;
+  final IndexedWidgetBuilder builder;
+
+  @override
+  State<_Lines> createState() => _LinesState();
+}
+
+class _LinesState extends State<_Lines> {
+  /// Within this of the end, the reader follows the newest line.
+  static const _atEnd = 48.0;
+
+  final _scroll = ScrollController();
+  late bool _following = widget.growing;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  bool _scrolled(ScrollUpdateNotification n) {
+    if (n.depth == 0) _following = n.metrics.extentAfter < _atEnd;
+    return false;
+  }
+
+  /// New lines, or a pane of another size. The end is an estimate until the last lines are laid out, which says so here
+  /// again.
+  bool _resized(ScrollMetricsNotification n) {
+    if (n.depth == 0 && widget.growing && _following && n.metrics.extentAfter > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_following || !_scroll.hasClients || _scroll.position.isScrollingNotifier.value) return;
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      });
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) => SelectionArea(
+        child: NotificationListener<ScrollUpdateNotification>(
+          onNotification: _scrolled,
+          child: NotificationListener<ScrollMetricsNotification>(
+            onNotification: _resized,
+            child: ListView.builder(
+              controller: _scroll,
+              padding:
+                  readablePadding(context, EdgeInsets.fromLTRB(16, 8, 16, 24 + MediaQuery.paddingOf(context).bottom)),
+              itemCount: widget.count,
+              itemBuilder: widget.builder,
+            ),
+          ),
+        ),
+      );
 }

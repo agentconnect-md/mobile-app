@@ -363,12 +363,20 @@ class _TextBodyState extends State<_TextBody> with LoadRetrying {
   }
 
   @override
+  void didUpdateWidget(_TextBody old) {
+    super.didUpdateWidget(old);
+    // Another revision in place: the text stays until the new one is read.
+    if (old.revision.summary.number != widget.revision.summary.number) read();
+  }
+
+  @override
   Future<void> read() async {
+    final revision = widget.revision;
     try {
       final r = widget.loaded ?? await widget.files.head(widget.entry.path, max: maxArtifactTextBytes);
       final text = utf8.decode(r.bytes, allowMalformed: true);
       final lines = await highlightLines(text, FileKind.of(widget.entry.path).language);
-      if (!mounted) return;
+      if (!mounted || widget.revision != revision) return;
       loading.succeeded();
       setState(() {
         _text = text;
