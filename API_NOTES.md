@@ -557,6 +557,22 @@ no new server route.
   "Make private" says the listed members keep access.
   A `schedule` session is a read-only line; `everyone` reads as Everyone, as the console's `shownSessionVisibility`.
 
+## Google Meeting: notes and transcript (2026-12-30; from agentconnect `artifacts.ts` and `session-meeting.ts` at 463da58, not yet run live)
+- `GET /runtime-config` → `meetingService: {enabled}`; absent on older servers, which reads as off.
+- `GET /orgs/{org}/notes?kind=meeting&limit=&cursor=` → `{notes: [{artifactId, title, agentId, integrationId: null,
+  conversationId, kind: 'meeting', meetingId, latestRevision, writtenAt}], nextCursor}`, most recently written first.
+  Empty with meetings off, 409 `ARTIFACTS_NOT_ENABLED` without artifacts. Notes never appear in `GET /artifacts`.
+- `GET /orgs/{org}/artifacts/{id}` adds `notes: bool` and `notesSource: {kind: 'meeting', agentId, integrationId: null,
+  meetingId} | {kind: 'group'|'direct', …} | null`; a session's artifact rows and the organization's list leave both out.
+- `GET /orgs/{org}/meetings/{meetingId}/transcript` → `{meetingId, startedAt, url, expiresAt}` once final, or
+  `{…, live: {url, expiresAt}}` while it grows. 404 when the caller can't view the notes, 410 once deleted, 503 when the
+  meeting service doesn't answer.
+- `url` is a signed link to the meeting service, good for 15 minutes and for anyone who has it: no `Authorization`
+  header is sent. It answers 403 once expired and 410 once deleted, else `{meetingId, version, segments: [{startMs,
+  endMs, speaker?, text?, gap?, chat?}], participants}`; the times count from `startedAt`.
+- Session rows carry `meeting: true` on a conversation opened for a meeting. `mine=true` leaves those out (#5356), so
+  Home's My chats has none.
+
 ## Editing an agent (2026-12-30; from agentconnect `agents.ts`, `dto/index.ts` and `AgentDetailView.tsx` at 463da58c, not yet run live)
 - `GET /orgs/{org}/agents/{id}` carries `canEdit` (never a Viewer, nor someone the agent is shared with to chat only)
   and `lastModifiedAt`. Settings, sharing, call policy, workspace and moves all advance `lastModifiedAt`.

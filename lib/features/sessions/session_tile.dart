@@ -110,6 +110,12 @@ class SessionTile extends StatelessWidget {
                               text: l.sessionCoordinator,
                               style: TextStyle(fontFamily: sansFamily, color: p.brandText)),
                         ],
+                        if (preview && s.meeting && !large) ...[
+                          const TextSpan(text: ' · '),
+                          TextSpan(
+                              text: l.sessionMeeting,
+                              style: TextStyle(fontFamily: sansFamily, color: p.secondary)),
+                        ],
                         if (previewInline && previewText != null)
                           TextSpan(
                               text: '  $previewText',
@@ -122,6 +128,8 @@ class SessionTile extends StatelessWidget {
               ]),
               if (preview && s.coordinator && large)
                 Text(l.sessionCoordinator, style: TextStyle(fontSize: 12, color: p.brandText)),
+              if (preview && s.meeting && large)
+                Text(l.sessionMeeting, style: TextStyle(fontSize: 12, color: p.secondary)),
               if (preview && previewText != null) ...[
                 const SizedBox(height: 2),
                 Text(previewText,

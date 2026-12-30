@@ -20,6 +20,8 @@ import '../../ui/platform.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../desktop/desktop_nav.dart';
+import '../meetings/meeting_notes.dart';
+import '../nav.dart';
 import 'artifact_access_label.dart';
 import 'artifact_body.dart';
 import 'artifact_card.dart';
@@ -326,7 +328,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
 
   bool _canRestore(AppState app, Artifact a) {
     final n = _shown;
-    if (!app.canWrite || _offline != null || _lookingOffline || _missing != null ||
+    if (!app.canWrite || a.meetingId != null || _offline != null || _lookingOffline || _missing != null ||
         n == null || n != _onlineRevision || n >= a.latestRevision || a.revision(n) == null ||
         a.permissions?.restore != true || _lookup.state != ArtifactLookupState.ready ||
         _cache!.isRefreshing(a.id)) {
@@ -460,9 +462,11 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     // Open session or Fork comes first (mobile-artifacts.md §5.1); a view-only sign-in gets neither.
     final edit = a != null && rev != null && n != null ? artifactEditMenuAction<Object>(l, artifactEditButtonFor(app, a, n), 'edit') : null;
     final fixed = a != null && artifactRowActions(app, a).audienceFixed;
-    final note = !app.canWrite ? l.readOnlyGrant : (fixed ? l.artifactAudienceFixed : null);
+    final note = a?.meetingId != null ? null : !app.canWrite ? l.readOnlyGrant : (fixed ? l.artifactAudienceFixed : null);
     final pick = await showActionMenu<Object>(context, cancel: l.cancel, note: note, actions: [
       ?edit,
+      if (a != null && a.meetingId != null && a.originSessionVisible)
+        MenuAction('conversation', AppIcons.chatBubbleOutline, l.meetingOpenConversation),
       // Sharing writes: a view-only sign-in doesn't offer it, and the menu says why.
       if (a != null && rev != null && artifactShareOffered(app, a)) MenuAction('share', AppIcons.iosShare, l.artifactShare),
       if (n != null && rev != null) MenuAction('download', AppIcons.download, l.artifactDownload),
@@ -480,6 +484,8 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     switch (pick) {
       case 'edit' when a != null && n != null:
         await beginArtifactEdit(context, a, n);
+      case 'conversation' when a != null:
+        await openSessionPage(context, a.originSessionId!, reuseOpen: true);
       case 'share' when a != null && n != null:
         final lost =
             await showArtifactShareSheet(context, artifact: a, revision: n, newest: n == (a.newest?.number ?? a.latestRevision));
@@ -609,10 +615,14 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       ),
       body: Column(children: [
         ..._notices(l, a),
-        Expanded(child: _body(context, l, lookup)),
+        Expanded(child: _withMeeting(a, _body(context, l, lookup))),
       ]),
     );
   }
+
+  /// A meeting's notes show with its transcript.
+  Widget _withMeeting(Artifact? a, Widget notes) =>
+      MeetingNotes(meetingId: a?.meetingId, notes: notes);
 
   Iterable<Widget> _notices(AppLocalizations l, Artifact? a) sync* {
     if (a != null) {
