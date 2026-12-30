@@ -216,7 +216,7 @@ void main() {
       expect((answered.item.elicitOutcome, answered.item.elicitLabel), ('accepted', 'Staging'));
       // Nothing recorded how it ended: read-only all the same.
       final open = entriesFromTranscript([row({})]).single as ElicitEntry;
-      expect(open.item.elicitOutcome, 'unanswered');
+      expect(open.item.elicitOutcome, isNull);
       expect((entriesFromTranscript([row({'outcome': 'unrenderable'})]).single as ElicitEntry).item.elicitOutcome,
           'unrenderable');
       expect(entriesFromTranscript([TranscriptItem(seq: 4, kind: ItemKind.other, text: 'q', rawKind: 'elicit')]).single,
@@ -228,10 +228,10 @@ void main() {
       expect((shown.single as ElicitEntry).item, same(c.items.single));
     });
 
-    testWidgets('a saved card shows how it ended and offers nothing to tap', (tester) async {
+    testWidgets('a saved card shows how it ended (with what was asked, unless answered) and offers nothing to tap', (tester) async {
       for (final (outcome, label, text) in [
         ('accepted', 'Staging', 'Staging'),
-        ('unanswered', null, 'Not answered'),
+        (null, null, 'Not answered'),
         ('unrenderable', null, "Couldn't be answered here"),
       ]) {
         final item = LiveItem(LiveKind.elicit, '', requestId: 'elicit-1')
@@ -240,7 +240,10 @@ void main() {
           ..elicitLabel = label;
         await tester.pumpWidget(_host(ElicitCardView(key: ValueKey(outcome), item: item, chat: null)));
         expect(find.text(text), findsOneWidget);
-        expect(find.text('Production'), findsNothing);
+        expect(find.text('Production'), outcome == 'accepted' ? findsNothing : findsOneWidget);
+        for (final button in [FilledButton, OutlinedButton, TextButton, IconButton]) {
+          expect(find.byType(button), findsNothing);
+        }
         expect(find.byTooltip('Decline without answering'), findsNothing);
       }
     });
@@ -421,7 +424,9 @@ void main() {
       c.debugFrame(_out('t', 4, _resolved('elicit-1', 'dismissed')));
       await tester.pump();
       expect(find.text('Dismissed'), findsOneWidget);
-      expect(find.text('Staging'), findsNothing);
+      // What was offered stays to read; it takes no tap.
+      await tester.tap(find.text('Staging'), warnIfMissed: false);
+      expect(sent.length, 2);
     });
 
     testWidgets('a multi-select holds its picks until Confirm, within its bounds', (tester) async {
