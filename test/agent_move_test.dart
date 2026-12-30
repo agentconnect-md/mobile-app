@@ -224,6 +224,7 @@ void main() {
     await move(tester, 'Builders');
     await tester.pumpAndSettle();
     expect(api.moves.single, {'placementKind': 'set', 'setId': 'g1'});
+    expect(find.text('Builders'), findsOneWidget);
     api.agentRow = agentJson({'memory': null});
     await tester.tap(find.text(l.fieldDaemon));
     await tester.pumpAndSettle();
@@ -336,6 +337,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.moves, isEmpty);
     expect(find.text(l.moveErrElsewhere), findsOneWidget);
+  });
+
+  testWidgets('the page names a group or Cloud, which no single daemon stands for', (tester) async {
+    Future<void> shows(Map<String, dynamic> place, String name, {List<Map<String, dynamic>>? groups}) async {
+      final api = FakeAgentApi(agent: movable({'daemonId': null, 'daemonName': null, ...place}))..groupRows = groups;
+      await tester.pumpWidget(
+          wrapAgentApp(FakeAgentApp(api), AgentDetailScreen(key: ValueKey(name), agent: agentOf(api))));
+      await tester.pumpAndSettle();
+      final field = find.ancestor(of: find.text(l.fieldDaemon), matching: find.byType(Wrap));
+      expect(find.descendant(of: field, matching: find.text(name)), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }
+
+    await shows({'placementKind': 'pool'}, l.moveCloud);
+    await shows({'placementKind': 'set', 'setId': 'cloud'}, l.moveCloud, groups: [builders]);
+    await shows({'placementKind': 'set', 'setId': 'g1'}, 'Builders', groups: [builders]);
   });
 
   testWidgets('an unplaced agent can\'t be moved here', (tester) async {
