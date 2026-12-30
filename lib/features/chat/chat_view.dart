@@ -334,6 +334,15 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final now = _boxNow();
     if (now == _box) return;
     final before = _box;
+    // Agents added or removed before the first message: what already waits for just those stays theirs, and this text
+    // stays where it was.
+    if (before != null &&
+        before.startsWith('n:') &&
+        (now?.startsWith('n:') ?? false) &&
+        _keeps &&
+        DraftStore.instance.has(_owner!, now!)) {
+      return;
+    }
     _box = now;
     if (!_keeps) return;
     if (before != null) DraftStore.instance.write(_owner!, before, '');
