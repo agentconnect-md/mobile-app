@@ -96,6 +96,31 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('the picker stands on the keyboard, not behind it', (tester) async {
+    for (final platform in _phones) {
+      debugDefaultTargetPlatformOverride = platform;
+      final app = FindApp();
+      await _open(
+          tester,
+          app,
+          Builder(
+            builder: (context) => TextButton(onPressed: () => pickAgent(context), child: const Text('pick')),
+          ),
+          size: const Size(375, 667));
+      await tester.tap(find.text('pick'));
+      await tester.pumpAndSettle();
+      tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 336);
+      await tester.pumpAndSettle();
+      final list = tester.getRect(find.ancestor(of: find.text('Recent'), matching: find.byType(ListView)));
+      expect(list.bottom, lessThanOrEqualTo(667 - 336));
+      expect(list.height, greaterThan(100));
+      expect(tester.getTopLeft(find.text('Choose an agent')).dy, greaterThan(47));
+      await _close(tester, app);
+    }
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   test('recent agents: each once, only ones to choose from', () {
     const a = Agent(id: 'a', name: 'a'), b = Agent(id: 'b', name: 'b');
     Conversation chat(String agent, int day) => Conversation.fromJson({

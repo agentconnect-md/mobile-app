@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../../core/api/models.dart';
@@ -93,7 +95,10 @@ class _PickerState extends State<_Picker> {
         ];
         final gathering = widget.several && _chosen.isNotEmpty;
         final full = (adding ? roster.length : _chosen.length) >= roomCap;
-        final h = MediaQuery.sizeOf(context).height * 0.6;
+        // The sheet stands on the keyboard, and stays clear of the status bar above it (48: its drag handle).
+        final screen = MediaQuery.sizeOf(context).height;
+        final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+        final h = min(screen * 0.6, max(0.0, screen - keyboard - MediaQuery.viewPaddingOf(context).top - 48));
         Widget body;
         if (data?.agents == null && data?.agentsError == null) {
           body = const Center(child: Spinner());
@@ -189,8 +194,9 @@ class _PickerState extends State<_Picker> {
           for (final MapEntry(key: id, value: b) in rosterBlocks(_chosen, machines).entries)
             roomBlockText(l, b, _chosen.firstWhere((a) => a.id == id).label),
         ];
-        return SizedBox(
-          height: h,
+        return Container(
+          height: h + keyboard,
+          padding: EdgeInsets.only(bottom: keyboard),
           child: Column(children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
