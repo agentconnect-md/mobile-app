@@ -87,9 +87,13 @@ class _MeetingNotesState extends State<MeetingNotes> {
         final l = AppLocalizations.of(context);
         final p = context.pal;
         final pane = KeyedSubtree(key: _transcriptKey, child: MeetingTranscriptView(transcript: transcript));
-        if (isMacOS && MediaQuery.sizeOf(context).width >= _besideFrom) {
+        final size = MediaQuery.sizeOf(context);
+        if (isMacOS && size.width >= _besideFrom) {
+          // Each side is measured against its own width, as a screen is against its column.
+          Widget sized(double width, Widget child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(size: Size(width, size.height)), child: child);
           return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Expanded(child: notes),
+            Expanded(child: sized(size.width - _transcriptWidth - 1, notes)),
             VerticalDivider(width: 1, thickness: 1, color: p.hairline),
             SizedBox(
               width: _transcriptWidth,
@@ -104,7 +108,7 @@ class _MeetingNotesState extends State<MeetingNotes> {
                     child: Text(l.meetingTranscript, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
                   ),
                 ),
-                Expanded(child: pane),
+                Expanded(child: sized(_transcriptWidth, pane)),
               ]),
             ),
           ]);
