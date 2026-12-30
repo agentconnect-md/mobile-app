@@ -20,7 +20,15 @@ class AgentEditor extends ChangeNotifier {
   /// The agent as last read or saved here; null until then.
   Agent? latest;
 
-  Future<Agent> read() async => put(await client.agent(orgId, agentId));
+  /// Counts the answers to saves and moves.
+  int _writes = 0;
+
+  /// Reads the agent. A save or move answered meanwhile is newer than what this read may hold, so it stays.
+  Future<Agent> read() async {
+    final writes = _writes;
+    final a = await client.agent(orgId, agentId);
+    return writes == _writes ? _take(a) : latest!;
+  }
 
   /// [read] for the page: a failure keeps what is shown.
   Future<void> refresh() async {
@@ -45,8 +53,13 @@ class AgentEditor extends ChangeNotifier {
     return id == null ? const DaemonReport() : await client.daemonReport(orgId, id);
   }
 
-  /// Takes the agent as another route answered it.
+  /// Takes the agent as a save or a move answered it.
   Agent put(Agent a) {
+    _writes++;
+    return _take(a);
+  }
+
+  Agent _take(Agent a) {
     latest = a;
     data?.putAgent(a);
     if (!_disposed) notifyListeners();

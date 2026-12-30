@@ -128,6 +128,9 @@ class FakeAgentApi extends ApiClient {
   /// Thrown by reads of the agent.
   Object? readError;
 
+  /// Holds the answer of the next read of the agent until completed.
+  Completer<void>? readGate;
+
   /// Holds the next write until completed.
   Completer<void>? writeGate;
 
@@ -187,7 +190,13 @@ class FakeAgentApi extends ApiClient {
       ];
     }
     if (path == '/orgs/org/agents/a1') {
-      if (method == 'GET') return readError != null ? throw readError! : agentRow;
+      if (method == 'GET') {
+        final row = agentRow;
+        final gate = readGate;
+        readGate = null;
+        await gate?.future;
+        return readError != null ? throw readError! : row;
+      }
       await writeGate?.future;
       final before = beforeWrite;
       beforeWrite = null;
