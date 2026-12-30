@@ -291,6 +291,8 @@ void main() {
       expect(chat.sessionId, 'task');
       expect(chat.thread, isNull);
       expect(chat.linkThread, _root);
+      // Decides how its messages' Markdown is read.
+      expect(chat.platform, 'slack');
       expect(chat.attachPolicy, AttachPolicy.imagesAndFiles);
       expect(
         api.calls.map((call) => call.$1),

@@ -3,9 +3,11 @@ import 'package:agentconnect/core/auth/token_store.dart';
 import 'package:agentconnect/features/chat/bubbles.dart';
 import 'package:agentconnect/features/chat/message_markdown.dart';
 import 'package:agentconnect/l10n/app_localizations.dart';
+import 'package:agentconnect/ui/markdown_syntax.dart';
 import 'package:agentconnect/ui/theme.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -233,5 +235,84 @@ void main() {
       expect(text.text.toPlainText(), 'Planning the fix\nRead main.dart first.');
       expect(text.maxLines, 3);
     });
+  });
+
+  const ranges = '200MHz~1000MHz; 500mV~1200mV';
+  bool struck(TextSpan s) => s.style?.decoration == TextDecoration.lineThrough;
+  List<String?> struckIn(Iterable<TextSpan> all) => [for (final s in all) if (struck(s)) s.text];
+  List<TextSpan> thinking(String text, {String? platform}) =>
+      reasoningSpan(text, code: const TextStyle(), platform: platform).children!.cast<TextSpan>().toList();
+
+  testWidgets('a single tilde is text and two strike, in messages and thinking', (tester) async {
+    for (final platform in [null, 'webchat', 'slack', 'mattermost', 'telegram']) {
+      await tester.pumpWidget(host(MessageMarkdown('$ranges, ~~gone~~', platform: platform)));
+      expect(shown(tester).replaceAll('\n', ''), '$ranges, gone', reason: platform);
+      expect(struckIn(spans(tester)), ['gone'], reason: platform);
+
+      final thought = thinking('$ranges, ~~gone~~', platform: platform);
+      expect(thought.map((s) => s.text).join(), '$ranges, gone', reason: platform);
+      expect(struckIn(thought), ['gone'], reason: platform);
+    }
+  });
+
+  testWidgets("Slack's ~text~ strikes; Mattermost keeps it as typed; Google Chat strikes as Chat does", (tester) async {
+    Future<List<String?>> render(String text, String? platform) async {
+      await tester.pumpWidget(host(MessageMarkdown(text, platform: platform)));
+      final message = struckIn(spans(tester));
+      expect(struckIn(thinking(text, platform: platform)), message, reason: platform);
+      return message;
+    }
+
+    expect(await render('~gone~ kept', 'slack'), ['gone']);
+    expect(await render('~gone~ kept', null), ['gone']);
+    expect(await render('~gone~ kept', 'mattermost'), isEmpty);
+    expect(shown(tester), '~gone~ kept');
+    expect(await render('~gone~ kept', 'googlechat'), ['gone']);
+    // The same text on another platform is read again.
+    expect(await render('~gone~ kept', 'mattermost'), isEmpty);
+  });
+
+  testWidgets('tildes in code, fences and link targets are left alone', (tester) async {
+    final opened = <Uri>[];
+    await tester.pumpWidget(host(MessageMarkdown(
+      '`~a~` and [docs](https://example.test/a-~v~.html)\n\n```\n~b~\n```\n\n~~~sh\necho ~c~\n~~~',
+      platform: 'slack',
+      onOpenLink: opened.add,
+    )));
+    expect(struckIn(spans(tester)), isEmpty);
+    expect(shown(tester), allOf(contains('~a~'), contains('~b~'), contains('echo ~c~')));
+    (span(tester, 'docs').recognizer! as TapGestureRecognizer).onTap!();
+    expect(opened.single.toString(), 'https://example.test/a-~v~.html');
+  });
+
+  test("Slack strikethrough is doubled, other tildes aren't (the console's cases)", () {
+    const doubled = {
+      '~gone~': '~~gone~~',
+      'done: ~old plan~, new plan': 'done: ~~old plan~~, new plan',
+      '已完成：~旧方案~，新方案': '已完成：~~旧方案~~，新方案',
+      '*~both~* _~both~_': '*~~both~~* _~~both~~_',
+      '[docs](https://example.test/a) ~gone~': '[docs](https://example.test/a) ~~gone~~',
+      '~run `a~b` twice~': '~~run `a~b` twice~~',
+    };
+    doubled.forEach((input, output) => expect(doubleSlackTildes(input), output));
+    for (final same in [
+      ranges,
+      '电压 200~300，频率 5~6',
+      '一月~三月，五月~六月',
+      '5%~-3%; 1%~-2%',
+      '5℃~-3℃; 1℃~-2℃',
+      'about ~100, at most ~200',
+      '~~gone~~',
+      '`~code~`',
+      'cd ~/a && ls ~/b',
+      'https://example.test/~ada/~',
+      'https://example.test/a-~v~.html',
+      '[docs](https://example.test/a-~v~.html)',
+      '~~~sh\necho ~ada~ <@U012ABC>\n~~~',
+      '~one\ntwo~',
+      '\u00007\u0000 ~',
+    ]) {
+      expect(doubleSlackTildes(same), same);
+    }
   });
 }
