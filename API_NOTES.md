@@ -595,3 +595,11 @@ no new server route.
   that never asks. The app sends the mode it shows.
 - These changes restart the agent's idle runtime at once and a busy one after its turns (five minutes at most);
   conversations pick them up on their next turn. With the daemon offline they are kept and sent when it is back.
+- `mcpServers` is a list of names and is saved whole. It also carries names this member can't see, which must be sent
+  back unchanged; adding one the member can't see is 403. The app reads the agent, changes one name, saves with
+  `expectedLastModifiedAt` and on `AGENT_CHANGED` does that once more. The names come from `GET /orgs/{org}/mcp-providers`
+  (`kind`, `connectorStatus`, `oauth.status`) and the daemon's own `mcpServers`; the organization's servers reach the
+  runtime over http, so its `mcpCapabilities` must have that.
+- `GET …/mcp-providers/{id}/tools` is the list the server last gave (`fetchedAt` null: never asked), and
+  `GET …/agents/{id}/mcp-tool-policies` the restrictions: a server without one has full access, and a tool in none of
+  its lists is blocked. Saving a restriction takes a console sign-in, so the app only shows them.

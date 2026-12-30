@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
+import '../../core/api/runtime_catalog.dart';
+import '../../core/coordinator.dart';
 import '../../core/org_data.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/errors.dart';
@@ -31,6 +33,18 @@ class AgentEditor extends ChangeNotifier {
   Future<Agent> save(Agent base, Map<String, Object?> changes) async =>
       _put(await client.updateAgent(orgId, agentId, changes, base: base.lastModifiedAt));
 
+  /// The daemon that answers for [a]: its own, or an online one of its group or of Cloud. Null when none is visible.
+  Machine? sourceOf(Agent a) {
+    final machines = data?.machines;
+    return machines == null ? null : capabilitySource(a, machines);
+  }
+
+  /// What [a] can choose from where it runs; empty when it runs nowhere.
+  Future<DaemonReport> report(Agent a) async {
+    final id = sourceOf(a)?.id ?? a.daemonId;
+    return id == null ? const DaemonReport() : await client.daemonReport(orgId, id);
+  }
+
   Agent _put(Agent a) {
     latest = a;
     data?.putAgent(a);
@@ -51,6 +65,7 @@ bool isAgentConflict(Object e) => e is ApiException && e.status == 409;
 /// Why a change to an agent was not saved. The person's edits are still in the sheet.
 String agentEditError(AppLocalizations l, Object e) {
   if (e is ApiException) {
+    if (e.status == 403 && (e.message?.contains('MCP provider') ?? false)) return l.mcpErrNoAccess;
     // Viewers get a 403 that also says "read-only", but signing in again would not help them.
     if (e.status == 403) {
       return e.readOnlyGrant && !(e.message?.contains('viewers') ?? false) ? l.readOnlyGrant : l.agentErrNoEdit;
