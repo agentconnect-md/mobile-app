@@ -236,7 +236,15 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   images get a 16 KiB preview) with progress, retry and remove; Send waits for them. Otherwise one image, shrunk
   to 160 KiB and sent inline. A continued session follows `continuationAttachments` (images only for a mirrored
   Slack thread, none when null). Messages draw images and files as same-size cards; images open full screen. Files
-  can't be downloaded back (no endpoint), as in the console.
+  a person sent can't be downloaded back (no endpoint), as in the console.
+- **Files an agent sends back**: a message ending in `[shared: <path> (<type>, <n> bytes, sha256:<digest>)]` (parsed as
+  the console's `sharedFileMarker`, in an agent's message only) shows its caption and a card with the file's name and
+  size, live and in the saved transcript. A tap opens it in the workspace file viewer, or says it can't be shown and
+  offers the system's preview (iOS, Mac) or another app (Android); the download button hands it to the share sheet.
+  The bytes are the copy kept when the file was shared, else the session's workspace file while it still matches the
+  digest; a picture's come from its own original. A changed, deleted, expired or too large file says so. A path
+  outside the workspace gets a card without actions. `lib/core/webchat/shared_file.dart`,
+  `lib/features/chat/shared_file_card.dart`.
 - **Run settings** (the chips): model, effort and permission preset for the session's next turn, from the
   session's own status snapshot (models fall back to the daemon's runtime catalog). The model shown is the
   conversation's own (its last report, else its session's, else the agent's), by the name its runtime gives it. Sent over the live chat.
