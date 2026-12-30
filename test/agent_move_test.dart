@@ -365,4 +365,47 @@ void main() {
     expect(move.state, MoveState.failed);
     expect(move.error, isA<MoveFailed>());
   });
+
+  group('a 503', () {
+    const to = MoveTarget(kind: MoveKind.daemon, id: 'd2', name: 'studio');
+    Future<(FakeAgentApi, AgentMove)> start(String? message, {bool moves = false, bool unreadable = false}) async {
+      final api = FakeAgentApi(agent: movable())
+        ..moveError = ApiException(503, null, message)
+        ..movesAnyway = moves;
+      final from = agentOf(api);
+      final move = AgentMove(AgentEditor(api, 'org', 'a1'));
+      // The read before the move works, the one after it may not.
+      if (unreadable) {
+        api.moveGate = Completer<void>();
+        final done = move.start(from, to, const []);
+        await pumpEventQueue();
+        api.readError = NetworkException();
+        api.moveGate!.complete();
+        await done;
+      } else {
+        await move.start(from, to, const []);
+      }
+      return (api, move);
+    }
+
+    test('of a gateway leaves the move open, with or without a message', () async {
+      for (final m in [null, 'Service Unavailable', 'no healthy upstream']) {
+        final (api, move) = await start(m);
+        expect(move.state, MoveState.unsure, reason: m);
+        await move.start(agentOf(api), to, const []);
+        expect(api.moves, hasLength(1));
+      }
+    });
+
+    test('of the server is remembered when the agent can\'t be read at first', () async {
+      for (final (moves, error) in [(true, isA<MovedHalf>()), (false, isA<MoveFailed>())]) {
+        final (api, move) = await start('target daemon bootstrap failed', moves: moves, unreadable: true);
+        expect((move.state, move.unread), (MoveState.unsure, true));
+        api.readError = null;
+        await move.check();
+        expect(move.state, MoveState.failed);
+        expect(move.error, error);
+      }
+    });
+  });
 }

@@ -45,6 +45,9 @@ class AgentMove extends ChangeNotifier {
 
   List<DaemonGroup> _groups = const [];
   DateTime? _sentAt;
+
+  /// The server itself said the move broke off. Kept until a read shows where that left the agent.
+  bool _brokeOff = false;
   bool _disposed = false;
 
   /// The server gives up long before this, so an agent still in its old place was not moved.
@@ -66,14 +69,15 @@ class AgentMove extends ChangeNotifier {
     }
     if (placeOf(a, groups) != placeOf(from, groups)) return _fail(const MovedElsewhere());
     _sentAt = now();
+    _brokeOff = false;
     try {
       editor.put(await editor.client.moveAgent(editor.orgId, editor.agentId, to));
       _set(MoveState.done);
     } on ApiException catch (e) {
       final refused = e.status < 500 && e.status != 408 || e.code == 'ORG_STANDING_UNAVAILABLE';
       if (refused) return _fail(e);
-      // The server tried. A 503 of its own says it stopped; a gateway's says nothing.
-      await _look(gaveUp: e.status == 503 && (e.message ?? '').isNotEmpty);
+      _brokeOff = e.status == 503 && _ownFailure.hasMatch(e.message ?? '');
+      await _look();
     } catch (_) {
       await _look();
     }
@@ -84,12 +88,16 @@ class AgentMove extends ChangeNotifier {
     if (state != MoveState.unsure || checking) return;
     checking = true;
     _notify();
-    await _look(gaveUp: now().difference(_sentAt!) > _giveUp, late: true);
+    await _look();
     checking = false;
     _notify();
   }
 
-  Future<void> _look({bool gaveUp = false, bool late = false}) async {
+  /// How the server words a move it broke off ("target daemon bootstrap failed"). Any other 503 may be a gateway's,
+  /// with the move still under way behind it.
+  static final _ownFailure = RegExp(r'\b(agent|daemon|source|target|placement)\b');
+
+  Future<void> _look() async {
     final Agent a;
     try {
       a = await editor.read();
@@ -99,9 +107,8 @@ class AgentMove extends ChangeNotifier {
     }
     unread = false;
     final there = placeOf(a, _groups) == target!.place;
-    if (there && gaveUp && !late) return _fail(const MovedHalf());
-    if (there) return _set(MoveState.done);
-    if (gaveUp) return _fail(const MoveFailed());
+    if (there) return _brokeOff ? _fail(const MovedHalf()) : _set(MoveState.done);
+    if (_brokeOff || now().difference(_sentAt!) > _giveUp) return _fail(const MoveFailed());
     _set(MoveState.unsure);
   }
 
