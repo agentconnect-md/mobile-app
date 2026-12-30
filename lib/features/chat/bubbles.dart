@@ -30,6 +30,7 @@ import '../sessions/transcript.dart';
 import 'fill_card.dart';
 import 'message_markdown.dart';
 import 'new_divider.dart';
+import 'saved_questions.dart';
 import '../../ui/icons.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/platform.dart';
@@ -199,10 +200,13 @@ class FillEntry extends Entry {
   final LiveItem item;
 }
 
-/// A question card from the live chat (answered with `elicitation_choice`).
+/// A question card, from the live chat or a saved `elicit` row (answered with `elicitation_choice`).
 class ElicitEntry extends Entry {
-  const ElicitEntry(this.item);
+  const ElicitEntry(this.item, {this.source});
   final LiveItem item;
+
+  /// The member session a saved row came from, in a merged transcript.
+  final String? source;
 }
 
 /// A capability request card, from the live chat or a saved `capability` row.
@@ -223,13 +227,14 @@ Entry _savedCard(TranscriptItem i) {
     }
   }
   if (i.rawKind == 'elicit') {
-    // Read-only: a question still open is answered on the live stream's copy.
     final saved = savedElicit(i.body, i.text);
     if (saved != null) {
-      return ElicitEntry(LiveItem(LiveKind.elicit, saved.card.message, requestId: saved.card.requestId)
-        ..elicit = saved.card
-        ..elicitOutcome = saved.outcome
-        ..elicitLabel = saved.label);
+      return ElicitEntry(
+          LiveItem(LiveKind.elicit, saved.card.message, requestId: saved.card.requestId, agentId: i.sender)
+            ..elicit = saved.card
+            ..elicitOutcome = saved.outcome
+            ..elicitLabel = saved.label,
+          source: i.source);
     }
   }
   return const UnsupportedEntry();
@@ -391,6 +396,7 @@ class EntryView extends StatelessWidget {
       this.sessionId,
       this.linkThread,
       this.chat,
+      this.questions,
       this.redactTool,
       this.highlight = false,
       this.agentOf,
@@ -410,6 +416,9 @@ class EntryView extends StatelessWidget {
   /// The thread these messages are in: their share links name its root.
   final String? linkThread;
   final ChatController? chat;
+
+  /// Answers the question cards, saved ones too.
+  final SavedQuestions? questions;
 
   /// Briefly marks the message a link landed on.
   final bool highlight;
@@ -504,7 +513,7 @@ class EntryView extends StatelessWidget {
       NewDividerEntry() => const NewDivider(),
       LivePermissionEntry() => _LivePermission(item: e.item, chat: chat, agent: agent),
       FillEntry() => FillCardView(key: ValueKey('fill:${e.item.requestId}'), item: e.item, chat: chat),
-      ElicitEntry() => ElicitCardView(key: ValueKey('elicit:${e.item.requestId}'), item: e.item, chat: chat),
+      ElicitEntry() => ElicitCardView(key: ValueKey('elicit:${e.item.requestId}'), item: e.item, chat: chat, questions: questions),
       CapabilityEntry() => CapabilityCardView(key: ValueKey('capability:${e.item.requestId}'), item: e.item),
       TaskEntry() => TaskCard(task: e.task, onOpen: e.onOpen),
       CoordinatorActionEntry() => CoordinatorActionCard(action: e.action, agent: agent),

@@ -222,28 +222,30 @@ class _TaskThreadState extends State<TaskThread> {
     super.dispose();
   }
 
-  Future<void> _load({bool silent = false}) async {
+  Future<bool> _load({bool silent = false}) async {
     final id = widget.task.sessionId;
     if (id == null) {
       setState(() => _loading = false);
-      return;
+      return false;
     }
     final app = AppScope.read(context);
     try {
       final page = await app.client.messages(app.current!.orgId, id);
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         _items = buildTranscript(page.messages, {widget.agentId});
         _loading = false;
         _error = null;
       });
+      return true;
     } catch (e) {
-      if (!mounted || (silent && _items.isNotEmpty)) return;
+      if (!mounted || (silent && _items.isNotEmpty)) return false;
       setState(() {
         _loading = false;
         _error = e;
       });
     }
+    return false;
   }
 
   @override
@@ -278,6 +280,7 @@ class _TaskThreadState extends State<TaskThread> {
         attachPolicy: AttachPolicy.imagesAndFiles,
         header: entriesFromTranscript(_items.where((i) => i.taskReply == null).toList()),
         onTurnDone: () => _load(silent: true),
+        onReload: () => _load(silent: true),
       );
     }
     // The Mac (the side panel): the conversation header's one row.

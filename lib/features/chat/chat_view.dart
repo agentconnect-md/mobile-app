@@ -31,6 +31,7 @@ import 'coordinator_live_turn.dart';
 import 'live_turn.dart';
 import 'mentions.dart';
 import 'run_settings.dart';
+import 'saved_questions.dart';
 import 'transcript_scroll.dart';
 import '../../ui/icons.dart';
 import '../../ui/adaptive.dart';
@@ -63,6 +64,7 @@ class ChatView extends StatefulWidget {
     this.firstMessage,
     this.draft,
     this.onTurnDone,
+    this.onReload,
     this.coordinatorActions,
     this.model,
     this.hint,
@@ -202,6 +204,9 @@ class ChatView extends StatefulWidget {
   /// Text the message box opens with, not sent (ignored with [draftController]).
   final String? draft;
   final VoidCallback? onTurnDone;
+
+  /// Reads the stored transcript again; false when that failed.
+  final Future<bool> Function()? onReload;
   final CoordinatorActions? coordinatorActions;
   final String? model;
 
@@ -407,10 +412,45 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     }
   }
 
+  late final _questions = SavedQuestions(
+    sessionId: () => widget.sessionId,
+    readSession: (id) async {
+      final app = AppScope.read(context);
+      return (await app.client.session(app.current!.orgId, id)).$1;
+    },
+    chat: () => _chat,
+    openChat: _ensure,
+    conversationChat: (conversation, session, agent) {
+      final app = AppScope.read(context);
+      return ChatController(
+        client: app.client,
+        orgId: app.current!.orgId,
+        agentId: agent ?? widget.agentId,
+        sessionId: session,
+        conversationId: conversation,
+      )..connect();
+    },
+    // A task's question can wait in its coordinator's conversation, whatever this chat may do.
+    canAnswer: () =>
+        !widget.readOnly &&
+        AppScope.read(context).canWrite &&
+        (widget.anyThread || _chat?.conn != ChatConn.readOnly),
+    reload: () async => await widget.onReload?.call() ?? false,
+    changed: () {
+      if (mounted) setState(() {});
+    },
+  );
+
+  void _syncQuestions() =>
+      _questions.sync(widget.older.followedBy(widget.header), _chat?.items ?? const []);
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(_syncQuestions);
+    });
     _attachHandle(widget.handle);
     _text.addListener(_onDraftChanged);
     widget.rosterEdit?.addListener(_onRosterEdit);
@@ -435,6 +475,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _taskCalls?.dispose();
+    _questions.dispose();
     widget.handle?._detach(_sendStandalone);
     _reads?.hide(this);
     _quiet?.cancel();
@@ -477,6 +518,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
         _pendingResults.remove(e.result?.messageId);
       }
     }
+    _syncQuestions();
     _settle();
   }
 
@@ -626,6 +668,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   void _onChat() {
     final c = _chat!;
     _observeTaskCalls(c);
+    _syncQuestions();
     // A refused multi-agent creation sent nothing: its text and attachments go back into the box.
     if (c.takeUnsent() case final back?) {
       if (back.text.isNotEmpty) _text.text = _text.text.trim().isEmpty ? back.text : '${back.text}\n\n${_text.text}';
@@ -1041,17 +1084,22 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
             : c.items;
     final liveSources = {for (final (index, item) in liveItems.indexed) live[index]: item};
     final project = actions?.projector(_taskCalls?.evidence ?? const {}, liveSources: liveSources);
+    // A question's saved row and its live copy may sit in both parts of the list; one of them holds its state.
+    final asked = <String?>{};
     Widget row(Entry e, {bool showAuthor = true}) => EntryView(
           key: widget._isFocus(e)
               ? _focusKey
               : e is NewDividerEntry
                   ? _newKey
-                  : null,
-          entry: e,
+                  : e is ElicitEntry && asked.add(e.item.requestId)
+                      ? _questions.keyOf(e.item)
+                      : null,
+          entry: e is ElicitEntry ? ElicitEntry(_questions.itemOf(e.item), source: e.source) : e,
           agent: widget.agent,
           sessionId: widget.linkSessionId ?? widget.sessionId,
           linkThread: widget.linkThread ?? widget.thread,
           chat: c,
+          questions: _questions,
           redactTool: actions == null ? null : (tool) => actions.redactsTool(tool, liveId: liveSources[tool]?.key),
           highlight: _highlight && widget._isFocus(e),
           agentOf: byAuthor ? agentOf : null,
