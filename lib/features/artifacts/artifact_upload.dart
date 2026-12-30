@@ -231,7 +231,11 @@ class _UploadRow extends StatelessWidget {
                 ),
               if (item.stage == UploadStage.sending || item.stage == UploadStage.finishing) ...[
                 const SizedBox(height: 6),
-                LinearProgressIndicator(value: item.percent / 100, semanticsLabel: l.artifactUploadProgress(name)),
+                LinearProgressIndicator(
+                  value: item.percent / 100,
+                  backgroundColor: p.border,
+                  semanticsLabel: l.artifactUploadProgress(name),
+                ),
               ],
               if (failure != null && failure.retry)
                 TextButton(
