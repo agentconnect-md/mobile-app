@@ -1,8 +1,9 @@
 import 'models.dart';
+import 'runtime_efforts.dart';
 
 // What a daemon's runtimes offer an agent, and how the choices depend on each other: runtime, then model, then effort
 // and Fast mode; the runtime also has the permission modes. The rules are the web console's (packages/web/src/lib/data.ts).
-// Unlike the console, nothing is offered that the daemon has not reported.
+// Except for effort levels (runtime_efforts.dart), nothing is offered that the daemon has not reported.
 
 /// One choice a runtime reports: an effort level or a permission mode.
 class RuntimeOption {
@@ -25,7 +26,7 @@ class ModelCapability {
   final String? name;
   final String? description;
 
-  /// Empty: the model has no effort choice. Null: not known yet.
+  /// Empty: the model has no effort choice. Null: the daemon doesn't say.
   final List<RuntimeOption>? efforts;
   final String? defaultEffort;
   final bool? fastMode;
@@ -158,6 +159,14 @@ class RuntimeProfile {
     return null;
   }
 
+  /// The effort levels to offer with [model].
+  List<RuntimeOption> efforts(String? model) =>
+      capability(model)?.efforts ?? [for (final e in fixedEfforts(runtime)) RuntimeOption(e)];
+
+  /// The level to keep when the model changes to [model].
+  String? effortFor(String? model, String? current) =>
+      effortAfter(current, [for (final e in efforts(model)) e.value], capability(model)?.defaultEffort);
+
   /// The mode a session starts in when none is stored, or when the agent moves to this runtime: its automatic mode,
   /// else the one that never asks, else its default. When it reports no modes, the one the server would pick for it
   /// (null: the runtime's own).
@@ -204,23 +213,6 @@ List<RuntimeProfile> selectableRuntimes(List<RuntimeProfile> all, String? select
   return all.where((p) => p.runtime == selected || (p.aliasOf == null && p.runtime != canonical)).toList();
 }
 
-const _effortLadder = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultracode'];
-
-/// The effort to keep when the model changes to [to]: the same level if it has it, else its default, else the nearest
-/// level (lower first); null for the model's own.
-String? effortFor(ModelCapability? to, String? current) {
-  if (current == null) return null;
-  final offered = {for (final e in to?.efforts ?? const <RuntimeOption>[]) e.value};
-  if (offered.contains(current)) return current;
-  if (offered.contains(to?.defaultEffort)) return to!.defaultEffort;
-  final at = _effortLadder.indexOf(current);
-  if (at < 0) return null;
-  for (final e in [..._effortLadder.take(at).toList().reversed, ..._effortLadder.skip(at + 1)]) {
-    if (offered.contains(e)) return e;
-  }
-  return null;
-}
-
 /// How an agent runs, as chosen in the sheet. Null: the runtime's or the model's own.
 class RunChoice {
   const RunChoice({this.runtime, this.model, this.effort, this.fastMode = false, this.permissionMode});
@@ -241,7 +233,7 @@ class RunChoice {
   RunChoice withModel(RuntimeProfile p, String id) => RunChoice(
       runtime: runtime,
       model: id,
-      effort: effortFor(p.capability(id), effort),
+      effort: p.effortFor(id, effort),
       fastMode: fastMode,
       permissionMode: permissionMode);
 
@@ -281,11 +273,12 @@ class RunChoice {
     final gone = model != null && p != null && p.models.isNotEmpty && !p.models.contains(model);
     final toModel = gone ? (sameRuntime ? saved.model : null) : model;
     final untouched = sameRuntime && toModel == saved.model && effort == saved.effort && fastMode == saved.fastMode;
-    final cap = p?.capability(toModel ?? p.preferredModel);
+    final runs = toModel ?? p?.preferredModel;
+    final cap = p?.capability(runs);
     return RunChoice(
         runtime: runtime,
         model: toModel,
-        effort: untouched || cap == null ? effort : effortFor(cap, effort),
+        effort: untouched || p == null ? effort : p.effortFor(runs, effort),
         fastMode: fastMode && (cap == null || cap.fastMode == true || saved.fastMode),
         permissionMode: mode);
   }

@@ -6,6 +6,7 @@ import 'api/api_client.dart';
 import 'api/models.dart';
 import 'api/runtime_models.dart';
 import 'api/schedules.dart';
+import 'coordinator.dart';
 import 'read_state.dart';
 import 'session_titles.dart';
 import 'streaming/live_updates.dart';
@@ -130,19 +131,28 @@ class OrgData extends ChangeNotifier {
   final Map<(String, String?), Future<void>> _modelReads = {};
 
   /// What [a]'s runtime offers on its daemon, once [loadModels] read it; nothing before.
-  RuntimeOffer offerOf(Agent? a) =>
-      a?.daemonId == null ? RuntimeOffer.none : _offers[(a!.daemonId!, a.runtime)] ?? RuntimeOffer.none;
+  RuntimeOffer offerOf(Agent? a) => _offers[_offerKey(a)] ?? RuntimeOffer.none;
+
+  /// Where [a] runs, and its runtime. A group's or Cloud's daemons offer the same, whichever is online.
+  static (String, String?)? _offerKey(Agent? a) => switch (a) {
+        null => null,
+        Agent(placementKind: 'set' || 'pool') => ('set:${a.setId ?? ''}', a.runtime),
+        Agent(daemonId: final id?) when id.isNotEmpty => (id, a.runtime),
+        _ => null,
+      };
 
   List<RuntimeModel> modelsOf(Agent? a) => offerOf(a).models;
 
   /// Reads what [offerOf] answers. Once it is read it stays; a read that fails is tried again on the next call.
   Future<void> loadModels(Agent? a) async {
-    final daemon = a?.daemonId;
-    if (daemon == null || daemon.isEmpty) return;
-    final key = (daemon, a!.runtime);
-    if (_offers[key]?.models.isNotEmpty ?? false) return;
+    final key = _offerKey(a);
+    if (key == null || (_offers[key]?.models.isNotEmpty ?? false)) return;
     await (_modelReads[key] ??= () async {
       try {
+        final onSet = a!.placementKind == 'set' || a.placementKind == 'pool';
+        if (onSet && machines == null) await _machines();
+        final daemon = onSet ? capabilitySource(a, machines ?? const [])?.id : a.daemonId;
+        if (daemon == null) return;
         _offers[key] = await client.runtimeOffer(orgId, daemon, a.runtime);
         _notify();
       } catch (_) {

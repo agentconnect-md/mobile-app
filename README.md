@@ -34,7 +34,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   Runtime / Daemon, Channels, Recent sessions). Members who may edit the agent (the server's `canEdit`, and a sign-in
   with write access) can change its display name, description, runtime, model, effort, Fast mode and permission mode
   there; everyone else sees the page as before. Runtimes, models and modes are only those the agent's daemon reports
-  (for a group or Cloud, one online member's); choosing another runtime or model moves the choices under it as the
+  (for a group or Cloud, one online member's); effort levels it says nothing about are the console's list for the
+  runtime; choosing another runtime or model moves the choices under it as the
   console does. A permission mode that never asks is confirmed first. With a By decision model or saved provider keys
   only the permission mode can be changed. **MCP servers** lists what the agent can use, with a switch that saves at
   once for new conversations; a server's row says if it needs signing in and opens its tools and their restrictions,
@@ -282,7 +283,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   outside the workspace gets a card without actions. `lib/core/webchat/shared_file.dart`,
   `lib/features/chat/shared_file_card.dart`.
 - **Run settings** (the chips): model, effort and permission preset for the session's next turn, from the
-  session's own status snapshot (models fall back to the daemon's runtime catalog). The model shown is the
+  session's own status snapshot (models and effort levels fall back to the daemon's runtime catalog, by the same rule as the
+  agent's own). The model shown is the
   conversation's own (its last report, else its session's, else the agent's), by the name its runtime gives it. Sent over the live chat.
 - **Workspace** (header button): Tasks (threads of the conversation, latest reply first; threaded tasks with
   state, age and summary; a task's thread opens its own page from its header), Files (workspace folder,

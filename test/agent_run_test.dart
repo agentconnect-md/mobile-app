@@ -20,16 +20,11 @@ void main() {
   final claude = profiles.first, codex = profiles.last;
 
   group('choices', () {
-    test('effort follows the model: kept, else its default, else the nearest level', () {
-      final opus = claude.capability('claude-opus'), haiku = claude.capability('claude-haiku');
-      expect(effortFor(opus, 'max'), 'max');
-      expect(effortFor(opus, 'medium'), 'high'); // its default
-      expect(effortFor(opus, null), isNull);
-      expect(effortFor(haiku, 'max'), isNull);
-      const noDefault = ModelCapability(id: 'x', efforts: [RuntimeOption('low'), RuntimeOption('max')]);
-      expect(effortFor(noDefault, 'high'), 'low'); // down first
-      expect(effortFor(noDefault, 'minimal'), 'low'); // then up
-      expect(effortFor(noDefault, 'invented'), isNull);
+    test('effort follows the model: kept, else its default, else dropped', () {
+      expect(claude.effortFor('claude-opus', 'max'), 'max');
+      expect(claude.effortFor('claude-opus', 'medium'), 'high'); // its default
+      expect(claude.effortFor('claude-opus', null), isNull);
+      expect(claude.effortFor('claude-haiku', 'max'), isNull);
     });
 
     test('another runtime starts model, effort and mode over', () {
