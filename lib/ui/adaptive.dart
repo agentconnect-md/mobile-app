@@ -162,6 +162,163 @@ Future<String?> textPromptDialog(
   );
 }
 
+/// Asks for one line of text and saves it from the dialog, which stays open while [onSave] runs and, when that answers
+/// a reason, shows it with the text still there. An empty text is saved too: [placeholder] and [note] say what it
+/// means. Text left as it was closes without saving. [maxLength] is counted as the servers do, trimmed and in UTF-16
+/// units; [tooLong] says so over it. iOS: a system alert with a text field. Elsewhere: the Material dialog.
+Future<void> savingPromptDialog(
+  BuildContext context, {
+  required String title,
+  required String initial,
+  required String label,
+  required String placeholder,
+  required String note,
+  required String cancel,
+  required String confirm,
+  required int maxLength,
+  required String Function(int max, int now) tooLong,
+  required Future<String?> Function(String text) onSave,
+}) {
+  Widget prompt(BuildContext _) => _SavingPrompt(
+        title: title,
+        initial: initial,
+        label: label,
+        placeholder: placeholder,
+        note: note,
+        cancel: cancel,
+        confirm: confirm,
+        maxLength: maxLength,
+        tooLong: tooLong,
+        onSave: onSave,
+      );
+  return isIOS
+      ? showCupertinoDialog<void>(context: context, builder: prompt)
+      : showDialog<void>(context: context, builder: prompt);
+}
+
+class _SavingPrompt extends StatefulWidget {
+  const _SavingPrompt({
+    required this.title,
+    required this.initial,
+    required this.label,
+    required this.placeholder,
+    required this.note,
+    required this.cancel,
+    required this.confirm,
+    required this.maxLength,
+    required this.tooLong,
+    required this.onSave,
+  });
+  final String title, initial, label, placeholder, note, cancel, confirm;
+  final int maxLength;
+  final String Function(int max, int now) tooLong;
+  final Future<String?> Function(String text) onSave;
+  @override
+  State<_SavingPrompt> createState() => _SavingPromptState();
+}
+
+class _SavingPromptState extends State<_SavingPrompt> {
+  late final _ctl = TextEditingController(text: widget.initial)
+    ..selection = TextSelection(baseOffset: 0, extentOffset: widget.initial.length);
+  bool _saving = false;
+  String? _error;
+
+  String get _text => _ctl.text.trim();
+  bool get _over => _text.length > widget.maxLength;
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final text = _text;
+    if (text == widget.initial.trim()) return Navigator.pop(context);
+    if (_over) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final error = await widget.onSave(text);
+    if (!mounted) return;
+    if (error == null) {
+      // A page opened over the dialog stays.
+      if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context);
+      return;
+    }
+    setState(() {
+      _saving = false;
+      _error = error;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final error = _over ? widget.tooLong(widget.maxLength, _text.length) : _error;
+    final save = _saving || _over ? null : _save;
+    final busy = const SizedBox(width: 18, height: 18, child: Spinner(strokeWidth: 2));
+    void changed(String _) => setState(() => _error = null);
+    if (isIOS) {
+      return CupertinoAlertDialog(
+        title: Text(widget.title),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          const SizedBox(height: 12),
+          Semantics(
+            label: widget.label,
+            child: CupertinoTextField(
+              controller: _ctl,
+              autofocus: true,
+              readOnly: _saving,
+              placeholder: widget.placeholder,
+              clearButtonMode: OverlayVisibilityMode.editing,
+              onChanged: changed,
+              // Return saves and leaves the cursor in the box, for a refusal to be corrected.
+              onEditingComplete: _save,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Semantics(
+            liveRegion: error != null,
+            child: Text(error ?? widget.note, style: error == null ? null : TextStyle(color: p.error)),
+          ),
+        ]),
+        actions: [
+          CupertinoDialogAction(onPressed: () => Navigator.pop(context), child: Text(widget.cancel)),
+          CupertinoDialogAction(
+              isDefaultAction: true, onPressed: save, child: _saving ? busy : Text(widget.confirm)),
+        ],
+      );
+    }
+    return AlertDialog(
+      title: Text(widget.title),
+      scrollable: true,
+      content: TextField(
+        controller: _ctl,
+        autofocus: true,
+        readOnly: _saving,
+        decoration: InputDecoration(
+          labelText: widget.label,
+          hintText: widget.placeholder,
+          floatingLabelBehavior: FloatingLabelBehavior.always,
+          helperText: widget.note,
+          helperMaxLines: 4,
+          errorText: error,
+          errorMaxLines: 4,
+        ),
+        onChanged: changed,
+        onEditingComplete: _save,
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(widget.cancel)),
+        TextButton(onPressed: save, child: _saving ? busy : Text(widget.confirm)),
+      ],
+    );
+  }
+}
+
 /// One choice of [showActionMenu].
 class MenuAction<T> {
   const MenuAction(this.value, this.icon, this.label);

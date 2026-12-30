@@ -10,6 +10,7 @@ import '../../core/api/api_client.dart';
 import '../../core/api/workspace.dart';
 import '../../core/auth/app_state.dart';
 import '../../l10n/app_localizations.dart';
+import '../../ui/markdown_syntax.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../artifacts/folder_share_link.dart';
@@ -323,6 +324,7 @@ class _FileViewScreenState extends State<FileViewScreen> {
           children: [
             MarkdownBody(
               data: f.text,
+              extensionSet: appMarkdown,
               styleSheet: documentMarkdownStyle(context),
               onTapLink: (text, href, title) => _openLink(href),
               imageBuilder: (uri, title, alt) => _markdownImage(context, uri, alt),

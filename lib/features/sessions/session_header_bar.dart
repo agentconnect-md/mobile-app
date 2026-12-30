@@ -45,6 +45,7 @@ class SessionHeaderBar extends StatelessWidget implements PreferredSizeWidget {
     this.controller,
     this.onDetails,
     this.onShare,
+    this.onRename,
     this.trailing,
     this.meta,
     this.actions = const [],
@@ -80,6 +81,9 @@ class SessionHeaderBar extends StatelessWidget implements PreferredSizeWidget {
   final ApprovalsController? controller;
   final VoidCallback? onDetails;
   final VoidCallback? onShare;
+
+  /// Renames the conversation (the pencil beside its title); null when the caller may not.
+  final VoidCallback? onRename;
 
   /// The side panel's button.
   final Widget? trailing;
@@ -159,6 +163,12 @@ class SessionHeaderBar extends StatelessWidget implements PreferredSizeWidget {
                       ? const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)
                       : const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, letterSpacing: -0.17)),
             ),
+            if (onRename != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: HeaderButton(
+                    tooltip: l.sessionRename, onPressed: onRename, icon: AppIcons.driveFileRenameOutline, iconSize: 14),
+              ),
             if (parentId case final parent?)
               Padding(
                 padding: const EdgeInsets.only(left: 6),

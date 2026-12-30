@@ -41,6 +41,7 @@ The REST/SSE/webchat results below were first measured with a personal API key (
 - In-stream approvals: server event `permission{requestId,tool,detail}`; the reply op is `permission_choice{requestId,allow}` (relay-daemon protocol). Not exercised live.
 - Steering: a turn's `output.status.steerable: true` means a message sent meanwhile can go into it. Send `{"text","turnId","steer":true}` (text only). Verdict: `ack{accepted:true, steered:true}` and that turn id's own `done{stopReason:"steered_into_turn"}` (the running turn goes on); `ack{accepted:true}` without `steered` when the turn had ended and the message runs as its own turn; `ack{accepted:false, reason:"busy"}` when it must wait (the client keeps it queued). An unanswered steer is re-sent under the same `turnId` after a reconnect. From the protocol sources; not exercised live.
 - Resuming after a reconnect: on the new socket's `ready`, send `{"type":"resume","turnId","generation","afterIndex"}` for the running turn (`generation`: integer from 1, higher on every resume of that turn; `afterIndex`: the last output index applied in order, -1 for none; `agentId` optional, default the conversation's agent). The daemon replays the outputs after that index, and the `done` if the turn ended (it keeps a finished turn's stream 5 minutes; 256 events or 1 MB), then the relay answers `resumed{ack:{accepted, turnId?, agentId, reason?}}`. Refusals: `stream_not_found`, `stream_gap` (replay no longer reaches the cursor), `stream_stale` (a newer `generation` holds the stream), `stream_cursor_invalid`, `no_agent`; with one agent and no daemon link the relay sends `error` (`agent daemon offline`) instead. A turn sent again under its `turnId` while the daemon holds its stream is answered `ack{accepted:false, reason:"busy"}`; a `resume` then tells a lost ack (accepted) from a real refusal (`stream_not_found`). `{"type":"resync","agentIds"}` means the daemon relinked to the relay: resume again. From the protocol sources (`relay-browser-connection.ts`, `daemon/src/webchat/transport.ts`, the console's `LegacyPlaygroundProvider.tsx`); not exercised live.
+- Answering a question (`{"type":"elicitation_choice","requestId","value","agentId"}`): the daemon takes it only on the conversation the question was asked in and only while it waits. Any other answer (another conversation, a second one, an unknown `requestId`) is ignored, and the browser gets no frame about it. `elicitation_resolved` goes only to the connection that holds the turn's stream. What always tells is the transcript's `elicit` row: `body` is the card, with `outcome` (and `answerLabel`) once it settles, rewritten in place under the same `seq`, so a `liveCursor` read returns it again. A coordinator's task asks in the coordinator's conversation (`sessionKey.channel` of the task's session); a turn started through `POST /sessions/{taskSession}/webchat/token` asks in that token's `conversationId`, which is the same for one person and task every time. While a question waits the session detail reads `status: "prompting"`, `activityState: "idle"`. From the sources at 463da58c1 (`permissions/coordinator.ts`, `webchat-conversation.repo.ts`); not exercised live.
 - New chat with an agent: webchat round trip verified in the app (notices, `message` chunks, `post`, `done`).
 - Simulator Keychain needs an entitlement: build with `airbuild-xcode archive`, not an unsigned `flutter build`.
 
@@ -170,6 +171,9 @@ All with existing endpoints / frames:
   stand alone with their optional `title`. A `sessionMessage` report stays internal. A published `threadPost`
   belongs on the main timeline, with thread counts supplied by the daemon. Post `at` is epoch milliseconds,
   while history uses `eventTimeUs` in microseconds or the row's `ts`.
+- **Agent posts reach every socket of the conversation**, whichever thread they name (`post.thread`; none is the
+  root). The daemon saves the row before it sends the post, so a later read of that thread covers it even when the
+  row is no longer on the newest page (agentconnect#4938).
 - **Follow-ups and reminders in that list** (agentconnect#4588, #4590, #4622): a row with `kind: 'follow-up'`
   carries `followUp {id?, status waiting|checking|paused|done|stopped, nextCheck, once?: do|remind,
   gettingToKnow?, recentChecks[{at, …}], …}` and `parent {sessionId, …}`. One-off reminders (`once: 'remind'`)
@@ -253,6 +257,22 @@ From `packages/control-plane/src/http/routes/crons.ts` and the console's `lib/ap
 - Channel names for "Post to" come from `GET /orgs/{org}/integrations` (`[{id, agentId, channels[{channelId,
   name}]}]`); the channel id is shown when that fails.
 - Created / modified by are user ids. The app says "You" for its own; it has no member list to name anyone else.
+
+## Renaming a session (agentconnect #4886; read from the server source, not yet run live)
+- `PUT /orgs/{org}/sessions/{id}/title` `{ title }` → 200 `{ id, title|null, manual }`. The title is trimmed, at most
+  200 characters (JavaScript string length; 400 over it). An empty one clears the rename, and `title` is then the
+  automatic one. 403 "not allowed to rename this session", 404 when the session is gone or not visible.
+- `canRename` on `GET /sessions/{id}`: the caller may send in the session. Absent on older servers, which have no
+  route; the app then offers nothing. It is the member's right, not the token's: a sign-in without `mcp:write` still
+  reads `true`, and its `PUT` gets the org guard's 403 "this token is limited to read-only access".
+- The route is not `interactiveOnly`, so the app's OAuth token is accepted with `mcp:write`.
+- Every read shows the rename in `title`; none says whether a title is a rename. No live event is sent for one.
+- A conversation of several sessions is named by its representative: the webchat primary's session, else the member
+  that started first. Only `GET /sessions?conversationKey=` says which (`representativeSessionId`). The grouped list
+  sends `conversations[].title` for a webchat with a primary, and elsewhere only while that session is renamed.
+- The key is a webchat's conversation id, else base64url of platform, tenant, channel and thread joined by NUL
+  (`conversation-key.ts`). The session detail has all four; list rows leave out `tenantScope`.
+- The chat thread on its platform, the agent and its task titles keep the automatic title.
 
 ## Session kinds, My chats and read state (agentconnect #4449, #4451, #4780 and #4781)
 - `GET /orgs/{org}/sessions` and `/sessions/facets` take the same repeated keys, for example
@@ -512,3 +532,18 @@ no new server route.
   any member as of agentconnect `623c9bca`). Each lookup works independently. Unresolved rows are left out.
   "Make private" says the listed members keep access.
   A `schedule` session is a read-only line; `everyone` reads as Everyone, as the console's `shownSessionVisibility`.
+
+## Editing an agent (2026-12-30; from agentconnect `agents.ts`, `dto/index.ts` and `AgentDetailView.tsx` at 463da58c, not yet run live)
+- `GET /orgs/{org}/agents/{id}` carries `canEdit` (never a Viewer, nor someone the agent is shared with to chat only)
+  and `lastModifiedAt`. Settings, sharing, call policy, workspace and moves all advance `lastModifiedAt`.
+- `PATCH /orgs/{org}/agents/{id}` takes OAuth sign-ins with `mcp:write`. The body is strict (an unknown field is 400)
+  and the app sends only what changed. `displayName: null` shows the slug again; built-in agents refuse
+  `displayName` (403).
+- `expectedLastModifiedAt` (agentconnect#5217, first in v2.23.0) makes the edit conditional: 409 `AGENT_CHANGED` and
+  nothing saved when the agent changed since. An older server answers 400 with the field named in
+  `details.issues`; the app then reads the agent, compares `lastModifiedAt` itself and saves without the field.
+- Two other 409s have no code: a move in progress, and a change under way in the same moment.
+- An organization Viewer's 403 says "viewers are read-only", which also contains the words of a read-only sign-in.
+- The console opens its Edit dialog on `/<org>/agents/<id>?edit=placement` and drops the parameter; closing the
+  dialog leaves the agent's page. A console without it ignores the parameter and shows the page. `?tab=tools` is the
+  Tools tab.

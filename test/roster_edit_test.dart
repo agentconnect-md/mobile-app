@@ -123,7 +123,7 @@ Widget _wrap(AppState app, Widget child) => AppScope(
 String _who(WidgetTester tester) => tester
     .widgetList<Text>(find.byType(Text))
     .map((t) => t.data ?? '')
-    .firstWhere((t) => t.contains(' · Web chat'), orElse: () => '');
+    .firstWhere((t) => t.contains(' · Chat'), orElse: () => '');
 
 /// A chat whose conversation exists, connected to nothing.
 ChatController _created(_Api api) =>
