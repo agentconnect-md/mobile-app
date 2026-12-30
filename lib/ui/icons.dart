@@ -99,6 +99,8 @@ abstract final class AppIcons {
   static IconData get slideshowOutlined => _sf ? CupertinoIcons.rectangle_on_rectangle_angled : Icons.slideshow_outlined;
   static IconData get personOutline => _sf ? CupertinoIcons.person : Icons.person_outline;
   static IconData get personAddAlt1Outlined => _sf ? CupertinoIcons.person_add : Icons.person_add_alt_1_outlined;
+  static IconData get pause => _sf ? CupertinoIcons.pause_fill : Icons.pause;
+  static IconData get volumeOff => _sf ? CupertinoIcons.speaker_slash : Icons.volume_off_outlined;
   static IconData get playArrow => _sf ? CupertinoIcons.play_fill : Icons.play_arrow;
   static IconData get public => _sf ? CupertinoIcons.globe : Icons.public;
   static IconData get qrCodeScanner => _sf ? CupertinoIcons.qrcode_viewfinder : Icons.qr_code_scanner;

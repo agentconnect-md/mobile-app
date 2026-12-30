@@ -623,7 +623,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
 
   /// A meeting's notes show with its transcript.
   Widget _withMeeting(Artifact? a, Widget notes) =>
-      MeetingNotes(meetingId: a?.meetingId, notes: notes, onReadNotes: _readAgain);
+      MeetingNotes(meetingId: a?.meetingId, title: a?.title ?? '', notes: notes, onReadNotes: _readAgain);
 
   void _readAgain() {
     if (_offline == null && !_lookingOffline) unawaited(_cache?.refresh(widget.artifactId));

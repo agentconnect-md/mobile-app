@@ -16,6 +16,7 @@ import '../desktop/attention.dart';
 import '../desktop/presence.dart';
 import '../draft_store.dart';
 import '../last_read_store.dart';
+import '../meetings/player.dart';
 import '../org_data.dart';
 import '../push/fallback.dart';
 import '../push/push.dart';
@@ -285,6 +286,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> init() async {
     WidgetsBinding.instance.addObserver(this);
     unawaited(DraftStore.instance.load());
+    // A recording's files, had the app been ended while one was open.
+    unawaited(MeetingPlayer.clearFiles());
     // A background check may be refreshing tokens right now: never beside it.
     // The native side stops it and answers once its engine is gone (within
     // about 20 s); the timeout is only a guard against a bridge that never answers.
@@ -1102,6 +1105,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         // What artifact pages stored in the artifact web view goes with the last account.
         HostPaths.clear();
         await ArtifactHostDriver.instance.clearData();
+        await MeetingPlayer.clearFiles();
       } else {
         await select(accounts.first);
         return;

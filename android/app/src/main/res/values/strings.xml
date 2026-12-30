@@ -13,4 +13,10 @@
     <string name="PUSH_CONFIRM">%1$s wants to make a change</string>
     <string name="PUSH_REQUEST">%1$s asked you for access</string>
     <string name="PUSH_SUBTITLE" translatable="false">%1$s</string>
+    <!-- The controls of a meeting's recording outside the app (Playback.kt). -->
+    <string name="ac_playback_channel">Playback</string>
+    <string name="ac_playback_play">Play</string>
+    <string name="ac_playback_pause">Pause</string>
+    <string name="ac_playback_back">Back 15 seconds</string>
+    <string name="ac_playback_forward">Forward 15 seconds</string>
 </resources>

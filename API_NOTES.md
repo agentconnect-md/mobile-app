@@ -589,8 +589,14 @@ no new server route.
   …}], next}`: at most 500 lines in the order they were written down, which is not always the order they were said in,
   and `next` for the following read. `over` once the notetaker has left. 403 once expired; 410 when the final transcript
   has taken the lines' place. Both: ask the transcript route again.
-- `GET /orgs/{org}/meetings/{meetingId}/recording` has the call's `endedAt`, up to 30 minutes after which the agent may
-  still write the notes again.
+- `GET /orgs/{org}/meetings/{meetingId}/recording` → `{meetingId, title?, state, endedAt?, record, audioKept?, preparing?,
+  partial, files: [{part, startMs?, endMs?, contentType, bytes, url, expiresAt, sound?: [{startMs, endMs}]}]}`. 404 when the
+  caller can view neither the conversation nor the notes, 410 once deleted. The agent may still write the notes again up
+  to 30 minutes after `endedAt`. `preparing`: no file is ready yet, ask again (the app does every 15 seconds). `partial`:
+  something is lost. `audioKept: false` once it is over: only ever transcribed (`record: 'none'` says so on an older service).
+- Each file is Ogg Opus behind a signed link of 15 minutes, as the transcript's. `startMs`/`endMs` place it on the
+  transcript's clock; `sound` lists the stretches with audio on, and is left out when that was all of it. The file has
+  silence where audio was off, so a moment in it is the meeting's time less `startMs`.
 - Session rows carry `meeting: true` on a conversation opened for a meeting. `mine=true` leaves those out (#5356), so
   Home's My chats has none.
 
