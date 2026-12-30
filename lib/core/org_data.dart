@@ -43,7 +43,7 @@ class OrgData extends ChangeNotifier {
   /// All kinds, including tasks and dreams, for running state and the Mac menu.
   List<Conversation>? recent;
 
-  /// Web chats the member started. Only these count for alerts and badges.
+  /// Web chats the member started, without meetings. Only these count for alerts and badges.
   List<Conversation>? myChats;
   Object? myChatsError;
 
@@ -289,7 +289,7 @@ class OrgData extends ChangeNotifier {
     _notify();
   }
 
-  /// The most recent 50 owned chats, as in background polling.
+  /// The most recent 50 owned chats, less the meetings among them, as in background polling.
   Future<void> _myChats() async {
     final user = userId;
     if (user == null || user.isEmpty) return;
@@ -297,7 +297,7 @@ class OrgData extends ChangeNotifier {
     final asOf = reads?.tick ?? 0;
     try {
       final page = await client.conversations(orgId, limit: 50, filters: SessionFilters.ownChats(user));
-      _setMyChats(titles.applyAll(page.conversations, titlesAsOf));
+      _setMyChats(titles.applyAll(Conversation.withoutMeetings(page.conversations), titlesAsOf));
       myChatsAsOf = asOf;
       myChatsError = null;
       _listed(page.conversations, asOf);

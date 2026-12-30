@@ -8,6 +8,7 @@ import '../../core/api/api_client.dart';
 import '../../core/api/artifact_shares.dart';
 import '../../core/api/artifacts.dart';
 import '../../core/artifacts/files.dart';
+import '../../core/artifacts/risky_download.dart';
 import '../../core/artifacts/share_open.dart';
 import '../../core/auth/account.dart';
 import '../../core/auth/app_state.dart';
@@ -169,7 +170,17 @@ class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
   Future<void> _download(SharedArtifact a) async {
     final files = _files;
     final entry = a.revision.entryFile;
-    if (artifactPreviewRender(a.revision.render) == ArtifactRender.docx) {
+    final docx = artifactPreviewRender(a.revision.render) == ArtifactRender.docx;
+    if (files != null) {
+      // What is saved: a document alone, else every file of the revision.
+      final risky = riskyFiles(docx ? [?entry?.path] : [for (final f in a.revision.files) f.path]);
+      if (risky.isNotEmpty) {
+        final go = await confirmRiskyDownload(context, risky, organization: a.organization);
+        // A link that moved on meanwhile shows another revision, which has its own files to ask about.
+        if (!go || !mounted || !identical(files, _files)) return;
+      }
+    }
+    if (docx) {
       if (files != null && entry != null) await downloadArtifactFile(context, files, entry);
       return;
     }
@@ -276,6 +287,27 @@ class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
       onAction: browser ? _openInBrowser : (p == ShareProblem.failed ? () => setState(_open) : null),
     );
   }
+}
+
+const _riskyShown = 5;
+
+/// Names the files of a share link that can run or unpack something, their type and who they come from, before they
+/// are saved (artifacts.md §8.5, the console's `RiskyDownloadDialog`); true to save them anyway.
+Future<bool> confirmRiskyDownload(BuildContext context, List<RiskyFile> files, {required String organization}) async {
+  final l = AppLocalizations.of(context);
+  final more = files.length - _riskyShown;
+  final body = [
+    l.sharedRiskyLead(files.length),
+    [
+      // Isolated, so a name written right to left can't reorder the type after it.
+      for (final f in files.take(_riskyShown)) l.sharedRiskyFile('\u2068${f.name}\u2069', f.kind.name, f.extension),
+      if (more > 0) l.sharedRiskyMore(more),
+    ].join('\n'),
+    organization.isEmpty ? l.sharedRiskyOriginUnknown : l.sharedRiskyOrigin(organization),
+  ].join('\n\n');
+  return await confirmDialog(context,
+          title: l.sharedRiskyTitle, body: body, cancel: l.cancel, confirm: l.sharedRiskyConfirm) ??
+      false;
 }
 
 /// The banner over a shared artifact (artifacts.md §5.5, `mobile-artifacts.md` §8): drawn by the app, never by the
