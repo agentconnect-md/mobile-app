@@ -450,6 +450,12 @@ no new server route.
   `readOnlyGrant`. `edit.action` is `none` where a Viewer could only fork; for an artifact they may edit it stays `edit`,
   and only the role (`GET /orgs`, `role: viewer`) tells that an older revision has no Fork.
 
+## Artifact places (2026-12-30; from agentconnect #4757, #4770 and #5296, not yet run live)
+- `GET /orgs/{org}/artifacts` takes `place`: `shared` (what others shared with the caller), `mine`, and since #5296 `all`,
+  which leaves out what is inside the caller's own folders. Without it the list holds everything the caller can view,
+  also inside folders; the app keeps that as **All**. `scope=mine` still works and is what the app sends for Mine.
+- A CP that doesn't know `place` ignores it. A row of one that does has the key `folder` (null outside a folder).
+
 ## Artifact Edit with agent and Fork (2026-12-04; from agentconnect `artifacts.ts` and `dto/index.ts`, not yet run live)
 - `getArtifact`, `listArtifacts` and `listSessionArtifacts` carry `edit: {action: edit|fork|none, reason:
   agent-deleted|agent-unavailable|null, agentId, session: {id, conversationId}|null}` for the latest revision. An

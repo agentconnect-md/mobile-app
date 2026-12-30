@@ -371,14 +371,26 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
 - **Artifacts page** (`mobile-artifacts.md` §5.1, §5.2; artifacts.md §11.5; `GET /artifacts`): every artifact the
   account can view, most recently updated first. On phones, open it from the Artifacts tab, Home's Recent artifacts
   or a session's All artifacts. On the Mac, open it from the sidebar (the list on the left, the viewer on the right).
-  Filters: Organization | Mine, a type
-  (All types, Page, Document, …) and Publicly shared, each read from the CP. A row shows the title, type, agent,
+  Places: All (every artifact the account can view, wherever it is kept, their own private ones included), Mine and
+  Shared with me (`place=shared`), which shows once a list row carries `folder`, since an older CP would ignore the
+  parameter and answer with everything. The console's own first list, `place=all`, is not used: it leaves out what is
+  inside the person's folders, and the app has no folder browsing. Filters: a type
+  (All types, Page, Document, …) and Publicly shared. Each is read from the CP. A row shows the title, type, agent,
   update time, size, "Fork of <title>" for a fork and, in words, whether it has a public link or is shared with
   members. A rename, audience change or delete made in a viewer reaches the rows (`ArtifactCache.changed`). Its actions (the ⋯
   button, a long press, a right-click on the Mac) are Edit with agent or Fork (see below), Open, Share, Rename, Change who can see it (Private or
   everyone in the organization; existing links stay on) and Delete (confirmed), as the row's `permissions` allow
   and only with write access. A view-only sign-in gets Open alone and the view-only notice. An audience copied
   from a channel or an editors session can't change, and the menu says so. Code: `lib/features/artifacts/artifacts_page.dart`.
+- **Opening an artifact tries again by itself** (artifacts.md §11.8; the console's `useLoadRetry`): a read that failed
+  for want of an answer, on 408, 425, 429 or 5xx, or on a signature the store refused is made again after 1, 2, 4, 8,
+  15, 30 and 30 seconds (±20%), at most two minutes after the first failure. It covers the artifact, its revision, the
+  body's files (text, table, image, PDF, DOCX), the host page and a share link's read. From the third failure the
+  spinner says what it is waiting for; then the viewer says whether the connection or the server is the problem, with
+  Try again. A failure that will not pass (deleted, no access, refused) is said at once. Nothing is asked while the
+  app is in the background; coming back, or the network returning, starts over. Offline, a saved copy still shows at
+  once and nothing is tried until Try again. Cards and downloads don't try again by themselves. Code:
+  `lib/core/artifacts/load_retry.dart`, `lib/features/artifacts/artifact_loading.dart`.
 - **Edit with agent / Fork** (`mobile-artifacts.md` §3, §5.1, phase 3; artifacts.md §11.7): the first entry of the
   viewer's More and of an Artifacts page row's menu, chosen by the CP's `edit` alone, and Fork whenever an older
   revision shows (the console's `artifactEditButton`). Never in the share viewer, and not with a view-only sign-in.
