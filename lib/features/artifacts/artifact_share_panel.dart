@@ -67,6 +67,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
   Uri? _consoleAddress;
   String? _busy;
   ({_Where where, String message})? _error;
+  final _errorKey = GlobalKey();
   bool _copied = false;
   Timer? _copiedTimer;
 
@@ -162,6 +163,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
   String _refusal(AppLocalizations l, Object e) {
     if (e is NetworkException) return l.errNetwork;
     if (e is! ApiException) return l.shareFailed;
+    if (e.organizationViewer) return l.artifactOrgViewer;
     if (e.readOnlyGrant) return l.readOnlyGrant;
     switch (e.code) {
       case artifactShareForbidden || artifactTransferForbidden:
@@ -182,6 +184,10 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
         return l.sharePanelErrChanged;
       case artifactNoConversation:
         return l.sharePanelErrNoConversation;
+      case artifactPublicBlocked:
+        return l.sharePanelErrPublicBlocked;
+      case artifactPublicDisabled:
+        return l.sharePanelErrPublicDisabled;
     }
     return e.status == 404 ? l.sharePanelErrGone : l.shareFailed;
   }
@@ -218,7 +224,15 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
       if (linksChange) unawaited(_loadShares());
       if (_a.folder?.id != _chainFor) unawaited(_loadChain());
     } catch (e) {
-      if (mounted) setState(() => _error = (where: where, message: _refusal(l, e)));
+      if (!mounted) return;
+      setState(() => _error = (where: where, message: _refusal(l, e)));
+      // In a short window the message can be below what shows.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final at = _errorKey.currentContext;
+        if (at == null || !at.mounted) return;
+        Scrollable.ensureVisible(at,
+            duration: const Duration(milliseconds: 200), alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+      });
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -559,7 +573,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
               ),
             ])
           else
-            Text(!_app.canWrite ? l.readOnlyGrant : l.sharePanelReadOnly,
+            Text(!_app.canWrite ? l.readOnlyGrant : (_app.orgViewer ? l.artifactOrgViewer : l.sharePanelReadOnly),
                 style: TextStyle(fontSize: 13, color: p.secondary, height: 1.4)),
           const SizedBox(height: 24),
           _heading(l.sharePanelPeople),
@@ -572,7 +586,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
               },
           ]),
           if (_held?.where == _Where.people) _heldText(l, _held!.folder),
-          if (_error?.where == _Where.people) _errorText(_error!.message),
+          if (_error?.where == _Where.people) _errorText(_error!.message, key: _errorKey),
           const SizedBox(height: 24),
           _heading(l.sharePanelGeneral),
           GroupCard(children: [
@@ -609,7 +623,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
               child: Text(l.sharePanelInheritedGeneral, style: TextStyle(fontSize: 13, color: p.secondary)),
             ),
           if (_held?.where == _Where.access) _heldText(l, _held!.folder),
-          if (_error?.where == _Where.access) _errorText(_error!.message),
+          if (_error?.where == _Where.access) _errorText(_error!.message, key: _errorKey),
           if (oldLinks.isNotEmpty && canShare) ...[
             const SizedBox(height: 24),
             _heading(l.shareOlderLinks(oldLinks.length)),
@@ -629,7 +643,8 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
         child: Semantics(header: true, child: Text(text, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600))),
       );
 
-  Widget _errorText(String text) => Padding(
+  Widget _errorText(String text, {Key? key}) => Padding(
+        key: key,
         padding: const EdgeInsets.only(top: 6),
         child: Semantics(liveRegion: true, child: Text(text, style: TextStyle(fontSize: 12.5, color: context.pal.error))),
       );

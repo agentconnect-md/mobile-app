@@ -38,6 +38,7 @@ class _EditApi extends FakeArtifactApi {
   Map<String, Object?> edit = _editJson();
   List<Map<String, Object?>> agentRows = [_agentJson('a-1', 'writer'), _agentJson('a-2', 'helper')];
   final forkAnswers = <Object>[];
+  String role = 'collaborator';
   final calls = <({String method, String path, Object? body})>[];
 
   List<Map> get forkBodies => [for (final c in calls) if (c.method == 'POST' && c.path.endsWith('/forks')) c.body! as Map];
@@ -52,6 +53,7 @@ class _EditApi extends FakeArtifactApi {
       return next;
     }
     if (path == '/orgs/org/agents') return agentRows;
+    if (path == '/orgs') return [{'id': 'org', 'name': 'Org', 'role': role}];
     if (path.startsWith('/orgs/org/sessions/') && !path.endsWith('/artifacts')) throw ApiException(404);
     return super.request(method, path, query: query, body: body);
   }
@@ -170,6 +172,12 @@ void main() {
           const ForkRefusal(ForkRefusalMessage.conflict, retry: true, newKey: true));
     });
 
+    test("an organization Viewer's refusal is not the sign-in's", () {
+      expect(forkRefusal(ApiException(403, null, 'viewers are read-only')), const ForkRefusal(ForkRefusalMessage.orgViewer));
+      expect(forkRefusal(ApiException(403, null, 'this token is limited to read-only access')),
+          const ForkRefusal(ForkRefusalMessage.readOnly));
+    });
+
     test('offers no retry where one cannot help', () {
       expect(forkRefusal(api(409, 'ARTIFACT_ORG_LIMIT')), const ForkRefusal(ForkRefusalMessage.orgLimit));
       expect(forkRefusal(api(404, 'ARTIFACT_FORK_SOURCE_GONE')), const ForkRefusal(ForkRefusalMessage.sourceGone));
@@ -256,6 +264,21 @@ void main() {
       await viewer(tester, revision: 2);
       expect(firstMenuItem(tester), 'Fork');
       expect(find.text('Open session'), findsNothing);
+    });
+
+    testWidgets('an organization Viewer gets no Fork, on an older revision or by the verdict, and keeps Edit', (tester) async {
+      await viewer(tester, revision: 2, api: _EditApi()..role = 'viewer');
+      expect(find.text('Fork'), findsNothing);
+      expect(find.text('Copy link'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      ArtifactCache.debugReset();
+      await viewer(tester,
+          api: _EditApi()..role = 'viewer', edit: _editJson(action: 'fork', agentId: 'a-1', session: null));
+      expect(find.text('Fork'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      ArtifactCache.debugReset();
+      await viewer(tester, api: _EditApi()..role = 'viewer');
+      expect(firstMenuItem(tester), 'Open session');
     });
 
     testWidgets("the CP's fork verdict is Fork", (tester) async {

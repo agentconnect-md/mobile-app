@@ -301,6 +301,53 @@ void main() {
     expect(clipboard, ['https://console.example.test/share/tok-lt']);
   });
 
+  for (final (code, text) in const [
+    ('ARTIFACT_PUBLIC_BLOCKED', 'The site administrator has turned off public access to this item. '
+        'You can still share it with people or your organization.'),
+    ('ARTIFACT_PUBLIC_DISABLED', 'Public links are turned off on this site. '
+        'You can still share with people or your organization.'),
+  ]) {
+    testWidgets('$code says who closed public links, and access stays as it was', (tester) async {
+      final (api, _) = await panel(tester);
+      await tester.tap(find.text('Restricted'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Anyone with the link'));
+      await tester.pumpAndSettle();
+      api.answers.add(ApiException(403, code, 'no'));
+      await tester.tap(find.text('Share with anyone'));
+      await tester.pumpAndSettle();
+      expect(find.text(text), findsOneWidget);
+      expect(find.text('Restricted'), findsOneWidget);
+    });
+  }
+
+  testWidgets('a refusal scrolls into view in a short window', (tester) async {
+    final (api, _) = await panel(tester);
+    tester.view.physicalSize = Size(tester.view.physicalSize.width, 420 * tester.view.devicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpAndSettle();
+    await scrollTo(tester, find.text('Restricted'));
+    await tester.tap(find.text('Restricted'));
+    await tester.pumpAndSettle();
+    api.answers.add(ApiException(403, 'ARTIFACT_PUBLIC_BLOCKED', 'no'));
+    await tester.tap(find.text('Anyone with the link'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Share with anyone'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('has turned off public access').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('an organization Viewer refused is told of the role, not to sign in again', (tester) async {
+    final (api, _) = await panel(tester);
+    await tester.tap(find.text('Restricted'));
+    await tester.pumpAndSettle();
+    api.answers.add(ApiException(403, null, 'viewers are read-only'));
+    await tester.tap(find.text('Everyone in Org'));
+    await tester.pumpAndSettle();
+    expect(find.text('You’re a Viewer in this organization, so you can’t change artifacts.'), findsOneWidget);
+    expect(find.textContaining('Sign in again'), findsNothing);
+  });
+
   testWidgets("general access's role menu, and the conversation tier's label", (tester) async {
     final (api, _) = await panel(tester, fields: sharingFields(tier: 'conversation', conversation: true));
     expect(find.text('Anyone in the Slack conversation'), findsOneWidget);
