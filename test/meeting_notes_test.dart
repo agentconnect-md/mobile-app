@@ -213,18 +213,23 @@ void main() {
   });
 
   testWidgets('a session opened for a meeting says so in the list', (tester) async {
-    Widget tile(bool meeting) => wrapArtifactApp(
+    _size(tester, 375, 667);
+    Widget tile(bool meeting, {String agent = 'Scribe'}) => wrapArtifactApp(
         app,
         Scaffold(
             body: SessionTile(
                 preview: true,
                 conversation: Conversation(key: 's', platform: 'webchat', sessions: [
-                  SessionRow.fromJson({'sessionId': 's', 'title': 'Launch review', 'platform': 'webchat', if (meeting) 'meeting': true}),
+                  SessionRow.fromJson({'sessionId': 's', 'title': 'Launch review', 'platform': 'webchat', 'agentName': agent, if (meeting) 'meeting': true}),
                 ]))));
-    await tester.pumpWidget(tile(true));
-    expect(find.textContaining(' · Meeting', findRichText: true), findsOneWidget);
+    // Whole beside a name too long for the line.
+    for (final agent in ['Scribe', 'The release and incident review notetaker of the infrastructure team']) {
+      await tester.pumpWidget(tile(true, agent: agent));
+      expect(tester.getRect(find.text('Meeting')).right, lessThanOrEqualTo(375 - 14));
+      expect(tester.takeException(), isNull);
+    }
     await tester.pumpWidget(tile(false));
-    expect(find.textContaining('Meeting', findRichText: true), findsNothing);
+    expect(find.text('Meeting'), findsNothing);
     // Large text leaves no room beside the place: a line of its own.
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
