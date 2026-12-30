@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:agentconnect/core/api/api_client.dart';
+import 'package:agentconnect/core/api/approvals.dart';
 import 'package:agentconnect/core/api/models.dart';
+import 'package:agentconnect/core/approvals_controller.dart';
 import 'package:agentconnect/core/auth/account.dart';
 import 'package:agentconnect/core/auth/app_state.dart';
 import 'package:agentconnect/core/auth/oauth_session.dart';
@@ -144,6 +146,24 @@ class _Api extends ApiClient {
     if (path.endsWith('/messages')) return {'messages': <Object?>[]};
     if (path.endsWith('/agents')) return <Object?>[];
     return <String, Object?>{};
+  }
+}
+
+/// One approval waiting in s1, whose read can be held.
+class _ApprovalApi extends ApiClient {
+  _ApprovalApi() : super('https://example.test/v1', _Tokens(true));
+  Completer<void>? hold;
+
+  @override
+  Future<List<SessionRow>> awaitingSessions(String org) async =>
+      [SessionRow(sessionId: 's1', agentId: 'a', agentName: 'builder', platform: 'webchat', title: 'Automatic title')];
+
+  @override
+  Future<List<Approval>> sessionApprovals(String org, String sessionId) async {
+    await hold?.future;
+    return [
+      Approval.fromJson({'id': 'r1', 'agentId': 'a', 'sessionId': sessionId, 'command': 'ls', 'status': 'pending'}),
+    ];
   }
 }
 
@@ -309,6 +329,22 @@ void main() {
     await app.orgData!.refresh();
     expect(app.orgData!.recent!.single.title, 'From the console');
     await tester.pumpAndSettle();
+  });
+
+  test('an approval refresh under way when the rename was saved keeps the new title', () async {
+    final api = _ApprovalApi();
+    final approvals = ApprovalsController(api, 'org', null);
+    addTearDown(approvals.dispose);
+    await approvals.refresh();
+    expect(approvals.approvals.single.conversationTitle, 'Automatic title');
+    api.hold = Completer<void>();
+    final late = approvals.refresh(silent: true);
+    await pumpEventQueue();
+    approvals.renamed('s1', 'Mine');
+    expect(approvals.approvals.single.conversationTitle, 'Mine');
+    api.hold!.complete();
+    await late;
+    expect(approvals.approvals.single.conversationTitle, 'Mine');
   });
 
   for (final platform in ['webchat', 'slack']) {
