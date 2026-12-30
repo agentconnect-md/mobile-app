@@ -555,7 +555,6 @@ class SessionRow {
         channelId: channelId,
         subsession: subsession,
         coordinator: coordinator,
-        meeting: meeting,
         model: model,
         runtime: runtime,
         effort: effort,
@@ -572,6 +571,7 @@ class SessionRow {
         continuationAttachments: continuationAttachments,
         unread: unread,
         pullRequestLinked: pullRequestLinked,
+        meeting: meeting,
       );
 
   factory SessionRow.fromJson(dynamic j) {
@@ -663,6 +663,11 @@ class Conversation {
   }
 
   DateTime? get lastActivity => primary.lastActivityAt;
+
+  /// [list] without the conversations opened for a meeting, for what the app counts and announces itself. The
+  /// server's count and `mine=true` leave them out too; a chat that asked an agent to join one is an ordinary chat.
+  static List<Conversation> withoutMeetings(List<Conversation> list) =>
+      [for (final c in list) if (!c.sessions.any((s) => s.meeting)) c];
 
   ActivityState get state {
     var best = ActivityState.idle;

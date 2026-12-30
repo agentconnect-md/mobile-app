@@ -11,6 +11,7 @@ import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../approvals/approval_card.dart';
 import '../nav.dart';
+import 'participants_sheet.dart';
 import 'session_tile.dart';
 
 /// One agent in the conversation, for the people menu.
@@ -260,9 +261,9 @@ class _People extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 220),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 Text(a.session.agentName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
-                if (a.focused && (a.agent?.model ?? a.session.model) != null)
+                if (a.focused && (a.session.model ?? a.agent?.model) != null)
                   Text(
-                      [a.agent?.model ?? a.session.model, a.agent?.daemonName].whereType<String>().join(' · '),
+                      agentRunsOn(context, a.session, a.agent),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: mono(context, size: 11)),

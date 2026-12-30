@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'api/api_client.dart';
 import 'api/models.dart';
+import 'api/runtime_models.dart';
 import 'api/schedules.dart';
 import 'read_state.dart';
 import 'session_titles.dart';
@@ -42,7 +43,7 @@ class OrgData extends ChangeNotifier {
   /// All kinds, including tasks and dreams, for running state and the Mac menu.
   List<Conversation>? recent;
 
-  /// Web chats the member started. Only these count for alerts and badges.
+  /// Web chats the member started, without meetings. Only these count for alerts and badges.
   List<Conversation>? myChats;
   Object? myChatsError;
 
@@ -122,6 +123,31 @@ class OrgData extends ChangeNotifier {
 
   Future<void> refresh({bool silent = false}) async {
     await Future.wait([_agents(), _machines(), _recent(), _myChats(), _home(), _lastSessions(), refreshSchedules()]);
+  }
+
+  final Map<(String, String?), List<RuntimeModel>> _models = {};
+  final Map<(String, String?), Future<void>> _modelReads = {};
+
+  /// The models [a]'s runtime offers on its daemon, once [loadModels] read them; empty before.
+  List<RuntimeModel> modelsOf(Agent? a) =>
+      a?.daemonId == null ? const [] : _models[(a!.daemonId!, a.runtime)] ?? const [];
+
+  /// Reads what [modelsOf] answers. Once it is read it stays; a read that fails is tried again on the next call.
+  Future<void> loadModels(Agent? a) async {
+    final daemon = a?.daemonId;
+    if (daemon == null || daemon.isEmpty) return;
+    final key = (daemon, a!.runtime);
+    if (_models[key]?.isNotEmpty ?? false) return;
+    await (_modelReads[key] ??= () async {
+      try {
+        _models[key] = await client.runtimeModels(orgId, daemon, a.runtime);
+        _notify();
+      } catch (_) {
+        // Offline, gone or not readable: a model then shows by its id.
+      } finally {
+        _modelReads.remove(key);
+      }
+    }());
   }
 
   Schedule? schedule(String id) {
@@ -263,7 +289,7 @@ class OrgData extends ChangeNotifier {
     _notify();
   }
 
-  /// The most recent 50 owned chats, as in background polling.
+  /// The most recent 50 owned chats, less the meetings among them, as in background polling.
   Future<void> _myChats() async {
     final user = userId;
     if (user == null || user.isEmpty) return;
@@ -271,7 +297,7 @@ class OrgData extends ChangeNotifier {
     final asOf = reads?.tick ?? 0;
     try {
       final page = await client.conversations(orgId, limit: 50, filters: SessionFilters.ownChats(user));
-      _setMyChats(titles.applyAll(page.conversations, titlesAsOf));
+      _setMyChats(titles.applyAll(Conversation.withoutMeetings(page.conversations), titlesAsOf));
       myChatsAsOf = asOf;
       myChatsError = null;
       _listed(page.conversations, asOf);

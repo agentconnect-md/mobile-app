@@ -192,11 +192,16 @@ All with existing endpoints / frames:
   result content). That key does not address a session. Existing readable thread or task metadata supplies the
   link. The legacy socket supplies call status, so the app reads bounded `/sessions/{id}/tool-body` slices for
   eligible calls. When the detail is unavailable, a confirmed task summary can still supply the card.
+- **A step's saved body** (`body` of a tool row, `/tool-body` when truncated) is the ACP tool call: `rawInput`,
+  `rawOutput` and `content[]` (`content` / `diff` / `terminal` blocks). Claude Code reports a command's output only in
+  `content`, usually inside a code fence.
 - **Run settings**: the web chat socket takes `{type:'set_model', model}`, `{type:'set_effort', effort}`,
   `{type:'set_permission_mode', permissionMode}` (also `set_fast`), as the console does; the daemon confirms with
   `output.status {model, effort, permissionMode, models[], efforts[], permissionModes[]}`. Earlier builds parsed
   `status` as a string and dropped it. Before any snapshot the app shows the session row's values; models fall back
-  to `GET /daemons/{id}` `runtimeProfiles[].models` for the agent's runtime; efforts and permission presets are only
+  to `GET /daemons/{id}` `runtimeProfiles[].models` for the agent's runtime, named by its `modelCatalog.models[].name`
+  (a session reports a concrete id such as `claude-sonnet-5-6` for the offered `sonnet`; `runtimeModelFor` matches them as
+  the console's `catalogModelFor` does); efforts and permission presets are only
   offered when the session reports them (nothing invented). The relay stamps the caller's role; non-editors may be refused.
 - **Workspace**: `GET /agents/{id}/workspace/files?sessionId=&path=`, `.../workspace/file?path=` (content/encoding/
   truncated), `.../workspace/gitstatus` (branch, tracking, files[path,index,workingDir,additions,deletions]),
@@ -284,7 +289,9 @@ From `packages/control-plane/src/http/routes/crons.ts` and the console's `lib/ap
 - Older servers ignore the new keys. They honor `triggeredBy` (own chats only) and `tasks=exclude` and
   `dreams=exclude` for each unselected type. They cannot exclude ordinary conversations, so selections without
   Conversations may include those rows in the list, total and facets. The client keeps server pagination intact.
-- Badges and notifications still use the member's own web chats (`triggeredBy` without `mine`).
+- Badges and notifications still use the member's own web chats (`triggeredBy` without `mine`). That request
+  still returns meetings, so the app drops conversations with a `meeting: true` session itself, as `mine=true`
+  (agentconnect #5356) and `unreadMyChats` (agentconnect #5363) do. Older servers don't send `meeting`: nothing is dropped.
 - **`unread`** on session rows (flat and grouped `GET /sessions`): `true` on a webchat session whose `lastActivityAt`
   is after the caller's watermark; absent otherwise. A coordinator also counts its tasks' activity
   (`taskParentSessionId`), though its own `lastActivityAt` does not move. A session the member never opened has

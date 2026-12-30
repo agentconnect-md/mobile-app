@@ -11,6 +11,7 @@ import '../../core/approvals_controller.dart';
 import '../../ui/icons.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/platform.dart';
+import 'approval_parts.dart';
 
 /// One approval request: who asks, what (secret-masked by the server), where,
 /// and the options the server offers (labels shown as given).
@@ -164,15 +165,7 @@ class ApprovalCard extends StatelessWidget {
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
           const SizedBox(height: 8),
         ],
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(color: p.sunken, borderRadius: BorderRadius.circular(6)),
-          child: Text(a.command,
-              maxLines: 6,
-              overflow: TextOverflow.ellipsis,
-              style: mono(context, size: 13, color: p.ink)),
-        ),
+        ApprovalCommand(a.command),
         if (where.isNotEmpty || onOpenSession != null) ...[
           const SizedBox(height: 6),
           InkWell(
@@ -226,41 +219,15 @@ class ApprovalCard extends StatelessWidget {
             Text(l.sent, style: TextStyle(color: p.secondary)),
           ])
         else
-          _buttons(context, p),
+          _buttons(context),
       ]),
     );
   }
 
-  Widget _buttons(BuildContext context, Palette p) {
-    final opts = _ordered();
-    Widget button(ApprovalOption o) {
-      final label = Text(o.name, maxLines: 1, overflow: TextOverflow.ellipsis);
-      if (o.kind == 'allow_once') {
-        return FilledButton(
-          style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
-          onPressed: () => _choose(context, o),
-          child: label,
-        );
-      }
-      return OutlinedButton(
-        style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
-        onPressed: () => _choose(context, o),
-        child: label,
-      );
-    }
-
-    if (opts.length <= 3) {
-      return Row(children: [
-        for (var i = 0; i < opts.length; i++) ...[
-          if (i > 0) const SizedBox(width: 6),
-          Expanded(child: button(opts[i])),
-        ],
+  Widget _buttons(BuildContext context) => ApprovalChoices([
+        for (final o in _ordered())
+          ApprovalChoice(o.name, () => _choose(context, o), primary: o.kind == 'allow_once'),
       ]);
-    }
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      for (final o in opts) Padding(padding: const EdgeInsets.only(bottom: 6), child: button(o)),
-    ]);
-  }
 }
 
 /// Session row for an approval, to open its conversation.

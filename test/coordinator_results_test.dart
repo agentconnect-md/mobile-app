@@ -335,7 +335,7 @@ void main() {
     await tester.pump();
     expect(find.byType(TaskResultCard), findsNWidgets(2));
     expect(find.byType(ImageCard), findsOneWidget);
-    expect(tester.widgetList<MessageMarkdown>(find.byType(MessageMarkdown)).map((w) => w.text), ['Saved', 'Same']);
+    expect(tester.widgetList<MessageMarkdown>(find.byType(MessageMarkdown)).map((w) => w.text), ['First', 'Saved', 'Same', 'Next']);
     await render([first], session: 'elsewhere');
     expect(find.byType(TaskResultCard), findsNothing);
   });

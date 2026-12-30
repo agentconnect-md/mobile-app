@@ -106,7 +106,7 @@ bool _sameSet(Set<String>? a, Set<String>? b) => a == null ? b == null : (b != n
 class PollSnapshot {
   const PollSnapshot({this.chats, this.approvals, this.serverBadge});
 
-  /// The member's own web chats (My chats), each read or unread.
+  /// The member's own web chats without meetings (My chats), each read or unread.
   final List<WatchedConversation>? chats;
   final List<WatchedApproval>? approvals;
 
@@ -313,7 +313,7 @@ class FallbackPoller {
           try {
             final page = await c.conversations(a.orgId, limit: 50, filters: SessionFilters.ownChats(a.userId));
             chats = [
-              for (final conv in page.conversations)
+              for (final conv in Conversation.withoutMeetings(page.conversations))
                 WatchedConversation(
                   sessionId: conv.primary.sessionId,
                   sessionIds: {for (final s in conv.sessions) s.sessionId},

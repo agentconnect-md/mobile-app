@@ -101,7 +101,7 @@ class _Server {
   Future<void> stop() => server.close(force: true);
 }
 
-Map<String, Object?> _chat(String id, {bool unread = false, String title = 'Fix the build'}) => {
+Map<String, Object?> _chat(String id, {bool unread = false, bool meeting = false, String title = 'Fix the build'}) => {
       'sessionId': id,
       'agentId': 'ag1',
       'agentName': 'deploy-bot',
@@ -109,6 +109,7 @@ Map<String, Object?> _chat(String id, {bool unread = false, String title = 'Fix 
       'title': title,
       'lastActivityAt': '2026-12-04T10:00:00Z',
       if (unread) 'unread': true,
+      if (meeting) 'meeting': true,
     };
 
 Account _account(String id, String org, String base) => Account(
@@ -307,6 +308,21 @@ void main() {
       await poller(PollLedgers()).poll([a]);
       expect(cleared, ['conv:s1']);
       expect(posted, hasLength(1));
+    });
+
+    test('an unread meeting is neither counted nor announced; the chat that asked for it is', () async {
+      final a = _account('acc1', 'o1', server.base);
+      server.chats['o1'] = [_chat('asking'), _chat('meet', meeting: true)];
+      final ledgers = PollLedgers();
+      await poller(ledgers).poll([a]);
+
+      server.chats['o1'] = [
+        _chat('asking', unread: true, title: 'Join my meeting'),
+        _chat('meet', unread: true, meeting: true),
+      ];
+      await poller(ledgers).poll([a]);
+      expect(posted, [('finished', 'conv:asking', 'o1', 1)]);
+      expect(ledgers['acc1']!.unread, {'asking'});
     });
 
     test('a new approval request is announced, with the conversation title and never the command', () async {
