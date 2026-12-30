@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import '../../core/api/models.dart';
@@ -8,11 +10,27 @@ import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../../ui/icons.dart';
 import '../../ui/adaptive.dart';
+import '../../ui/platform.dart';
 import 'new_room.dart';
 
 /// Agents you can chat with from the app (active, web chat on).
 List<Agent> chatAgents(List<Agent>? all) =>
     (all ?? const <Agent>[]).where((a) => a.active && a.webchat).toList();
+
+/// The agents of [mine], the person's own chats, latest first: those most likely wanted again.
+List<Agent> recentAgents(List<Agent> agents, List<Conversation>? mine, {int max = 4}) {
+  final chats = [...?mine]
+    ..sort((a, b) => (b.lastActivity ?? DateTime(1970)).compareTo(a.lastActivity ?? DateTime(1970)));
+  final out = <Agent>[];
+  for (final c in chats) {
+    for (final s in c.sessions) {
+      if (out.length == max) return out;
+      final a = agents.where((a) => a.id == s.agentId).firstOrNull;
+      if (a != null && !out.contains(a)) out.add(a);
+    }
+  }
+  return out;
+}
 
 /// Bottom sheet to choose an agent (null when dismissed); with [roster], one to add to those agents.
 Future<Agent?> pickAgent(BuildContext context, {String? selectedId, List<String>? roster}) {
@@ -49,7 +67,6 @@ class _PickerState extends State<_Picker> {
   /// [_Picker.several]: the agents gathered so far, primary first.
   final List<Agent> _chosen = [];
 
-  /// Adding to a conversation: what the search box holds.
   String _query = '';
 
   void _toggle(Agent a) => setState(() {
@@ -78,7 +95,12 @@ class _PickerState extends State<_Picker> {
         ];
         final gathering = widget.several && _chosen.isNotEmpty;
         final full = (adding ? roster.length : _chosen.length) >= roomCap;
-        final h = MediaQuery.sizeOf(context).height * 0.6;
+        // The sheet stands on the keyboard, and stays clear of the status bar above it (48: its drag handle).
+        final screen = MediaQuery.sizeOf(context).height;
+        final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+        // On the Mac it is a dialog (its margins and close button: 92), which a low window gives more than its share.
+        final room = isMacOS ? screen - 92 : screen - keyboard - MediaQuery.viewPaddingOf(context).top - 48;
+        final h = min(max(screen * 0.6, 400.0), max(0.0, room));
         Widget body;
         if (data?.agents == null && data?.agentsError == null) {
           body = const Center(child: Spinner());
@@ -142,8 +164,26 @@ class _PickerState extends State<_Picker> {
             );
           }
 
+          // The ones this person talked to last come first; the rest stay in alphabetical order.
+          final recent = q.isEmpty ? recentAgents(agents, data?.myChats) : const <Agent>[];
+          final rest = [
+            for (final a in agents)
+              if (!recent.contains(a)) a,
+          ];
+          Widget heading(String text) => Padding(
+                padding: const EdgeInsets.fromLTRB(2, 0, 2, 8),
+                child: Semantics(
+                  header: true,
+                  child: Text(text, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.secondary)),
+                ),
+              );
           body = ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
-            GroupCard(children: [for (final a in agents) tile(a)]),
+            if (recent.isNotEmpty) ...[
+              heading(l.recentAgents),
+              GroupCard(children: [for (final a in recent) tile(a)]),
+              if (rest.isNotEmpty) ...[const SizedBox(height: 16), heading(l.allAgents)],
+            ],
+            if (rest.isNotEmpty) GroupCard(children: [for (final a in rest) tile(a)]),
             if (adding || gathering)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -156,8 +196,9 @@ class _PickerState extends State<_Picker> {
           for (final MapEntry(key: id, value: b) in rosterBlocks(_chosen, machines).entries)
             roomBlockText(l, b, _chosen.firstWhere((a) => a.id == id).label),
         ];
-        return SizedBox(
-          height: h,
+        return Container(
+          height: h + keyboard,
+          padding: EdgeInsets.only(bottom: keyboard),
           child: Column(children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
@@ -167,11 +208,13 @@ class _PickerState extends State<_Picker> {
                     style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
               ),
             ),
-            if (adding)
+            if ((data?.agents ?? const []).isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
                 child: TextField(
                   key: const ValueKey('agent-search'),
+                  // The Mac: ready to type in. A phone's keyboard would cover the list.
+                  autofocus: isMacOS,
                   onChanged: (v) => setState(() => _query = v),
                   textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
@@ -195,8 +238,18 @@ class _PickerState extends State<_Picker> {
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    RosterChips(roster: _chosen, onRemove: _toggle, flagged: {...rosterBlocks(_chosen, machines).keys}),
-                    if (problems.isNotEmpty) RosterProblems(lines: problems),
+                    // Many or long names scroll here, the latest in view, and leave the list its room.
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: max(52, h * 0.25)),
+                      child: SingleChildScrollView(
+                        reverse: true,
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          RosterChips(
+                              roster: _chosen, onRemove: _toggle, flagged: {...rosterBlocks(_chosen, machines).keys}),
+                          if (problems.isNotEmpty) RosterProblems(lines: problems),
+                        ]),
+                      ),
+                    ),
                     const SizedBox(height: 8),
                     FilledButton(
                       onPressed: problems.isEmpty ? () => Navigator.pop(context, List<Agent>.of(_chosen)) : null,

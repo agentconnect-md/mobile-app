@@ -1,5 +1,10 @@
+import 'package:flutter/material.dart';
+
 import '../../core/api/models.dart';
 import '../../l10n/app_localizations.dart';
+import '../../ui/icons.dart';
+import '../../ui/theme.dart';
+import '../../ui/widgets.dart';
 
 // Bot platforms: the account a member links in Profile, and the platform's own name.
 const _accountNames = {
@@ -46,4 +51,64 @@ List<String> accessNoticeLines(AppLocalizations l, List<SessionAccessIssue> issu
   }
   if (generic) lines.add(l.degradedBanner);
   return lines;
+}
+
+/// [accessNoticeLines] above a list. What doesn't fit on one line folds into it, so the list keeps the room; a tap
+/// shows all of it.
+class AccessNotice extends StatefulWidget {
+  const AccessNotice({super.key, required this.lines});
+  final List<String> lines;
+
+  @override
+  State<AccessNotice> createState() => _AccessNoticeState();
+}
+
+class _AccessNoticeState extends State<AccessNotice> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    final style = TextStyle(fontSize: 14, color: p.paused, fontWeight: FontWeight.w500);
+    return AppCard(
+      leftBar: p.paused,
+      padding: EdgeInsets.zero,
+      child: LayoutBuilder(builder: (context, box) {
+        final measure = TextPainter(
+          text: TextSpan(text: widget.lines.first, style: DefaultTextStyle.of(context).style.merge(style)),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout(maxWidth: box.maxWidth - 24);
+        final fits = widget.lines.length == 1 && !measure.didExceedMaxLines;
+        measure.dispose();
+        final text = _open || fits
+            ? Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
+                for (final line in widget.lines) Text(line, style: style),
+              ])
+            // Read out in full either way.
+            : Text(widget.lines.first,
+                semanticsLabel: widget.lines.join(' '), maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+        final row = ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(12, _open ? 12 : 4, 12, _open ? 12 : 4),
+            child: Row(children: [
+              Expanded(child: text),
+              if (!fits) ...[
+                const SizedBox(width: 8),
+                Icon(_open ? AppIcons.keyboardArrowUp : AppIcons.keyboardArrowDown, size: 18, color: p.paused),
+              ],
+            ]),
+          ),
+        );
+        if (fits) return row;
+        return Semantics(
+          button: true,
+          expanded: _open,
+          child: InkWell(onTap: () => setState(() => _open = !_open), child: row),
+        );
+      }),
+    );
+  }
 }
