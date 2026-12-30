@@ -1,4 +1,7 @@
+import 'package:intl/intl.dart' show DateFormat;
+
 import '../../core/api/meetings.dart';
+import '../../core/api/meeting_schedules.dart';
 import '../../core/meetings/agent_meetings.dart';
 import '../../l10n/app_localizations.dart';
 
@@ -9,6 +12,8 @@ String meetingStatusText(AppLocalizations l, MeetingStatus s) {
   final phase = meetingPhase(s);
   final tries = s.tries ?? 1;
   switch (phase) {
+    case MeetingPhase.failed when s.lostAt != null:
+      return l.meetingLostCall(DateFormat.jm().format(s.lostAt!.toLocal()), _reason(l, s.reason));
     case MeetingPhase.failed:
       final text = l.meetingFailed(_reason(l, s.reason));
       final failed = tries > 1 ? l.meetingAfterTries(text, tries) : text;
@@ -83,4 +88,62 @@ String joinRefusalText(AppLocalizations l, JoinRefusal r, String name) => switch
       JoinRefusal.unansweredNoAudio => l.meetingUnansweredNoAudio,
       JoinRefusal.recordsAudio => l.meetingRecordsAudio,
       JoinRefusal.recordsNoScreens => l.meetingRecordsNoScreens,
+      JoinRefusal.past => l.meetingWhenPast,
+      JoinRefusal.full => l.meetingSchedulesFull(name),
+      JoinRefusal.passed => l.meetingSchedulePassed,
+      JoinRefusal.gone => l.meetingScheduleGone,
+      JoinRefusal.unavailableLater => l.meetingScheduleUnavailable,
+      JoinRefusal.unsaved => l.meetingScheduleUnsaved,
+    };
+
+/// A repetition, with the day of the week it falls on.
+String repeatText(AppLocalizations l, MeetingWhen w) {
+  final day = DateFormat.EEEE().format(w.shown);
+  return switch (w.repeat) {
+    MeetingRepeat.none => l.meetingRepeatNone,
+    MeetingRepeat.daily => l.meetingRepeatDaily,
+    MeetingRepeat.weekdays => l.meetingRepeatWeekdays,
+    MeetingRepeat.weekly => l.meetingRepeatWeekly(day),
+    MeetingRepeat.biweekly => l.meetingRepeatBiweekly(day),
+  };
+}
+
+/// When the notetaker goes, in one sentence. [now] tells whether the year needs saying.
+String whenSentence(AppLocalizations l, MeetingWhen w, {DateTime? now}) {
+  final first = w.firstShown;
+  final date = (first.year == (now ?? DateTime.now()).year ? DateFormat.MMMEd() : DateFormat.yMMMEd()).format(first);
+  final time = DateFormat.jm().format(first);
+  final day = DateFormat.EEEE().format(w.shown);
+  final zone = zoneText(w.timezone);
+  return switch (w.repeat) {
+    MeetingRepeat.none => l.meetingWhenOnce(date, time, zone),
+    MeetingRepeat.daily => l.meetingWhenDaily(date, time, zone),
+    MeetingRepeat.weekdays => l.meetingWhenWeekdays(date, time, zone),
+    MeetingRepeat.weekly => l.meetingWhenWeekly(date, time, day, zone),
+    MeetingRepeat.biweekly => l.meetingWhenBiweekly(date, time, day, zone),
+  };
+}
+
+/// `America/New_York` as people read it.
+String zoneText(String timezone) => timezone.replaceAll('_', ' ');
+
+/// An occurrence on its way, or why it was never sent.
+String unsentText(AppLocalizations l, UnsentMeeting u) => switch (u.state) {
+      'sending' => l.meetingUnsentSending,
+      'missed' => l.meetingUnsentMissed,
+      _ => l.meetingFailed(switch (u.reason) {
+          'AGENT_PAUSED' => l.meetingUnsentPaused,
+          'AGENT_NOT_ACCESSIBLE' => l.meetingUnsentNoAccess,
+          'NO_DAEMON' => l.meetingUnsentNoDaemon,
+          'DAEMON_FEATURE_MISSING' => l.meetingUnsentOutdated,
+          'FEATURE_NOT_INCLUDED' => l.meetingUnsentNotIncluded,
+          'MEETING_ALREADY_JOINED' => l.meetingUnsentAlreadyJoined,
+          'MEETING_BUSY' => l.meetingUnsentBusy,
+          'MEETING_NO_ACCOUNT' => l.meetingReasonNoAccount,
+          'MEETING_SCREENS_UNAVAILABLE' => l.meetingUnsentScreens,
+          'MEETING_TRANSCRIBE_ONLY_UNAVAILABLE' => l.meetingUnsentTranscribeOnly,
+          'ORG_SUSPENDED' => l.meetingUnsentSuspended,
+          'OUT_OF_CREDITS' => l.meetingUnsentNoCredits,
+          _ => l.meetingReasonUnknown,
+        }),
     };

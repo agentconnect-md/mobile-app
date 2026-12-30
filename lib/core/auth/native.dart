@@ -335,6 +335,9 @@ class Native {
     }
   }
 
+  /// The device's time zone as an IANA name (`Europe/Berlin`); null where it can't be told.
+  static Future<String?> timeZone() => _try<String>('timeZone');
+
   /// Android: sends a web URL to a browser so the console's App Links cannot recapture it.
   static Future<void> openInBrowser(Uri uri) => _try<void>('openInBrowser', uri.toString());
 

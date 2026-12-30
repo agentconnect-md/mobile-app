@@ -457,8 +457,14 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   until there are any. The ⋯ button (a long press, a right-click on the Mac) also has Open in Google Meet and, for
   someone who may, the audio and shared-screen recording switches during the call and **End call** (confirmed). The
   list is read every 2 seconds while something is on its way, every 10 during a call and every 30 otherwise, and only
-  while the page is on screen with the app in front. A view-only sign-in sees the meetings without Join, switches or
-  End call. Approvals are not mentioned. Code: `lib/core/meetings/agent_meetings.dart`,
+  while the page is on screen with the app in front. **Later** in the same sheet
+  schedules a join with a date, a start and a repetition (every day, weekday, week or 2 weeks); the notetaker goes a
+  minute before the start. **Upcoming** lists these by next start, with the time by the schedule's own time zone where it
+  differs from this device's, and the meetings the agent was invited to by calendar, which only the calendar changes. Its
+  menu, for whoever may change one: Edit, Skip the next occurrence, Delete. A scheduled join that could not be sent is
+  among the recent meetings with the reason. The server works out every start; a server without scheduled joins shows
+  neither. A view-only sign-in sees the meetings without Join, switches or
+  End call. Approvals are not mentioned. Code: `lib/core/meetings/agent_meetings.dart`, `upcoming.dart`,
   `lib/features/meetings/agent_meetings_card.dart`, `join_meeting_sheet.dart`.
 - **Opening an artifact tries again by itself** (artifacts.md §11.8; the console's `useLoadRetry`): a read that failed
   for want of an answer, on 408, 425, 429 or 5xx, or on a signature the store refused is made again after 1, 2, 4, 8,

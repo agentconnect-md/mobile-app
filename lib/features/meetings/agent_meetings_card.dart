@@ -5,11 +5,14 @@ import 'package:intl/intl.dart' show DateFormat;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/api/meeting_schedules.dart';
 import '../../core/api/meetings.dart';
 import '../../core/api/models.dart';
 import '../../core/artifacts/cache.dart';
 import '../../core/auth/app_state.dart';
+import '../../core/auth/native.dart';
 import '../../core/meetings/agent_meetings.dart';
+import '../../core/meetings/upcoming.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/icons.dart';
@@ -21,8 +24,8 @@ import '../nav.dart';
 import 'join_meeting_sheet.dart';
 import 'meeting_text.dart';
 
-/// Google Meeting on an agent's page: Join, where the notetaker is, and the agent's recent meetings with their
-/// switches and End call. Nothing at all unless the deployment runs the notetaker and the agent has the integration
+/// Google Meeting on an agent's page: Join, now or later, where the notetaker is, what it is to join, and the agent's
+/// recent meetings with their switches and End call. Nothing at all unless the deployment runs the notetaker and the agent has the integration
 /// (added and removed in the console). It is read only while on screen with the app in front.
 class AgentMeetingsCard extends StatefulWidget {
   const AgentMeetingsCard({super.key, required this.agent});
@@ -39,6 +42,8 @@ class _AgentMeetingsCardState extends State<AgentMeetingsCard>
   bool get wantKeepAlive => _meetings != null;
 
   AgentMeetingsController? _meetings;
+  UpcomingMeetingsController? _upcoming;
+  String? _zone;
   bool _included = true;
   bool _asking = false;
   bool _asked = false;
@@ -69,6 +74,7 @@ class _AgentMeetingsCardState extends State<AgentMeetingsCard>
   void _follow() {
     final on = _onScreen && _inFront;
     _meetings?.active = on;
+    _upcoming?.active = on;
     if (on && !_asked) unawaited(_ask());
   }
 
@@ -86,9 +92,13 @@ class _AgentMeetingsCardState extends State<AgentMeetingsCard>
       if (!mounted || !it.added) return;
       setState(() {
         _included = it.included;
-        _meetings = AgentMeetingsController(client: client, org: org, agentId: widget.agent.id);
+        final meetings = _meetings = AgentMeetingsController(client: client, org: org, agentId: widget.agent.id);
+        _upcoming =
+            UpcomingMeetingsController(client: client, org: org, agentId: widget.agent.id, onStarted: meetings.refresh);
       });
       updateKeepAlive();
+      // Needed only for a join at a later time, so the card doesn't wait for it.
+      unawaited(Native.timeZone().then((zone) => _zone = zone));
       _follow();
     } on ApiException catch (e) {
       if (e.status == 404) _asked = true;
@@ -102,6 +112,7 @@ class _AgentMeetingsCardState extends State<AgentMeetingsCard>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _meetings?.dispose();
+    _upcoming?.dispose();
     super.dispose();
   }
 
@@ -113,20 +124,30 @@ class _AgentMeetingsCardState extends State<AgentMeetingsCard>
     return !(a.setId != null && machines.any((m) => m.memberSetId == a.setId));
   }
 
+  void _join(AppState app, {MeetingSchedule? schedule}) => unawaited(showJoinMeetingSheet(context,
+      agent: widget.agent,
+      meetings: _meetings!,
+      upcoming: _upcoming!,
+      onCloud: _onCloud(app),
+      zone: _zone,
+      schedule: schedule));
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
     final meetings = _meetings;
-    if (meetings == null) return const SizedBox.shrink();
+    final upcoming = _upcoming;
+    if (meetings == null || upcoming == null) return const SizedBox.shrink();
     final app = AppScope.of(context);
     return ListenableBuilder(
-      listenable: meetings,
+      listenable: Listenable.merge([meetings, upcoming]),
       builder: (context, _) {
         if (!meetings.settled || meetings.missing) return const SizedBox.shrink();
         final l = AppLocalizations.of(context);
         final p = context.pal;
         final name = widget.agent.label;
         final read = meetings.read;
+        final rows = _recent(read);
         final broke = read?.outOfCredits ?? false;
         final sent = meetings.sent;
         final untold = meetings.untold;
@@ -155,8 +176,7 @@ class _AgentMeetingsCardState extends State<AgentMeetingsCard>
                     OutlinedButton(
                       onPressed: broke || meetings.joining
                           ? null
-                          : () => showJoinMeetingSheet(context,
-                              agent: widget.agent, meetings: meetings, onCloud: _onCloud(app)),
+                          : () => _join(app),
                       child: Text(meetings.joining ? l.meetingJoining : l.meetingJoin),
                     ),
                   ],
@@ -183,24 +203,248 @@ class _AgentMeetingsCardState extends State<AgentMeetingsCard>
                   ),
                 ),
               ),
-            if (read != null && read.meetings.isNotEmpty)
+            if (_Upcoming.any(upcoming))
+              _Upcoming(
+                  upcoming: upcoming,
+                  name: name,
+                  canWrite: app.canWrite,
+                  onEdit: (s) => _join(app, schedule: s)),
+            if (rows.isNotEmpty)
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
-                  child: Semantics(
-                    header: true,
-                    child: Text(l.meetingsRecent,
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.secondary)),
-                  ),
-                ),
-                for (final m in read.meetings)
-                  _MeetingRow(
-                      key: ValueKey(m.meetingId), meeting: m, meetings: meetings, name: name, canWrite: app.canWrite),
+                _Heading(l.meetingsRecent),
+                for (final row in rows)
+                  if (row.meeting case final m?)
+                    _MeetingRow(
+                        key: ValueKey(m.meetingId), meeting: m, meetings: meetings, name: name, canWrite: app.canWrite)
+                  else if (row.unsent case final u?)
+                    _UnsentRow(key: ValueKey(u.id), run: u),
               ]),
           ]),
         );
       },
     );
+  }
+}
+
+/// As many as the server lists; a meeting still going on shows whatever came after it.
+const _recentMax = 5;
+
+/// The recent meetings and the scheduled joins that were not sent, newest first.
+List<({AgentMeeting? meeting, UnsentMeeting? unsent})> _recent(AgentMeetings? read) {
+  if (read == null) return const [];
+  if (read.unsent.isEmpty) return [for (final m in read.meetings) (meeting: m, unsent: null)];
+  final rows = [
+    for (final m in read.meetings) (m.createdAt, (meeting: m as AgentMeeting?, unsent: null as UnsentMeeting?)),
+    for (final u in read.unsent) (u.startsAt, (meeting: null as AgentMeeting?, unsent: u as UnsentMeeting?)),
+  ]..sort((a, b) => b.$1.compareTo(a.$1));
+  var past = 0;
+  return [
+    for (final (_, r) in rows)
+      if (!(r.meeting?.status.over ?? true) || past++ < _recentMax) r,
+  ];
+}
+
+class _Heading extends StatelessWidget {
+  const _Heading(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
+        child: Semantics(
+          header: true,
+          child: Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.pal.secondary)),
+        ),
+      );
+}
+
+/// The layout of a row without switches: an icon, what it is, what there is to say about it, when, and its menu.
+class _Row extends StatelessWidget {
+  const _Row({super.key, required this.icon, required this.title, required this.detail, required this.time, this.bad = false, this.onMenu});
+  final Widget icon;
+  final String title;
+  final String detail;
+  final String time;
+  final bool bad;
+  final VoidCallback? onMenu;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal;
+    void menu() {
+      Haptics.medium();
+      onMenu!();
+    }
+
+    return InkWell(
+      onTap: onMenu,
+      onLongPress: onMenu == null ? null : menu,
+      onSecondaryTap: isMacOS && onMenu != null ? menu : null,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(14, 8, onMenu == null ? 14 : 4, 8),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 20, height: 20, child: icon),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, height: 1.3)),
+              if (detail.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(detail, style: TextStyle(fontSize: 13, color: bad ? p.error : p.secondary, height: 1.35)),
+              ],
+              const SizedBox(height: 2),
+              Text(time, style: mono(context, size: 12)),
+            ]),
+          ),
+          if (onMenu != null)
+            IconButton(
+              tooltip: AppLocalizations.of(context).meetingActions,
+              onPressed: onMenu,
+              icon: Icon(AppIcons.moreVert, size: 20, color: p.secondary),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// An occurrence of a scheduled join on its way to the meeting service, or never sent and why.
+class _UnsentRow extends StatelessWidget {
+  const _UnsentRow({super.key, required this.run});
+  final UnsentMeeting run;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final sending = run.state == 'sending';
+    final code = parseMeetCode(run.code ?? '');
+    final at = run.startsAt.toLocal();
+    return _Row(
+      icon: sending
+          ? const Padding(padding: EdgeInsets.all(2), child: Spinner(strokeWidth: 2))
+          : Icon(AppIcons.errorOutline, size: 18, color: context.pal.error),
+      title: [l.meetingUnnamed, ?run.code].join(' '),
+      detail: unsentText(l, run),
+      bad: !sending,
+      time: (at.year == DateTime.now().year ? DateFormat.MMMd() : DateFormat.yMMMd()).add_jm().format(at),
+      onMenu: code == null
+          ? null
+          : () async {
+              final open = await showActionMenu<bool>(context,
+                  cancel: l.cancel, actions: [MenuAction(true, AppIcons.openInNew, l.meetingOpenInMeet)]);
+              if (open == true) unawaited(launchUrl(meetUrl(code), mode: LaunchMode.externalApplication));
+            },
+    );
+  }
+}
+
+enum _Change { edit, skip, delete }
+
+/// What the notetaker is to join, by next start; nothing when there is nothing.
+class _Upcoming extends StatelessWidget {
+  const _Upcoming({required this.upcoming, required this.name, required this.canWrite, required this.onEdit});
+  final UpcomingMeetingsController upcoming;
+
+  /// The agent's.
+  final String name;
+  final bool canWrite;
+  final void Function(MeetingSchedule) onEdit;
+
+  static bool any(UpcomingMeetingsController c) {
+    final r = c.read;
+    return c.failure != null || (r != null && (r.schedules.isNotEmpty || r.invited.isNotEmpty || r.invitedUnread));
+  }
+
+  Future<void> _menu(BuildContext context, MeetingSchedule s) async {
+    final l = AppLocalizations.of(context);
+    final pick = await showActionMenu<_Change>(context, cancel: l.cancel, actions: [
+      MenuAction(_Change.edit, AppIcons.driveFileRenameOutline, l.meetingScheduleEdit),
+      if (s.when.repeat != MeetingRepeat.none)
+        MenuAction(_Change.skip, AppIcons.skipNext, l.meetingScheduleSkip(DateFormat.MMMd().format(s.nextAt.toLocal()))),
+      MenuAction(_Change.delete, AppIcons.deleteOutline, l.meetingScheduleDelete),
+    ]);
+    if (pick == null || !context.mounted) return;
+    switch (pick) {
+      case _Change.edit:
+        onEdit(s);
+      case _Change.skip:
+        unawaited(upcoming.skip(s));
+      case _Change.delete:
+        final sure = await confirmDialog(context,
+            title: l.meetingScheduleDeleteTitle,
+            body: s.when.repeat == MeetingRepeat.none
+                ? l.meetingScheduleDeleteOnce(name, s.join.code)
+                : l.meetingScheduleDeleteAll(name, s.join.code),
+            cancel: l.cancel,
+            confirm: l.meetingScheduleDelete,
+            destructive: true);
+        if (sure != true) return;
+        Haptics.medium();
+        await upcoming.delete(s);
+    }
+  }
+
+  static String _time(DateTime at) {
+    final t = at.toLocal();
+    return (t.year == DateTime.now().year ? DateFormat.MMMEd() : DateFormat.yMMMEd()).add_jm().format(t);
+  }
+
+  Widget _scheduled(BuildContext context, AppLocalizations l, MeetingSchedule s) {
+    final w = s.when;
+    final here = s.nextAt.toLocal();
+    // "Every week on Tuesday" is said of the schedule's own clock, so one that reads otherwise than this device's is named.
+    final same = MeetingWhen.dateOf(here) == w.date && MeetingWhen.timeOf(here.hour, here.minute) == w.time;
+    return _Row(
+      key: ValueKey(s.id),
+      icon: Icon(AppIcons.accessTime, size: 18, color: context.pal.tertiary),
+      title: '${l.meetingUnnamed} ${s.join.code}',
+      detail: [
+        if (w.repeat != MeetingRepeat.none) repeatText(l, w),
+        if (!same) l.meetingZoned(DateFormat.jm().format(w.shown), zoneText(w.timezone)),
+        if (s.scheduledBy case final by?) l.meetingScheduledBy(by),
+      ].join(' · '),
+      time: _time(s.nextAt),
+      onMenu: canWrite && s.canEdit ? () => _menu(context, s) : null,
+    );
+  }
+
+  Widget _invited(BuildContext context, AppLocalizations l, InvitedMeeting m) => _Row(
+        key: ValueKey(m.id),
+        icon: Icon(AppIcons.event, size: 18, color: context.pal.tertiary),
+        title: m.title ?? l.meetingUnnamed,
+        detail: [
+          l.meetingFromInvite,
+          if (m.repeats) l.meetingRepeats,
+          if (m.invitedBy case final by?) l.meetingInvitedBy(by),
+        ].join(' · '),
+        time: _time(m.startsAt),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final p = context.pal;
+    final read = upcoming.read ?? const UpcomingMeetings();
+    final rows = [
+      for (final s in read.schedules) (s.nextAt, _scheduled(context, l, s)),
+      for (final m in read.invited) (m.startsAt, _invited(context, l, m)),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    Widget note(String text, Color color) => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+        child: Text(text, style: TextStyle(fontSize: 13, color: color, height: 1.35)));
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _Heading(l.meetingsUpcoming),
+      for (final (_, row) in rows) row,
+      if (read.invitedUnread) note(l.meetingInvitesOffline(name), p.secondary),
+      if (upcoming.failure case final failure?)
+        Semantics(
+          liveRegion: true,
+          child: note(failure == UpcomingFailure.started ? l.meetingScheduleStarted : l.meetingScheduleFailed, p.error),
+        ),
+    ]);
   }
 }
 

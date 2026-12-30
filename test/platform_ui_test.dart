@@ -73,6 +73,32 @@ void main() {
     });
   }
 
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android, TargetPlatform.macOS]) {
+    final wheels = platform == TargetPlatform.iOS;
+    on('${platform.name}: a day and a time are picked with ${wheels ? 'wheels' : 'the Material dialogs'}', platform, (tester) async {
+      DateTime? day;
+      TimeOfDay? time;
+      await tester.pumpWidget(app((c) => Column(mainAxisSize: MainAxisSize.min, children: [
+            TextButton(
+                onPressed: () async => day =
+                    await pickDate(c, initial: DateTime(2027, 1, 5), first: DateTime(2027, 1, 20), done: 'Take it'),
+                child: const Text('day')),
+            TextButton(
+                onPressed: () async =>
+                    time = await pickTime(c, initial: const TimeOfDay(hour: 10, minute: 30), done: 'Take it'),
+                child: const Text('time')),
+          ])));
+      for (final what in ['day', 'time']) {
+        await tester.tap(find.text(what));
+        await tester.pumpAndSettle();
+        expect(find.byType(CupertinoDatePicker), wheels ? findsOneWidget : findsNothing);
+        await tester.tap(find.text(wheels ? 'Take it' : 'OK'));
+        await tester.pumpAndSettle();
+      }
+      expect((day, time), (DateTime(2027, 1, 5), const TimeOfDay(hour: 10, minute: 30)));
+    });
+  }
+
   // The transcript itself is tested in meeting_notes_test.dart.
   for (final (platform, beside) in [
     (TargetPlatform.iOS, false),

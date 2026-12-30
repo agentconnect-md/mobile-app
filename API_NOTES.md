@@ -627,6 +627,18 @@ no new server route.
   `MEETING_ALREADY_JOINED`, `MEETING_BUSY`, `MEETING_NO_ACCOUNT`, `AGENT_PAUSED`, `NO_DAEMON`, `DAEMON_FEATURE_MISSING`,
   `FEATURE_NOT_INCLUDED`, `MEETING_TRANSCRIBE_ONLY_UNAVAILABLE`, `MEETING_SCREENS_UNAVAILABLE`, `ORG_SUSPENDED`. A 5xx
   may still have sent the notetaker.
+- The same list has `unsent: [{id, code, startsAt, state: 'sending'|'refused'|'missed', reason?}]`: the caller's own
+  scheduled joins that the meeting service doesn't have; `reason` is a refusal's `code`, `OUT_OF_CREDITS` or
+  `AGENT_NOT_ACCESSIBLE`. `lostAt` on a failed meeting is when the notetaker lost a call it could not come back to.
+- `GET /orgs/{org}/agents/{id}/meeting-schedules` (agentconnect #5335, #5338) → `{schedules: [{id, code, record, joinMode,
+  hosted?, timezone, date, time, repeat: 'none'|'daily'|'weekdays'|'weekly'|'biweekly', nextAt, scheduledBy?, canEdit?}],
+  invited: [{id, startsAt, repeats, title?, invitedBy?}], invitedUnread?}`. `date` and `time` are the next occurrence by
+  the clock of `timezone`, `nextAt` its instant. 404 at an older server.
+- `POST …/meeting-schedules` takes the body of a join plus `{timezone, date, time, repeat}`; `PUT …/{scheduleId}` the same
+  plus `nextAt`, the next occurrence as it was read, and replaces the schedule as a whole; `POST …/{scheduleId}/skip`
+  `{nextAt}`; `DELETE …/{scheduleId}`. Refusals: 400 `MEETING_TIME_PAST`, 409 `MEETING_SCHEDULES_FULL` (50 an agent), 409
+  `MEETING_OCCURRENCE_PASSED` when `nextAt` isn't the next one any more, and those of a join for the link, the
+  integration and the plan.
 - `GET /orgs/{org}/sessions/{id}/meeting` → `{meeting: {state, …} | null}`, for a join the list doesn't have yet.
 - `POST /orgs/{org}/sessions/{id}/meetings/{meetingId}/leave` makes the notetaker leave; 409 once it is over.
 - `POST …/audio` and `POST …/screen` `{on}` → `{on}`, how the switch then stands: unchanged when the call could not be

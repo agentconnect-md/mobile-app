@@ -97,6 +97,7 @@ class MainActivity : FlutterFragmentActivity() {
                     call.arguments<String>()?.let { openInBrowser(Uri.parse(it)) }
                     result.success(null)
                 }
+                "timeZone" -> result.success(java.util.TimeZone.getDefault().id)
                 "debugTab" -> result.success(intent?.getStringExtra("acDebugTab"))
                 "debugOpen" -> result.success(intent?.getStringExtra("acDebugOpen"))
                 "initialOpen" -> {
