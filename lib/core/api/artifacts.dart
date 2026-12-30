@@ -401,6 +401,16 @@ class Artifact {
   final bool sharedAny;
   final bool sharedPublic;
 
+  /// The meeting whose notes this is (`notesSource`, kind `meeting`); null for anything else and from an older CP.
+  /// Meeting notes are read-only here.
+  String? get meetingId {
+    final source = asMap(json?['notesSource']);
+    return source['kind'] == 'meeting' ? asStr(source['meetingId']) : null;
+  }
+
+  /// The origin session still exists and the caller can view it.
+  bool get originSessionVisible => originSessionId != null && json?['originSessionVisible'] == true;
+
   /// How the newest revision opens: the CP's kind for a page row, else derived from the entry.
   ArtifactKind? get kind => listedKind ?? newest?.kind;
 
@@ -633,11 +643,15 @@ class RuntimeConfig {
     this.artifactsContentDomain,
     this.artifactsMobileHost,
     this.computerAppVideo = false,
+    this.meetingsEnabled = false,
   });
   final FileTransferConfig? fileTransfer;
 
   /// The deployment lets the app play a Computer's video (`computerViewer.appVideo`); false or absent keeps screenshots.
   final bool computerAppVideo;
+
+  /// Whether the deployment runs the meeting notetaker (`meetingService.enabled`); absent on older servers.
+  final bool meetingsEnabled;
 
   /// Whether the deployment offers artifacts (a transfer bucket and a content domain); absent on older servers.
   final bool artifactsEnabled;
@@ -655,6 +669,7 @@ class RuntimeConfig {
       artifactsContentDomain: asStr(a['contentDomain']),
       artifactsMobileHost: ArtifactMobileHost.fromJson(a['mobileHost']),
       computerAppVideo: asMap(m['computerViewer'])['appVideo'] == true,
+      meetingsEnabled: asMap(m['meetingService'])['enabled'] == true,
     );
   }
 }

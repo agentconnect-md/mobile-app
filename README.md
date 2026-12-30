@@ -323,6 +323,18 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   everyone in the organization; existing links stay on) and Delete (confirmed), as the row's `permissions` allow
   and only with write access. A view-only sign-in gets Open alone and the view-only notice. An audience copied
   from a channel or an editors session can't change, and the menu says so. Code: `lib/features/artifacts/artifacts_page.dart`.
+- **Meeting notes** (agentconnect `docs/designs/google-meeting-service.md` §8.4; shown only where `GET /runtime-config`
+  says `meetingService.enabled`, which is read together with the artifacts switch; otherwise nothing about meetings
+  shows or is asked). **Meeting notes** at the top of the Artifacts page opens the notes this account can view
+  (`GET /notes?kind=meeting`), once there are any. They are artifacts and open in the artifact viewer, which adds the
+  meeting's **Transcript**: a Notes | Transcript switch, or both beside each other in a Mac column of 860 pt or more.
+  The transcript names each speaker and the time of day, marks chat messages and stretches that were not
+  transcribed, and says when it is not final yet or was deleted; someone who may not read it gets the notes alone. Its
+  file comes from the meeting service through a signed link, fetched without the app's sign-in and never logged or
+  kept; an expired link is asked for again once. Meeting notes are read-only here: no Edit, Fork, Share, Rename,
+  Delete or Restore, whatever the CP's `permissions` say; More has **Open the conversation** where the account can
+  view it. In Sessions, a conversation opened for a meeting is marked **Meeting**. Code: `lib/core/meetings/`,
+  `lib/core/api/meetings.dart`, `lib/features/meetings/`.
 - **Edit with agent / Fork** (`mobile-artifacts.md` §3, §5.1, phase 3; artifacts.md §11.7): the first entry of the
   viewer's More and of an Artifacts page row's menu, chosen by the CP's `edit` alone, and Fork whenever an older
   revision shows (the console's `artifactEditButton`). Never in the share viewer, and not with a view-only sign-in.

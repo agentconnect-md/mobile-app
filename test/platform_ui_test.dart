@@ -7,7 +7,9 @@ import 'package:agentconnect/core/auth/native.dart';
 import 'package:agentconnect/core/auth/oauth_session.dart';
 import 'package:agentconnect/core/auth/token_store.dart';
 import 'package:agentconnect/core/share_links.dart' show ConsoleLink;
+import 'package:agentconnect/core/artifacts/cache.dart' show ArtifactsAvailability;
 import 'package:agentconnect/features/desktop/desktop_nav.dart';
+import 'package:agentconnect/features/meetings/meeting_notes.dart';
 import 'package:agentconnect/features/artifacts/artifact_open.dart';
 import 'package:agentconnect/features/desktop/desktop_shell.dart';
 import 'package:agentconnect/features/desktop/session_panel.dart';
@@ -32,6 +34,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'artifact_fakes.dart';
+import 'meeting_fakes.dart';
 
 /// iOS follows the Human Interface Guidelines; Android keeps the Material look.
 void main() {
@@ -65,6 +70,28 @@ void main() {
   ]) {
     on('${platform.name}: Artifacts DOCX uses the $render preview', platform, (_) async {
       expect(artifactPreviewRender(ArtifactRender.docx), render);
+    });
+  }
+
+  // The transcript itself is tested in meeting_notes_test.dart.
+  for (final (platform, beside) in [
+    (TargetPlatform.iOS, false),
+    (TargetPlatform.android, false),
+    (TargetPlatform.macOS, true),
+  ]) {
+    on('${platform.name}: in a wide column a meeting\'s transcript is ${beside ? 'beside' : 'a switch away from'} its notes', platform,
+        (tester) async {
+      tester.view.physicalSize = const Size(1000, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      addTearDown(() => ArtifactsAvailability.debugSet('https://example.test/v1', null));
+      await tester.pumpWidget(wrapArtifactApp(
+          FakeArtifactApp(FakeMeetingApi()),
+          Scaffold(body: MeetingNotes(meetingId: meetingId, notes: const Text('notes'), fetch: FakeSignedFetch.transcript()))));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Dana').hitTestable(), beside ? findsOneWidget : findsNothing);
+      expect(find.text('Notes'), beside ? findsNothing : findsOneWidget);
     });
   }
 

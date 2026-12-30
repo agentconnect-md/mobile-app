@@ -130,6 +130,7 @@ abstract final class AppIcons {
 
   // Selected tab: the filled glyph on iOS; Android keeps one icon and changes its color.
   // The Mac's sidebar uses them for the selected destination as well.
+  static IconData get videocamOutlined => _sf ? CupertinoIcons.videocam : Icons.videocam_outlined;
   static IconData get homeSelected => _sf ? CupertinoIcons.house_fill : Icons.home_outlined;
   static IconData get forumSelected => _sf ? CupertinoIcons.bubble_left_bubble_right_fill : Icons.forum_outlined;
   static IconData get dnsSelected => _sf ? CupertinoIcons.square_stack_3d_up_fill : Icons.dns_outlined;

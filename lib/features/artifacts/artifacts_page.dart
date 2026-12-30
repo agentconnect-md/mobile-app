@@ -15,6 +15,7 @@ import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../desktop/desktop_nav.dart';
 import '../files/file_kind.dart';
+import '../meetings/meeting_notes_page.dart';
 import '../nav.dart';
 import 'artifact_card.dart';
 import 'artifact_edit.dart';
@@ -244,6 +245,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: AppCard(leftBar: context.pal.error, child: Text(l.readOnlyGrant)),
               ),
+            MeetingNotesLink(refresh: _generation),
             _filtersBar(context, l),
             ..._body(context, l),
           ],

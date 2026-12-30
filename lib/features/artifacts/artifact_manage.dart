@@ -11,7 +11,9 @@ import '../../ui/icons.dart';
 import '../../ui/platform.dart';
 
 /// What an artifact may offer the open account: the CP's `permissions` on it, and write access for any change.
+/// A meeting's notes offer none of it.
 ({bool share, bool rename, bool audience, bool audienceFixed, bool delete}) artifactRowActions(AppState app, Artifact a) {
+  if (a.meetingId != null) return (share: false, rename: false, audience: false, audienceFixed: false, delete: false);
   final r = ArtifactRights.of(a, userId: app.current?.userId);
   final w = app.canWrite;
   final fixed = a.visibility == 'external' || a.visibility == 'editors';

@@ -448,7 +448,11 @@ class SessionRow {
     this.continuationAttachments = AttachPolicy.none,
     this.unread = false,
     this.pullRequestLinked,
+    this.meeting = false,
   });
+
+  /// A conversation opened for a Google Meeting (`meeting`); absent on older servers.
+  final bool meeting;
 
   /// The server links a GitHub pull request to this session (a review run, or one it opened); null from a server
   /// that predates the hint. A pull request found only through the session's branch is not counted.
@@ -559,6 +563,7 @@ class SessionRow {
       continuationAttachments: AttachPolicy.fromWire(m['continuationAttachments']),
       unread: m['unread'] == true,
       pullRequestLinked: m['pullRequestLinked'] is bool ? m['pullRequestLinked'] as bool : null,
+      meeting: m['meeting'] == true,
     );
   }
 }

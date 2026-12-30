@@ -103,6 +103,17 @@ class SessionTile extends StatelessWidget {
               ]),
               if (preview && s.coordinator)
                 Text(l.sessionCoordinator, style: TextStyle(fontSize: 12, color: p.brandText)),
+              if (preview && s.meeting)
+                Row(children: [
+                  Icon(AppIcons.videocamOutlined, size: 13, color: p.tertiary),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(l.sessionMeeting,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: p.secondary)),
+                  ),
+                ]),
               if (previewText != null) ...[
                 const SizedBox(height: 3),
                 Text(previewText,
