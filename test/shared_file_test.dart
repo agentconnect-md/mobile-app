@@ -15,6 +15,7 @@ import 'package:agentconnect/features/sessions/transcript.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'artifact_fakes.dart';
@@ -41,6 +42,15 @@ class _Api extends FakeArtifactApi {
     if (path.contains('/shared-files/') && snapshot) return {'name': 'x', 'bytes': 1, 'url': 'https://store.test/x'};
     if (path.contains('/shared-images/') && original != null) return original;
     throw ApiException(404);
+  }
+
+  /// Another agent's session in a live chat, found a while after it is asked for.
+  @override
+  Future<Conversation?> conversationByKey(String org, String key) async {
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    return const Conversation(key: 'c', platform: 'webchat', sessions: [
+      SessionRow(sessionId: 's', agentId: 'ag', agentName: 'Agent', platform: 'webchat'),
+    ]);
   }
 
   @override
@@ -330,6 +340,35 @@ void main() {
       expect(find.byType(FileViewScreen), findsOneWidget);
       expect(find.textContaining('Mon,3', findRichText: true), findsWidgets);
       await tester.pumpWidget(const SizedBox());
+    });
+
+    phones('a live file whose session is still looked up is saved', (tester) async {
+      const channel = MethodChannel('dev.fluttercommunity.plus/share');
+      final shared = <Map<Object?, Object?>>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+        shared.add(call.arguments as Map<Object?, Object?>);
+        return 'done';
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(wrapArtifactApp(
+          app,
+          Scaffold(
+            body: ListView(children: [
+              SharedFileCard(file: sharedFileMarker(text)!.file, agentId: 'ag', conversationId: 'c'),
+            ]),
+          )));
+      final button = tester.getRect(find.byType(IconButton));
+      await tester.runAsync(() async {
+        await tester.tap(find.byType(IconButton));
+        for (var i = 0; i < 15; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          await tester.pump();
+        }
+      });
+      expect(find.text('Could not download this file.'), findsNothing);
+      expect(shared, hasLength(1));
+      expect(shared.single['originX'], greaterThanOrEqualTo(button.left));
+      expect(find.byType(IconButton), findsOneWidget);
     });
 
     phones('a refused download says why', (tester) async {
