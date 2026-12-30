@@ -12,6 +12,7 @@ import '../../core/auth/app_state.dart';
 import '../../core/console_links.dart';
 import '../../core/last_read_store.dart';
 import '../../core/read_state.dart';
+import '../../core/session_titles.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/errors.dart';
 import '../../ui/format.dart';
@@ -35,6 +36,7 @@ import '../pull_request/instructions.dart';
 import '../pull_request/pull_request_probe.dart';
 import 'session_details.dart';
 import 'session_header_bar.dart';
+import 'session_rename.dart';
 import 'share_sheet.dart';
 import '../nav.dart';
 import 'participants_sheet.dart';
@@ -104,6 +106,58 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   /// A multi-agent webchat conversation's primary agent, once a session detail names it.
   String? _primaryAgent;
+
+  /// What Rename changes here, once the server says this caller may; null hides it.
+  RenameTarget? _rename;
+  bool _renameAsked = false;
+  SessionTitles? _titles;
+
+  /// [SessionTitles.tick] when this page opened: its rows were read before any later rename.
+  int _titlesAsOf = 0;
+
+  void _renamed() {
+    if (!mounted) return;
+    final last = _titles?.last;
+    setState(() {
+      if (last != null && last.sessionId == _rename?.sessionId) _rename = _rename!.withTitle(last.title);
+    });
+    _publish();
+  }
+
+  /// The conversation under the title it has now.
+  Conversation get _titled => _titles?.apply(widget.conversation, _titlesAsOf) ?? widget.conversation;
+
+  /// A conversation of several sessions has one title when the server gives it (a webchat primary's, or a person's
+  /// rename), whichever agent is in focus; otherwise the focused session's own. Null: none yet.
+  String? get _title {
+    String? text(String? t) => t == null || t.trim().isEmpty ? null : t.trim();
+    final conv = _titled;
+    final target = _rename;
+    final own = conv.sessions.where((x) => x.sessionId == _session.sessionId).firstOrNull ?? _session;
+    return text(conv.serverTitle) ??
+        // Opened from one session of several (a link, a notification): the title a rename changes.
+        (conv.sessions.length == 1 && (target?.several ?? false) ? text(target!.title) : null) ??
+        text(own.title) ??
+        conv.title;
+  }
+
+  Future<void> _loadRename(SessionInfo info) async {
+    if (_renameAsked) return;
+    _renameAsked = true;
+    final app = AppScope.read(context);
+    try {
+      final target = await findRenameTarget(app.client, app.current!.orgId,
+          sessionId: _session.sessionId, info: info, memberCount: widget.conversation.memberCount);
+      if (!mounted || target == null) return;
+      setState(() => _rename = target);
+      _publish();
+    } catch (_) {
+      // Not known now: not offered. The next detail read asks again.
+      _renameAsked = false;
+    }
+  }
+
+  Future<void> _renameSession() => renameSession(context, _rename!, shown: _title);
 
   /// The person picked an agent (or a link named one): the primary no longer takes the focus when it becomes known.
   late bool _picked = widget.focusSessionId != null;
@@ -410,6 +464,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final app = AppScope.read(context);
     WidgetsBinding.instance.addObserver(this);
     _reads = app.reads;
+    _titles = app.orgData?.titles?..addListener(_renamed);
+    _titlesAsOf = _titles?.tick ?? 0;
     _showRead();
     _sub = app.live?.events.listen((e) {
       final ids = widget.conversation.sessions.map((s) => s.sessionId);
@@ -441,6 +497,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       if (mounted && id == _session.sessionId) {
         setState(() => _info = info);
         _publish();
+        unawaited(_loadRename(info));
         // A multi-agent conversation opens on its primary: its transcript is the most complete (design §5.6).
         final primary = info.primaryAgentId;
         if (primary != null && _primaryAgent == null) {
@@ -479,7 +536,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           agentName: s.agentName,
           sessionId: s.sessionId,
           agent: AppScope.read(context).orgData?.agent(s.agentId),
-          title: s.title,
+          title: _title,
         ),
         tasks: _tasks,
         threads: _threadList,
@@ -577,6 +634,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _titles?.removeListener(_renamed);
     _pr?.removeListener(_prChanged);
     _pr?.dispose();
     _chatHandle.dispose();
@@ -698,14 +756,17 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       );
 
   /// The header's less-used actions, behind its "more" button.
-  Future<void> _more({required String? url}) async {
+  Future<void> _more({required String? url, required bool canRename}) async {
     final l = AppLocalizations.of(context);
     final pick = await showActionMenu<String>(context, cancel: l.cancel, actions: [
+      if (canRename) MenuAction('rename', AppIcons.driveFileRenameOutline, l.sessionRename),
       MenuAction('details', AppIcons.infoOutline, l.details),
       if (url != null) MenuAction('open', AppIcons.openInNew, l.openIn(sourceName(l, widget.conversation.source))),
     ]);
     if (!mounted) return;
     switch (pick) {
+      case 'rename':
+        await _renameSession();
       case 'details':
         _details();
       case 'open':
@@ -733,14 +794,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final conv = widget.conversation;
     final s = _session;
     final agent = app.orgData?.agent(s.agentId);
-    // A multi-agent conversation has one title, the server's (its primary participant's), whichever agent is in
-    // focus; otherwise the focused session's own.
-    final own = conv.serverTitle?.trim();
-    final title = own != null && own.isNotEmpty
-        ? own
-        : s.title?.trim().isNotEmpty == true
-            ? s.title!.trim()
-            : (conv.title ?? l.untitled);
+    final title = _title ?? l.untitled;
+    // A sign-in without write access can't save one.
+    final canRename = _rename != null && app.canWrite;
     final url = s.threadUrl ?? conv.threadUrl;
     final state = s.state;
     final stateText = switch (state) {
@@ -939,6 +995,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
               onFocus: (id) => _focus(id),
               approvals: _pendingHere(approvals),
               controller: approvals,
+              onRename: canRename ? _renameSession : null,
               onDetails: _details,
               onShare: canShare ? () => _share(title) : null,
               trailing: _panel == null ? null : panelButton(_panel!),
@@ -1016,13 +1073,13 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           // Share has a button of its own, as in the console.
           if (canShare)
             IconButton(tooltip: l.shareSession, onPressed: () => _share(title), icon: Icon(AppIcons.iosShare)),
-          // Details and "Open in …" share one button; Details alone gets its own.
-          if (url == null)
+          // Rename, Details and "Open in …" share one button; Details alone gets its own.
+          if (url == null && !canRename)
             IconButton(tooltip: l.details, onPressed: _details, icon: Icon(AppIcons.infoOutline))
           else
             IconButton(
               tooltip: l.moreActions,
-              onPressed: () => _more(url: url),
+              onPressed: () => _more(url: url, canRename: canRename),
               icon: Icon(AppIcons.moreVert),
             ),
           const SizedBox(width: 4),

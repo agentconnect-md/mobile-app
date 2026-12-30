@@ -258,6 +258,22 @@ From `packages/control-plane/src/http/routes/crons.ts` and the console's `lib/ap
   name}]}]`); the channel id is shown when that fails.
 - Created / modified by are user ids. The app says "You" for its own; it has no member list to name anyone else.
 
+## Renaming a session (agentconnect #4886; read from the server source, not yet run live)
+- `PUT /orgs/{org}/sessions/{id}/title` `{ title }` → 200 `{ id, title|null, manual }`. The title is trimmed, at most
+  200 characters (JavaScript string length; 400 over it). An empty one clears the rename, and `title` is then the
+  automatic one. 403 "not allowed to rename this session", 404 when the session is gone or not visible.
+- `canRename` on `GET /sessions/{id}`: the caller may send in the session. Absent on older servers, which have no
+  route; the app then offers nothing. It is the member's right, not the token's: a sign-in without `mcp:write` still
+  reads `true`, and its `PUT` gets the org guard's 403 "this token is limited to read-only access".
+- The route is not `interactiveOnly`, so the app's OAuth token is accepted with `mcp:write`.
+- Every read shows the rename in `title`; none says whether a title is a rename. No live event is sent for one.
+- A conversation of several sessions is named by its representative: the webchat primary's session, else the member
+  that started first. Only `GET /sessions?conversationKey=` says which (`representativeSessionId`). The grouped list
+  sends `conversations[].title` for a webchat with a primary, and elsewhere only while that session is renamed.
+- The key is a webchat's conversation id, else base64url of platform, tenant, channel and thread joined by NUL
+  (`conversation-key.ts`). The session detail has all four; list rows leave out `tenantScope`.
+- The chat thread on its platform, the agent and its task titles keep the automatic title.
+
 ## Session kinds, My chats and read state (agentconnect #4449, #4451, #4780 and #4781)
 - `GET /orgs/{org}/sessions` and `/sessions/facets` take the same repeated keys, for example
   `kind=conversation&kind=task`. The server applies them to rows, totals and facets. Sessions starts with
