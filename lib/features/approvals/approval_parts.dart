@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -14,8 +15,46 @@ String approvalCommandText(String command) {
   return command;
 }
 
+/// The server sends this much of a request and drops the rest without a mark.
+const approvalCommandLimit = 240;
+
+/// What to show for [command], and whether its end is still missing. A request cut at [approvalCommandLimit] is
+/// completed from [steps], the titles of the steps the conversation is running, when exactly one starts with it.
+({String text, bool cut}) wholeApprovalCommand(String command, [Iterable<String> steps = const []]) {
+  final once = approvalCommandText(command);
+  // A longer one comes from a server that keeps more.
+  if (command.length != approvalCommandLimit) return (text: once, cut: false);
+  // "x: x" cut in its second half still holds all of x, unless the runtime shortened x itself.
+  for (var i = command.indexOf(': '); i > 0; i = command.indexOf(': ', i + 1)) {
+    final head = command.substring(0, i), again = command.substring(i + 2);
+    if (again.isNotEmpty && head.startsWith(again) && !head.endsWith('…') && !head.endsWith('...')) {
+      return (text: head, cut: false);
+    }
+  }
+  String flat(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final start = flat(command);
+  final whole = {
+    for (final s in steps)
+      if (flat(s).startsWith(start)) s.trim(),
+  };
+  final shortened = whole.length == 1 && (whole.first.endsWith('…') || whole.first.endsWith('...'));
+  return whole.length == 1 && !shortened ? (text: whole.first, cut: false) : (text: once, cut: true);
+}
+
+/// The titles of the steps a conversation is running, for the approval cards in it (see [wholeApprovalCommand]).
+class RunningSteps extends InheritedWidget {
+  const RunningSteps({super.key, required this.titles, required super.child});
+  final List<String> titles;
+
+  static List<String> of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<RunningSteps>()?.titles ?? const [];
+
+  @override
+  bool updateShouldNotify(RunningSteps old) => !listEquals(old.titles, titles);
+}
+
 /// The command of an approval request: its first [lines] lines, and all of it on request, so nobody has to approve
-/// what they can't read.
+/// what they can't read. One the server cut short says so.
 class ApprovalCommand extends StatefulWidget {
   const ApprovalCommand(this.command, {super.key, this.lines = 6});
   final String command;
@@ -38,7 +77,7 @@ class _ApprovalCommandState extends State<ApprovalCommand> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
-    final text = approvalCommandText(widget.command);
+    final (:text, :cut) = wholeApprovalCommand(widget.command, RunningSteps.of(context));
     final style = mono(context, size: 13, color: p.ink);
     return LayoutBuilder(builder: (context, box) {
       final measure = TextPainter(
@@ -63,7 +102,16 @@ class _ApprovalCommandState extends State<ApprovalCommand> {
           TextButton(
             style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10)),
             onPressed: () => setState(() => _all = !_all),
-            child: Text(_all ? l.showLessCommand : l.showWholeCommand),
+            child: Text(_all
+                ? l.showLessCommand
+                : cut
+                    ? l.showMoreCommand
+                    : l.showWholeCommand),
+          ),
+        if (cut)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(l.commandCut, style: TextStyle(fontSize: 13, color: p.paused)),
           ),
       ]);
     });
