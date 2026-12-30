@@ -1349,7 +1349,8 @@ class ChatController extends ChangeNotifier {
     _turnSocket = 0;
     _resumeGen = 0;
     _resuming = _attaching = _lenient = false;
-    _asked.clear();
+    // Another agent's turn that goes on in its own lane is still asked about.
+    _asked.removeWhere((agent, turn) => !multi || (_lanes['$turn $agent']?.done ?? true));
     _askTries = 0;
   }
 

@@ -395,6 +395,39 @@ void main() {
       c.dispose();
     });
 
+    testWidgets('another turn that can only be waited for is still asked about once the first is done', (tester) async {
+      final sent = <Map<String, dynamic>>[];
+      final c = _chat(sent)
+        ..attachOnReady = true
+        ..debugFrame(_ready([_a, _b]));
+      String attached(String agent, {String? turnId, int? generation, String? reason}) => jsonEncode({
+            'type': 'attached',
+            'ack': {
+              'accepted': reason == null,
+              'agentId': agent,
+              'turnId': ?turnId,
+              'generation': ?generation,
+              'reason': ?reason,
+            }
+          });
+      Iterable<Object?> asked() => sent.where((m) => m['type'] == 'attach').map((m) => m['agentId']);
+      expect(asked(), [_a, _b]);
+      c
+        ..debugFrame(attached(_a, turnId: 'ta', generation: 1))
+        ..debugFrame(attached(_b, turnId: 'tb', reason: 'stream_gap'))
+        ..debugFrame(resumed('ta', _a))
+        ..debugFrame(_done('ta', _a));
+      expect(c.lanes.where((l) => !l.done).map((l) => l.agentId), [_b]);
+      await tester.pump(const Duration(seconds: 6));
+      expect(asked(), [_a, _b, _b]);
+      c.debugFrame(attached(_b, reason: 'stream_not_found'));
+      expect(c.lanes.where((l) => !l.done), isEmpty);
+      expect((c.busy, c.streaming, c.note), (false, false, null));
+      await tester.pump(const Duration(seconds: 30));
+      expect(asked(), hasLength(3));
+      c.dispose();
+    });
+
     test('a turn no agent answered is sent again; a busy copy is resumed and, with no stream, was refused', () {
       final sent = <Map<String, dynamic>>[];
       final c = _chat(sent)..debugFrame(_ready([_a, _b]));
