@@ -76,9 +76,8 @@ Future<void> pickArtifactUploads(BuildContext context, ArtifactUploads uploads) 
       temporary: copies.any(x.path.startsWith),
     ));
   }
-  if (!context.mounted) return;
   final sent = [for (final f in picked) if (uploads.refusal(f) == null) f.bytes].fold(0, (a, b) => a + b);
-  if (!await _askCellular(context, sent)) return;
+  if (!context.mounted || !await _askCellular(context, sent)) return picked.forEach(ArtifactUploads.discard);
   uploads.add(picked);
 }
 

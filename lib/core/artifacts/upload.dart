@@ -135,6 +135,8 @@ class ArtifactUploads extends ChangeNotifier with WidgetsBindingObserver {
       : null;
 
   void add(Iterable<PickedUpload> files) {
+    // Signed out while the picker was open.
+    if (_disposed) return files.forEach(discard);
     // Finished files clear when the next ones are chosen; failures stay until dismissed.
     items.removeWhere((i) => i.stage == UploadStage.done);
     for (final f in files) {
@@ -144,7 +146,7 @@ class ArtifactUploads extends ChangeNotifier with WidgetsBindingObserver {
         item
           ..stage = UploadStage.failed
           ..failure = failure;
-        _discard(f);
+        discard(f);
       }
       items.add(item);
     }
@@ -175,7 +177,7 @@ class ArtifactUploads extends ChangeNotifier with WidgetsBindingObserver {
     if (identical(_running, item)) {
       if (item._cancel?.isCompleted == false) item._cancel!.complete();
     } else {
-      _discard(item.file);
+      discard(item.file);
     }
     notifyListeners();
   }
@@ -203,10 +205,10 @@ class ArtifactUploads extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final artifact = await _send(item);
       item.stage = UploadStage.done;
-      _discard(item.file);
+      discard(item.file);
       if (artifact != null) ArtifactCache.changed(artifact.id, artifact, revisionChanged: true);
     } on UploadCancelled {
-      _discard(item.file);
+      discard(item.file);
     } catch (e) {
       final failure = uploadFailureOf(e);
       if (failure.problem == UploadProblem.network && (_leftDuring || _away)) {
@@ -219,7 +221,7 @@ class ArtifactUploads extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
     // Dismissed, or signed out, just as it failed: nobody can try it again.
-    if (!items.contains(item)) _discard(item.file);
+    if (!items.contains(item)) discard(item.file);
     _running = null;
     notifyListeners();
     _pump();
@@ -318,7 +320,8 @@ class ArtifactUploads extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  static void _discard(PickedUpload f) {
+  /// Deletes the copy a picker made of [f]; never a file of the person's own.
+  static void discard(PickedUpload f) {
     if (f.temporary) unawaited(File(f.path).delete().then<void>((_) {}, onError: (_) {}));
   }
 
@@ -335,7 +338,7 @@ class ArtifactUploads extends ChangeNotifier with WidgetsBindingObserver {
       if (identical(i, _running)) {
         if (i._cancel?.isCompleted == false) i._cancel!.complete();
       } else {
-        _discard(i.file);
+        discard(i.file);
       }
     }
     items.clear();

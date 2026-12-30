@@ -22,6 +22,7 @@ import 'package:crypto/crypto.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -459,7 +460,12 @@ void main() {
     testWidgets('many bytes on a cellular network ask first', (tester) async {
       await page(tester);
       CellularAsk.onCellular = () async => true;
-      chosen = [_Picked('video.mov', 30 * 1024 * 1024)];
+      final copy = File('${Directory.systemTemp.createTempSync('upload-copy-').path}/video.mov')..writeAsBytesSync([1]);
+      addTearDown(() => copy.parent.deleteSync(recursive: true));
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (_) async => Directory.systemTemp.path);
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null));
+      chosen = [_Picked('video.mov', 30 * 1024 * 1024, copy.path)];
       await tester.tap(button);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Photo library'));
@@ -469,6 +475,8 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(find.text('video.mov'), findsNothing);
+      await settle(tester);
+      expect(copy.existsSync(), isFalse, reason: "the picker's copy");
       debugDefaultTargetPlatformOverride = null;
     });
 
@@ -516,7 +524,7 @@ void main() {
 }
 
 class _Picked extends XFile {
-  _Picked(this._name, this._size) : super('/none/$_name');
+  _Picked(this._name, this._size, [String? path]) : super(path ?? '/none/$_name');
   final String _name;
   final int _size;
   @override
