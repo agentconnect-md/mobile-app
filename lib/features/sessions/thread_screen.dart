@@ -171,13 +171,13 @@ class _ThreadScreenState extends State<ThreadScreen> {
   }
 
   /// The newest page, merged with older pages already loaded.
-  Future<void> _load({bool silent = false}) async {
+  Future<bool> _load({bool silent = false}) async {
     final app = AppScope.read(context);
     final generation = ++_loadGeneration;
     if (!silent) setState(() => _loading = true);
     try {
       final page = await app.client.threadMessages(app.current!.orgId, widget.session.sessionId, widget.rootId);
-      if (!mounted || generation != _loadGeneration) return;
+      if (!mounted || generation != _loadGeneration) return false;
       final fresh = buildTranscript(page.messages, widget.agentIds, slack: _slack);
       setState(() {
         final merged = mergeThreadPage(_items, fresh, widget.rootId, compare: _threadOrder);
@@ -199,14 +199,15 @@ class _ThreadScreenState extends State<ThreadScreen> {
         final row = _replyDetail?.sessionId == task && silent ? null : await _sessionDetail(app, task);
         if (row != null && mounted && generation == _loadGeneration) setState(() => _replyDetail = row);
       }
+      return true;
     } catch (e) {
-      if (!mounted || generation != _loadGeneration) return;
+      if (!mounted || generation != _loadGeneration) return false;
       final denied = _slack && e is ApiException && (e.status == 403 || e.status == 404);
       if (silent && _items.isNotEmpty && !denied) {
         if (_slack && e is ApiException && (e.status == 409 || e.status == 503)) {
           setState(() => _replyDetail = null);
         }
-        return;
+        return false;
       }
       setState(() {
         _loading = false;
@@ -220,6 +221,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
         }
       });
     }
+    return false;
   }
 
   /// Pages back through the thread until the linked message is loaded.
@@ -332,6 +334,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
           sessionId: taskSession ?? widget.session.sessionId,
           linkSessionId: widget.session.sessionId,
           conversationId: taskSession == null ? widget.session.webchatConversationId : null,
+          taskConversationId: taskSession == null ? null : widget.session.webchatConversationId,
           thread: _slack && taskSession != null ? null : widget.rootId,
           linkThread: widget.rootId,
           platform: widget.session.platform,
@@ -372,6 +375,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
                       onPressed: _loadingOlder ? null : _loadOlder,
                       child: Text(_loadingOlder ? l.loadingShort : _slack ? l.loadEarlier : l.loadingMore))),
           onTurnDone: () => _load(silent: true),
+          onReload: () => _load(silent: true),
           trailing: [
             if (taskSession != null)
               for (final a in approvals?.forSession(taskSession) ?? const [])

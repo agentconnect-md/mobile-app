@@ -203,7 +203,15 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   `elicitation_choice` (`null` dismisses or declines); the daemon settles the card with `elicitation_resolved`
   (answered with the chosen label, dismissed, cancelled, completed), so a refused answer leaves it open, and a card
   still open when its turn ends reads Cancelled. What is picked and typed lives only in the card's widget state.
-  A saved `elicit` row is the same card, read-only, with how it ended.
+  A saved `elicit` row is the same card. While it has no outcome and its session is running (or the app can't tell),
+  it takes an answer too: the answer goes over the conversation's connection, opened for it if needed. A task's
+  question is answered on its coordinator's conversation, then, if it stays open, on the task's own continuation,
+  where a turn started by a reply in the thread asks. The daemon ignores an answer sent to the wrong conversation
+  without a word, so after sending the app reads the transcript again: an outcome there settles the card, also when
+  the answer came from the console or another device, and a question still open after a few seconds is offered again
+  with a note that the agent hasn't taken the answer. A card that takes no answer (settled other than by an answer,
+  its session no longer running, asked in Slack or another chat app, or no write access) keeps its questions and
+  options to read, with its state in words.
 - **MCP write approval** (chats the person owns): a change an agent asks AgentConnect's own MCP tools to make
   waits for the conversation's owner. The chat lists what is pending
   (`GET /agents/{id}/webchat/{conversationId}/mcp-operations`, asked again every 3 s and when a turn ends) with

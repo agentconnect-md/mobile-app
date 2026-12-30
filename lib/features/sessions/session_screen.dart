@@ -537,6 +537,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           sessionId: s.sessionId,
           agent: AppScope.read(context).orgData?.agent(s.agentId),
           title: _title,
+          conversationId: s.webchatConversationId,
         ),
         tasks: _tasks,
         threads: _threadList,
@@ -602,7 +603,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   }
 
   void _openTask(AgentTask t, Agent? agent) =>
-      openTaskThread(context, t, agent: agent, agentId: _session.agentId, agentName: _session.agentName);
+      openTaskThread(context, t,
+          agent: agent,
+          agentId: _session.agentId,
+          agentName: _session.agentName,
+          conversationId: _session.webchatConversationId);
 
   /// Transcript entries with each task card under the message that started it;
   /// tasks whose message isn't loaded go at the end.
@@ -660,7 +665,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   Set<String> get _agentIds => widget.conversation.sessions.map((s) => s.agentId).toSet();
 
-  Future<void> _load({bool silent = false}) async {
+  Future<bool> _load({bool silent = false}) async {
     if (!silent) {
       // A full load starts over, also after a switch to another agent's session.
       setState(() {
@@ -678,7 +683,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       await (silent && pager.items.isNotEmpty ? pager.refresh() : pager.loadNewest());
       final mark = await readBefore;
       final marks = await marksBefore;
-      if (!mounted || pager != _pager) return;
+      if (!mounted || pager != _pager) return false;
       setState(() {
         if (!silent) _readMark = mark;
         if (marks != null) _readMarks = marks;
@@ -690,9 +695,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       _publish();
       if (!silent) _seekFocus();
       _openLinkedThread();
+      // A member that couldn't be read says nothing about its rows.
+      return pager is! MergedPager || pager.offline.isEmpty;
     } catch (e) {
-      if (!mounted || pager != _pager) return;
-      if (silent && _items.isNotEmpty) return;
+      if (!mounted || pager != _pager) return false;
+      if (silent && _items.isNotEmpty) return false;
       setState(() {
         _loading = false;
         if (e is ApiException && e.status == 503) {
@@ -702,6 +709,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         }
       });
     }
+    return false;
   }
 
   /// The linked message when it's on the main timeline (not in a thread).
@@ -917,6 +925,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           attachOnOpen: s.isWebchat && conv.sessions.any(_mayBeWriting),
           usage: s.usage,
           model: s.model ?? agent?.model,
+          onReload: () => _load(silent: true),
           onTurnDone: () {
             _load(silent: true);
             _loadTasks();
@@ -1047,7 +1056,12 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
               onPressed: () => openWorkspace(
                 context,
                 WorkspaceRef(
-                    agentId: s.agentId, agentName: s.agentName, sessionId: s.sessionId, agent: agent, title: title),
+                    agentId: s.agentId,
+                    agentName: s.agentName,
+                    sessionId: s.sessionId,
+                    agent: agent,
+                    title: title,
+                    conversationId: s.webchatConversationId),
                 tasks: _tasks,
                 threads: _threadList,
                 onOpenThread: (root) => _openThread(root, agent),

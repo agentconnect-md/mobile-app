@@ -1431,6 +1431,19 @@
   "elicitCompleted": "Completed",
   "elicitUnrenderable": "Couldn't be answered here",
   "elicitUnanswered": "Not answered",
+  "elicitSending": "Sending your answer…",
+  "elicitNotTaken": "The agent hasn't taken your answer, so the question is still open. It may have to be answered where it was asked. Try again, or answer it in the web console.",
+  "elicitOver": "Not answered. The agent is no longer waiting for an answer.",
+  "elicitElsewhere": "Waiting for an answer in {place}. It can only be answered there.",
+  "@elicitElsewhere": {
+    "placeholders": {
+      "place": {
+        "type": "String"
+      }
+    }
+  },
+  "elicitElsewhereUnnamed": "Waiting for an answer in the app where it was asked. It can only be answered there.",
+  "elicitNoAccess": "Waiting for an answer from someone who can write in this conversation.",
   "elicitWarnHttp": "Not encrypted (http): anything you type on that page can be read in transit.",
   "elicitWarnUserinfo": "This link goes to {host}. The text before the @ is not the destination.",
   "@elicitWarnUserinfo": {
