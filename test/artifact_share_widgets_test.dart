@@ -401,6 +401,26 @@ void main() {
       expect(find.textContaining('2 more files'), findsOneWidget);
     });
 
+    testWidgets('long names on a short screen leave the advice in reach', (tester) async {
+      final name = 'a-long-name-' * 14;
+      await view(tester,
+          ShareOpener(anonymous: _ShareReadApi(sharedFiles([for (var i = 0; i < 5; i++) '$name$i.sh'])), accounts: const []));
+      await tester.tap(find.text('Download'));
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(375, 520) * tester.view.devicePixelRatio;
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Download anyway').hitTestable(), findsOneWidget);
+      final body = find.textContaining('These files can run');
+      final end = tester.getBottomLeft(body).dy;
+      final buttons = tester.getTopLeft(find.text('Download anyway')).dy;
+      expect(end, greaterThan(buttons), reason: 'more than fits');
+      await tester.drag(find.ancestor(of: body, matching: find.byType(SingleChildScrollView)).first, const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(tester.getBottomLeft(body).dy, lessThanOrEqualTo(buttons));
+    });
+
     testWidgets('an ordinary file is saved without asking', (tester) async {
       final reader = _ShareReadApi(sharedFiles(['report.dat']));
       await view(tester, ShareOpener(anonymous: reader, accounts: const []));
