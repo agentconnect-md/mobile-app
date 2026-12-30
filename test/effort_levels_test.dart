@@ -149,6 +149,9 @@ void main() {
       final d = RunDefaults(model: 'default', agent: agent);
       expect(of(d, null, chat), ('low max', 'max'));
 
+      RunOptions.setModel(chat, d, offer, 'default'); // the one that runs
+      expect(of(d, null, chat), ('low max', 'max'));
+      expect(sent, isEmpty);
       RunOptions.setModel(chat, d, offer, 'sonnet');
       expect(of(d, null, chat), (all, 'max'));
       expect(sent, [

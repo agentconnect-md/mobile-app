@@ -158,8 +158,9 @@ class RunOptions {
       model?.efforts ??
       ((defaults.agent?.modelByDecision ?? true) ? const [] : fixedEfforts(defaults.agent?.runtime));
 
-  /// Changes the model, and the effort with it where the new one lacks the level.
+  /// Changes the model, and the effort with it where the new one lacks the level. The one that runs changes nothing.
   static void setModel(ChatController chat, RunDefaults defaults, RuntimeOffer offer, String id) {
+    if (id == RunOptions.of(chat, defaults, offer).model) return;
     final was = defaults.effortOf(chat);
     final to = offer.model(id);
     final effort = effortAfter(was, _effortsOf(defaults, to), to?.defaultEffort);
