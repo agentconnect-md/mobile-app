@@ -93,6 +93,13 @@ void main() {
       expect(mine('claude-haiku', mode: 'gone').settled(onHaiku, profiles), RunChoice.of(onHaiku));
       expect(mine(null, rt: 'codex-acp', mode: 'agent').settled(onHaiku, [claude]), RunChoice.of(onHaiku));
       expect(mine(null, rt: 'codex-acp', mode: 'agent').settled(onHaiku, profiles).runtime, 'codex-acp');
+      final notThere = RuntimeProfile.fromJson({
+        ...codexProfile,
+        'strategies': {
+          'microsandbox': {'available': false}
+        }
+      }).under('microsandbox');
+      expect(mine(null, rt: 'codex-acp', mode: 'agent').settled(onHaiku, [claude, notThere]), RunChoice.of(onHaiku));
       // Read-only model: a permission mode of the saved runtime is all that is left.
       expect(mine('claude-opus', effort: 'max', mode: 'auto').settled(onHaiku, profiles, locked: true).changesTo(onHaiku),
           {'permissionMode': 'auto'});

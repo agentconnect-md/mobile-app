@@ -227,7 +227,9 @@ class RunChoice {
     if (this == saved) return this;
     final p = profiles?.where((x) => x.runtime == runtime).firstOrNull;
     final sameRuntime = runtime == saved.runtime;
-    if (!sameRuntime && (locked || (p == null && (profiles?.isNotEmpty ?? false)))) return saved;
+    // The same rule as the picker: not reported there, or reported as not installed.
+    final cantStart = p == null ? profiles?.isNotEmpty ?? false : p.missing;
+    if (!sameRuntime && (locked || cantStart)) return saved;
     final modes = {for (final m in p?.permissionModes ?? const <RuntimeOption>[]) m.value};
     final modeFits = permissionMode == saved.permissionMode || modes.isEmpty || modes.contains(permissionMode);
     final mode = modeFits
