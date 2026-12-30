@@ -110,16 +110,19 @@ class _SharedFileCardState extends State<SharedFileCard> {
         );
       });
 
-  Future<void> _save(BuildContext button) => _run((reader) async {
-        final origin = shareOrigin(button);
-        if (!await askSharedFileDownload(context, _bytes)) return;
-        final file = await reader.download();
-        try {
-          await saveSharedFile(file, name: _name, mimeType: _mime, origin: origin);
-        } finally {
-          await SharedFileReader.discard(file);
-        }
-      });
+  Future<void> _save(BuildContext button) {
+    // Read now: the progress wheel takes the button's place as soon as this starts.
+    final origin = shareOrigin(button);
+    return _run((reader) async {
+      if (!await askSharedFileDownload(context, _bytes)) return;
+      final file = await reader.download();
+      try {
+        if (mounted) await saveSharedFile(file, name: _name, mimeType: _mime, origin: origin);
+      } finally {
+        await SharedFileReader.discard(file);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {

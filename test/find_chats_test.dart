@@ -121,6 +121,54 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('gathering eight long-named agents leaves the list its room', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    for (final (size, scale) in [(const Size(760, 520), 1.0), (const Size(760, 520), 2.0), (const Size(1280, 900), 1.0)]) {
+      final app = FindApp();
+      List<Agent>? picked;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _open(
+          tester,
+          app,
+          Builder(
+            builder: (context) =>
+                TextButton(onPressed: () async => picked = await pickAgents(context), child: const Text('pick')),
+          ),
+          size: size);
+      app.orgData!.agents = [
+        for (var i = 0; i < 9; i++)
+          Agent(
+              id: 'a$i',
+              name: 'n$i',
+              status: 'active',
+              webchat: true,
+              daemonId: 'd',
+              displayName: 'Agent $i with a name long enough for a row of its own $i'),
+      ];
+      await tester.tap(find.text('pick'));
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 8; i++) {
+        await tester.enterText(find.byKey(const ValueKey('agent-search')), 'agent $i');
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byTooltip('Add an agent').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Add an agent').first);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '${i + 1} chosen, $size, text $scale');
+      }
+      final list = find.ancestor(of: find.byType(ListTile).first, matching: find.byType(ListView)).first;
+      expect(tester.getSize(list).height, greaterThan(scale == 1 ? 110 : 40), reason: '$size, text $scale');
+      final start = find.widgetWithText(FilledButton, 'Start chat with 8 agents');
+      expect(tester.getRect(start).bottom, lessThan(size.height));
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(picked, hasLength(8));
+      await _close(tester, app);
+    }
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   test('recent agents: each once, only ones to choose from', () {
     const a = Agent(id: 'a', name: 'a'), b = Agent(id: 'b', name: 'b');
     Conversation chat(String agent, int day) => Conversation.fromJson({
