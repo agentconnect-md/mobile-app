@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/auth/app_state.dart';
 import '../../ui/icons.dart';
 import '../artifacts/artifact_open.dart';
+import '../../ui/markdown_syntax.dart';
 import '../../ui/theme.dart';
 
 /// Longer messages skip the Markdown parser and show as plain text (the web
@@ -24,8 +25,11 @@ final _webHref = RegExp(r'^(?:https?:|mailto:)', caseSensitive: false);
 /// browser, code is plain monospace. The text is selectable. A message that is
 /// too long, or that the parser cannot handle, shows as plain text.
 class MessageMarkdown extends StatefulWidget {
-  const MessageMarkdown(this.text, {super.key, this.onOpenLink});
+  const MessageMarkdown(this.text, {super.key, this.platform, this.onOpenLink});
   final String text;
+
+  /// Where the conversation is (`slack`, `webchat`, …): see [chatMarkdown].
+  final String? platform;
 
   /// Opens an http, https or mailto link. Defaults to the external browser.
   final ValueChanged<Uri>? onOpenLink;
@@ -48,7 +52,7 @@ class _MessageMarkdownState extends State<MessageMarkdown> implements MarkdownBu
   @override
   void didUpdateWidget(MessageMarkdown old) {
     super.didUpdateWidget(old);
-    if (widget.text != old.text) _render();
+    if (widget.text != old.text || widget.platform != old.platform) _render();
   }
 
   @override
@@ -70,7 +74,7 @@ class _MessageMarkdownState extends State<MessageMarkdown> implements MarkdownBu
     final text = widget.text;
     if (text.length > maxMarkdownChars) return;
     try {
-      final doc = md.Document(extensionSet: md.ExtensionSet.gitHubFlavored, encodeHtml: false);
+      final doc = md.Document(extensionSet: chatMarkdown(platform: widget.platform), encodeHtml: false);
       final nodes = _clean(doc.parseLines(const LineSplitter().convert(text)), root: true);
       final blocks = MarkdownBuilder(
         delegate: this,
@@ -267,24 +271,26 @@ String stripBoldMarks(String s) =>
 const _blockTags = {'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'pre', 'blockquote', 'ul', 'ol', 'hr', 'table', 'tr'};
 
 /// An agent's thinking as one run of text, the way the web console shows a THINK row: bold markers dropped, the
-/// rest read as Markdown. Each block starts a line (list items with a bullet), inline code is in [code], links
-/// and emphasis keep only their text. Text the parser cannot take, or longer than [maxMarkdownChars], is shown
+/// rest read as Markdown. Each block starts a line (list items with a bullet), inline code is in [code], struck
+/// text is struck, links and emphasis keep only their text. Text the parser cannot take, or longer than [maxMarkdownChars], is shown
 /// with only its bold markers dropped.
-TextSpan reasoningSpan(String text, {required TextStyle code}) {
+TextSpan reasoningSpan(String text, {required TextStyle code, String? platform}) {
   final plain = stripBoldMarks(text);
   if (plain.length > maxMarkdownChars) return TextSpan(text: plain);
   final List<md.Node> nodes;
   try {
-    nodes = md.Document(extensionSet: md.ExtensionSet.gitHubWeb, encodeHtml: false)
+    nodes = md.Document(extensionSet: chatMarkdown(platform: platform, emoji: true), encodeHtml: false)
         .parseLines(const LineSplitter().convert(plain));
   } catch (_) {
     return TextSpan(text: plain);
   }
   final spans = <InlineSpan>[];
   var lineOpen = false;
+  var struck = false;
+  const strike = TextStyle(decoration: TextDecoration.lineThrough);
   void add(String s, [TextStyle? style]) {
     if (s.isEmpty) return;
-    spans.add(TextSpan(text: s, style: style));
+    spans.add(TextSpan(text: s, style: struck ? strike.merge(style) : style));
     lineOpen = !s.endsWith('\n');
   }
 
@@ -304,6 +310,11 @@ TextSpan reasoningSpan(String text, {required TextStyle code}) {
         add(n.textContent.trimRight(), code);
       case 'img':
         add(n.attributes['alt'] ?? '');
+      case 'del':
+        final outer = struck;
+        struck = true;
+        n.children?.forEach(walk);
+        struck = outer;
       case 'li':
         add('• ');
         n.children?.forEach(walk);

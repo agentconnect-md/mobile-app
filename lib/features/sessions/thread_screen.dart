@@ -328,6 +328,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
           conversationId: taskSession == null ? widget.session.webchatConversationId : null,
           thread: _slack && taskSession != null ? null : widget.rootId,
           linkThread: widget.rootId,
+          platform: widget.session.platform,
           continuationThread: continuationThread,
           readOnly: !writable,
           connectOnOpen: _slack && writable,

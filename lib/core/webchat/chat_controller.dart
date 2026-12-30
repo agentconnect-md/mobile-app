@@ -729,8 +729,10 @@ class ChatController extends ChangeNotifier {
           }
         }
         _ownTurns.remove(id);
+      // Another thread's frame changes nothing here, so it isn't told either: the view would take it for activity
+      // and keep a finished live post under newer rows, waiting for this chat to go quiet.
       case OutputFrame(thread: final t) when !_mine(t):
-        break;
+        return;
       case PostFrame(taskReply: final reply?) when hideTaskPosts || onTaskPost != null:
         // Only publications can cross the thread boundary. They never settle
         // a turn, merge into a same-text segment or affect its controls.
@@ -740,11 +742,11 @@ class ChatController extends ChangeNotifier {
         }
         return;
       case PostFrame(thread: final t) when !_mine(t):
-        break;
+        return;
       // Our own turn ends here even when the agent answered it in a thread
       // (the reload then shows "In thread: …"); other threads' turns don't.
       case DoneFrame(thread: final t, turnId: final id) when !_mine(t) && (id == null || id != _turnId):
-        break;
+        return;
       case OutputFrame():
         final st = f.status;
         if (st != null) run = run == null ? st : run!.merge(st);
@@ -821,7 +823,8 @@ class ChatController extends ChangeNotifier {
       case PromptSuggestionFrame(:final text, thread: final t):
         // A turn that predicts nothing clears the last one. A task's suggestion
         // names its thread: only that thread's composer shows it.
-        if (_mine(t)) suggestion = text;
+        if (!_mine(t)) return;
+        suggestion = text;
       case RefusedFrame(:final op, :final reason):
         if (op == 'fill_submit') {
           for (final i in items.reversed) {

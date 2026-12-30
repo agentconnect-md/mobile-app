@@ -78,6 +78,7 @@ class ChatView extends StatefulWidget {
     this.attachPolicy,
     this.linkSessionId,
     this.linkThread,
+    this.platform,
     this.continuationThread = false,
     this.readOnly = false,
     this.connectOnOpen = false,
@@ -101,6 +102,9 @@ class ChatView extends StatefulWidget {
   /// but shows the coordinator's rows.
   final String? linkSessionId;
   final String? linkThread;
+
+  /// Where the conversation is (`slack`, `webchat`, …), which decides how its messages' Markdown is read.
+  final String? platform;
 
   /// Resolve the grant and relay capability before enabling sends.
   final bool connectOnOpen;
@@ -1051,6 +1055,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
           agent: widget.agent,
           sessionId: widget.linkSessionId ?? widget.sessionId,
           linkThread: widget.linkThread ?? widget.thread,
+          platform: widget.platform,
           chat: c,
           redactTool: actions == null ? null : (tool) => actions.redactsTool(tool, liveId: liveSources[tool]?.key),
           highlight: _highlight && widget._isFocus(e),

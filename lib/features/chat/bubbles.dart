@@ -390,6 +390,7 @@ class EntryView extends StatelessWidget {
       required this.agent,
       this.sessionId,
       this.linkThread,
+      this.platform,
       this.chat,
       this.redactTool,
       this.highlight = false,
@@ -409,6 +410,9 @@ class EntryView extends StatelessWidget {
 
   /// The thread these messages are in: their share links name its root.
   final String? linkThread;
+
+  /// The conversation's platform (see [MessageMarkdown.platform]).
+  final String? platform;
   final ChatController? chat;
 
   /// Briefly marks the message a link landed on.
@@ -473,6 +477,7 @@ class EntryView extends StatelessWidget {
               images: e.images,
               files: e.files,
               sessionId: sessionId,
+              platform: platform,
               showAuthor: showAuthor)),
       ThreadFooterEntry() => ThreadFooter(summary: e.summary, agent: agent, onOpen: e.onOpen, repliesOnly: e.repliesOnly),
       HandedEntry() => ThreadLink(icon: AppIcons.subdirectoryArrowRight, text: l.repliedToThread(e.title ?? l.untitled), onOpen: e.onOpen),
@@ -482,6 +487,7 @@ class EntryView extends StatelessWidget {
           // Markdown, de-bolded, as the web console's THINK rows.
           child: Text.rich(
               reasoningSpan(e.text,
+                  platform: platform,
                   code: mono(context, size: 12, color: p.secondary).copyWith(fontStyle: FontStyle.normal)),
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
@@ -591,6 +597,7 @@ class _AgentMessage extends StatelessWidget {
       this.images = const [],
       this.files = const [],
       this.sessionId,
+      this.platform,
       this.showAuthor = true});
   final String text;
   final TaskResult? result;
@@ -604,6 +611,7 @@ class _AgentMessage extends StatelessWidget {
 
   /// The session the message is in: its artifact cards share one read per artifact.
   final String? sessionId;
+  final String? platform;
   @override
   Widget build(BuildContext context) {
     final p = context.pal;
@@ -636,7 +644,7 @@ class _AgentMessage extends StatelessWidget {
               ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: bubbleWidth(context, 0.78)),
                 child: TaskResultCard(result: card, content: [
-                  if (caption.isNotEmpty) MessageMarkdown(caption),
+                  if (caption.isNotEmpty) MessageMarkdown(caption, platform: platform),
                   ?artifact,
                   attachmentCards,
                 ]),
@@ -652,7 +660,7 @@ class _AgentMessage extends StatelessWidget {
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: p.agentBubbleBorder),
                     ),
-                    child: MessageMarkdown(caption),
+                    child: MessageMarkdown(caption, platform: platform),
                   ),
                 ),
               if (artifact != null)

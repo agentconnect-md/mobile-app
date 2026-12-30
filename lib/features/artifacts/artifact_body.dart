@@ -23,6 +23,7 @@ import '../../core/console_links.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/icons.dart';
+import '../../ui/markdown_syntax.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../files/code_view.dart';
@@ -455,6 +456,7 @@ class _TextBodyState extends State<_TextBody> {
           children: [
             MarkdownBody(
               data: text,
+              extensionSet: appMarkdown,
               styleSheet: documentMarkdownStyle(context),
               onTapLink: (_, href, _) => _openLink(href),
               imageBuilder: (uri, _, alt) => _image(context, uri, alt),
