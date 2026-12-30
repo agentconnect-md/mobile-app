@@ -7,6 +7,7 @@ import '../../ui/format.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../files/agent_workspace_screen.dart';
+import '../meetings/agent_meetings_card.dart';
 import '../nav.dart';
 import '../../ui/icons.dart';
 
@@ -147,6 +148,7 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> {
                 ),
               ),
             ),
+            AgentMeetingsCard(agent: a),
             if (a.webchat) ...[
               SectionHeader(l.channels),
               GroupCard(children: [

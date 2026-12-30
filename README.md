@@ -335,6 +335,19 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   Delete or Restore, whatever the CP's `permissions` say; More has **Open the conversation** where the account can
   view it. In Sessions, a conversation opened for a meeting is marked **Meeting**. Code: `lib/core/meetings/`,
   `lib/core/api/meetings.dart`, `lib/features/meetings/`.
+- **Google Meeting on an agent's page** (same design, §7 and §8.1; shown only where the deployment runs the notetaker
+  and the agent has the Google Meeting integration, which is added and removed in the console). **Join** asks for a
+  Google Meet link or code and sends the agent's notetaker; its sheet offers what the server says a join can do: what
+  to record (audio, audio and shared screens, or the transcript alone), to join as a guest, and who hosts the meeting.
+  A refusal says why in the sheet. Without an answer the app says that the notetaker may be on its way and never sends
+  it again by itself. Below Join are the agent's recent meetings: where the notetaker is (waiting to be let in, in the
+  call, ended and why, …), what is recorded now, when, and who sent it. A tap opens the notes, or the conversation
+  until there are any. The ⋯ button (a long press, a right-click on the Mac) also has Open in Google Meet and, for
+  someone who may, the audio and shared-screen recording switches during the call and **End call** (confirmed). The
+  list is read every 2 seconds while something is on its way, every 10 during a call and every 30 otherwise, and only
+  while the page is on screen with the app in front. A view-only sign-in sees the meetings without Join, switches or
+  End call. Approvals are not mentioned. Code: `lib/core/meetings/agent_meetings.dart`,
+  `lib/features/meetings/agent_meetings_card.dart`, `join_meeting_sheet.dart`.
 - **Edit with agent / Fork** (`mobile-artifacts.md` §3, §5.1, phase 3; artifacts.md §11.7): the first entry of the
   viewer's More and of an Artifacts page row's menu, chosen by the CP's `edit` alone, and Fork whenever an older
   revision shows (the console's `artifactEditButton`). Never in the share viewer, and not with a view-only sign-in.
