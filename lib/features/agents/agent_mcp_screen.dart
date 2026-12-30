@@ -38,6 +38,9 @@ class _AgentMcpScreenState extends State<AgentMcpScreen> with WidgetsBindingObse
 
   /// The server whose switch is being saved, and what it is being set to.
   (String, bool)? _saving;
+
+  /// Counts saves. A read that began before one was answered may hold the agent as it was before.
+  int _saves = 0;
   String? _error;
 
   @override
@@ -61,15 +64,17 @@ class _AgentMcpScreenState extends State<AgentMcpScreen> with WidgetsBindingObse
 
   Future<void> _load() async {
     final e = widget.editor;
+    final saves = _saves;
     try {
-      final agent = await e.read();
+      final read = await e.read();
       final (providers, report, policies) = await (
         e.client.mcpProviders(e.orgId),
         // An unreachable daemon hides only its own servers.
-        e.report(agent).then<DaemonReport?>((r) => r, onError: (_) => null),
+        e.report(read).then<DaemonReport?>((r) => r, onError: (_) => null),
         e.client.mcpToolPolicies(e.orgId, e.agentId).then<Map<String, McpToolPolicy>?>((p) => p, onError: (_) => null),
       ).wait;
       if (!mounted) return;
+      final agent = saves == _saves ? read : _agent;
       final profile = report?.profiles.where((p) => p.runtime == agent.runtime).firstOrNull;
       setState(() {
         _agent = agent;
@@ -104,6 +109,7 @@ class _AgentMcpScreenState extends State<AgentMcpScreen> with WidgetsBindingObse
     });
     try {
       final saved = await _saveOne(name, on);
+      _saves++;
       if (mounted) setState(() => _agent = saved);
     } catch (e) {
       if (mounted) setState(() => _error = isAgentConflict(e) ? l.mcpErrChanged : agentEditError(l, e));

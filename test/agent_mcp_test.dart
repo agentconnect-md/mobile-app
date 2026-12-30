@@ -165,6 +165,19 @@ void main() {
     expect(find.text(l.mcpErrNoAccess), findsOneWidget);
   });
 
+  testWidgets('a refresh that began before a save does not put the switch back', (tester) async {
+    final api = await open(tester);
+    final providers = api.providersGate = Completer<void>();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await flip(tester, 'linear');
+    expect(switchOf(tester, 'linear').value, isTrue);
+    providers.complete();
+    await tester.pumpAndSettle();
+    expect(switchOf(tester, 'linear').value, isTrue);
+  });
+
   testWidgets('restrictions are read, and changed in the console', (tester) async {
     final api = await open(tester);
     expect(find.text('2 allowed · 1 needs approval · the rest blocked'), findsOneWidget);

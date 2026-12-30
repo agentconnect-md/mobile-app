@@ -139,6 +139,9 @@ class FakeAgentApi extends ApiClient {
   Map<String, Object?>? mcpToolRows = {};
   List<Map<String, dynamic>>? mcpPolicyRows = [];
 
+  /// Holds the next reads of the MCP servers until completed.
+  Completer<void>? providersGate;
+
   /// What `GET /daemons` and `GET /daemons/{id}` answer.
   List<Map<String, dynamic>> daemons = [daemonJson()];
   Object? daemonError;
@@ -187,7 +190,10 @@ class FakeAgentApi extends ApiClient {
       change(changes);
       return agentRow;
     }
-    if (path == '/orgs/org/mcp-providers') return mcpProviderRows;
+    if (path == '/orgs/org/mcp-providers') {
+      await providersGate?.future;
+      return mcpProviderRows;
+    }
     if (path.startsWith('/orgs/org/mcp-providers/')) {
       return mcpToolRows == null ? throw ApiException(404, null, 'not found') : mcpToolRows![path.split('/')[4]];
     }
