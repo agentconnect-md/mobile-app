@@ -34,6 +34,7 @@ abstract final class AppIcons {
   static IconData get checklist => _sf ? CupertinoIcons.text_badge_checkmark : Icons.checklist;
   static IconData get chevronLeft => _sf ? CupertinoIcons.chevron_left : Icons.chevron_left;
   static IconData get chevronRight => _sf ? CupertinoIcons.chevron_right : Icons.chevron_right;
+  static IconData get cloudUploadOutlined => _sf ? CupertinoIcons.cloud_upload : Icons.cloud_upload_outlined;
   static IconData get close => _sf ? CupertinoIcons.xmark : Icons.close;
   static IconData get cloudOff => _sf ? CupertinoIcons.wifi_slash : Icons.cloud_off;
   static IconData get cloudOutlined => _sf ? CupertinoIcons.cloud : Icons.cloud_outlined;

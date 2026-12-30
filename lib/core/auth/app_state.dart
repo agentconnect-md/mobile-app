@@ -9,6 +9,7 @@ import '../api/models.dart';
 import '../../ui/platform.dart';
 import '../approvals_controller.dart';
 import '../artifacts/revision_cache.dart';
+import '../artifacts/upload.dart';
 import '../artifacts/web_host.dart';
 import '../artifacts/web_host_native.dart';
 import '../desktop/attention.dart';
@@ -171,6 +172,19 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   ThemeMode themeMode = ThemeMode.system;
 
   ApiClient get client => _client!;
+
+  final Map<String, ArtifactUploads> _uploads = {};
+  static String _uploadsKey(Account a) => '${a.apiBase}|${a.orgId}|${a.userId}';
+
+  /// The current account's uploads. They go on while another organization is open, and end when it signs out.
+  ArtifactUploads? get artifactUploads {
+    final a = current;
+    if (a == null) return null;
+    final session = _sessions[a.id];
+    return _uploads[_uploadsKey(a)] ??
+        (session == null ? null : _uploads[_uploadsKey(a)] = ArtifactUploads(ApiClient(a.apiBase, session), a.orgId));
+  }
+
   LiveUpdates? get live => _live;
   bool get signedIn => current != null;
 
@@ -703,6 +717,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     final client = _client = ApiClient(a.apiBase, session, onUnauthorized: _onUnauthorized);
+    final uploads = _uploads[_uploadsKey(a)];
+    if (uploads != null && !identical(uploads.client.tokens, session)) uploads.reconnect(ApiClient(a.apiBase, session));
     _live = LiveUpdates(client, a.orgId)..start();
     final reads = this.reads = ReadState(
       send: (ids) => client.markSessionsRead(a.orgId, ids),
@@ -849,6 +865,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     for (final a in accounts.where((a) => a.sameOrg(base, org.id))) {
       _sessions.remove(a.id);
       await tokens.delete(a.id);
+      // Someone else signed in there: not theirs to go on with.
+      if (a.userId != me.userId) _uploads.remove(_uploadsKey(a))?.dispose();
     }
     accounts = accounts.where((a) => !a.sameOrg(base, org.id)).toList();
     final acc = Account(
@@ -1051,6 +1069,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     } catch (_) {}
     final last = !accounts.any((x) => x.id != a.id && x.apiBase == a.apiBase);
     final s = _sessions.remove(a.id);
+    _uploads.remove(_uploadsKey(a))?.dispose();
     if (s == null) await tokens.delete(a.id);
     try {
       await devices.signOut(a, s, last: last);
@@ -1120,6 +1139,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       s.cancel();
     }
     _disposeOrg();
+    for (final u in _uploads.values) {
+      u.dispose();
+    }
     presence?.dispose();
     push?.dispose();
     _live?.dispose();

@@ -20,8 +20,9 @@ class ArtifactEditNone extends ArtifactEditButton {
   int get hashCode => 0;
 }
 
-/// Why Edit has no default agent: the producing agent was deleted, or the person may not use it.
-enum ArtifactPickReason { agentDeleted, agentUnavailable }
+/// Why Edit has no default agent: a person uploaded the file, the producing agent was deleted, or the person may not
+/// use it.
+enum ArtifactPickReason { noAgent, agentDeleted, agentUnavailable }
 
 /// Edit: reopen [sessionId] (the person's own web conversation) or, when null, a new web chat with [agentId]; with no
 /// [agentId] the person picks an agent they can use, for [pick] (§11.7).
@@ -77,7 +78,11 @@ ArtifactEditButton artifactEditButton(ArtifactEdit edit, int latestRevision, int
   if (agentId == null || agentId.isEmpty) {
     return ArtifactEditEdit(
         agentId: null,
-        pick: edit.reason == 'agent-deleted' ? ArtifactPickReason.agentDeleted : ArtifactPickReason.agentUnavailable);
+        pick: switch (edit.reason) {
+          'no-agent' => ArtifactPickReason.noAgent,
+          'agent-deleted' => ArtifactPickReason.agentDeleted,
+          _ => ArtifactPickReason.agentUnavailable,
+        });
   }
   return ArtifactEditEdit(agentId: agentId);
 }

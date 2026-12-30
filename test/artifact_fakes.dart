@@ -1,4 +1,5 @@
 import 'package:agentconnect/core/api/api_client.dart';
+import 'package:agentconnect/core/artifacts/upload.dart';
 import 'package:agentconnect/core/auth/account.dart';
 import 'package:agentconnect/core/auth/app_state.dart';
 import 'package:agentconnect/core/auth/oauth_session.dart';
@@ -41,6 +42,8 @@ class FakeArtifactApi extends ApiClient {
   Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     paths.add(path);
     if (path == '/runtime-config') return {'artifacts': {'enabled': true, 'contentDomain': 'c.example.test'}};
+    // A server without the upload routes.
+    if (path == '/orgs/org/artifacts/uploads') throw ApiException(404);
     if (path == '/orgs/org/artifacts/$id') {
       if (status != 200) throw ApiException(status, code);
       final a = artifactJson(latest: latest, kept: kept);
@@ -93,6 +96,8 @@ class FakeArtifactApp extends AppState {
   }
   @override
   final FakeArtifactApi client;
+  @override
+  late final ArtifactUploads artifactUploads = ArtifactUploads(client, 'org');
 }
 
 Widget wrapArtifactApp(AppState app, Widget child) => AppScope(

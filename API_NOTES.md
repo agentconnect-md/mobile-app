@@ -451,6 +451,20 @@ no new server route.
   `readOnlyGrant`. `edit.action` is `none` where a Viewer could only fork; for an artifact they may edit it stays `edit`,
   and only the role (`GET /orgs`, `role: viewer`) tells that an older revision has no Fork.
 
+## Artifact uploads (2026-12-30; from agentconnect #5178, #5290 and #5294, not yet run live)
+- `POST /orgs/{org}/artifacts/uploads` `{fileName, mediaType, bytes, sha256 (hex), folderId: null, idempotencyKey
+  (8–128 chars)}` → 201 `{state: pending, artifactId, generalAccess: {tier, …}, upload: {url, headers, expiresAt}}`, or
+  200 `{state: ready, artifactId, generalAccess}` once the key has finished. Then one PUT with exactly those headers,
+  then `POST …/artifacts/uploads/{artifactId}/complete` `{}` → `getArtifact`'s body; repeating it answers the same.
+- OAuth: both are ordinary writes of the organization's routes, so the app's sign-in needs `mcp:write`, as Fork does. An
+  organization Viewer gets 403 `viewers are read-only`.
+- Refusals: 400 `ARTIFACT_TOO_LARGE`; 409 `ARTIFACT_ORG_LIMIT`, `ARTIFACT_IDEMPOTENCY_CONFLICT` (take a new key),
+  `ARTIFACT_UPLOAD_INCOMPLETE`; 429 `ARTIFACT_UPLOADS_PENDING` (too many unfinished), 429 `ARTIFACT_RATE_LIMITED` with
+  `details.retryAfterSec`; 503 `ARTIFACT_UPLOAD_UNAVAILABLE`.
+- Nothing advertises the route. The app sends `{}` once per server: 400 means it is there (the body is refused before
+  the handler, so nothing is recorded), 404 that it isn't.
+- An upload has no agent: `producedBy.agentId` is null and `producedBy.name` is the person, `edit.reason` is `no-agent`.
+
 ## Artifact places (2026-12-30; from agentconnect #4757, #4770 and #5296, not yet run live)
 - `GET /orgs/{org}/artifacts` takes `place`: `shared` (what others shared with the caller), `mine`, and since #5296 `all`,
   which leaves out what is inside the caller's own folders. Without it the list holds everything the caller can view,

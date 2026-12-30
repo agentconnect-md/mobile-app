@@ -23,6 +23,7 @@ import 'artifact_list.dart';
 import 'artifact_manage.dart';
 import 'artifact_open.dart';
 import 'artifact_share_sheet.dart';
+import 'artifact_upload.dart';
 
 /// Builds [builder] once the open account's deployment says it offers artifacts; nothing before or otherwise.
 class ArtifactsEnabled extends StatefulWidget {
@@ -87,6 +88,9 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
   Object? _error;
   int _generation = 0;
 
+  /// The server takes uploads; asked only for someone who may make artifacts.
+  bool _takesUploads = false;
+
   StreamSubscription<ArtifactChange>? _changes;
 
   @override
@@ -123,7 +127,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
     final app = AppScope.read(context);
     final org = app.current?.orgId;
     if (org == null) return;
-    if (!more) unawaited(app.refreshOrgRole());
+    if (!more) unawaited(_findUploads(app, org));
     final gen = more ? _generation : ++_generation;
     setState(() {
       if (more) {
@@ -169,6 +173,15 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
         });
       }
     }
+  }
+
+  /// Reads the person's role and whether this server takes uploads, for the Upload button.
+  Future<void> _findUploads(AppState app, String org) async {
+    await app.refreshOrgRole();
+    if (!mounted || _takesUploads || !app.canWrite || app.orgViewer) return;
+    if (!await ArtifactsAvailability.of(app.client)) return;
+    final takes = await ArtifactsAvailability.takesUploads(app.client, org);
+    if (mounted && takes) setState(() => _takesUploads = true);
   }
 
   void _setFilters(ArtifactFilters f) {
@@ -234,10 +247,21 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final app = AppScope.of(context);
+    final uploads = app.artifactUploads;
+    final actions = [
+      if (uploads != null && _takesUploads && !_notEnabled && app.canWrite && !app.orgViewer) ...[
+        IconButton(
+          tooltip: l.artifactUploadTooltip,
+          onPressed: () => pickArtifactUploads(context, uploads),
+          icon: Icon(AppIcons.cloudUploadOutlined),
+        ),
+        const SizedBox(width: 4),
+      ],
+    ];
     return Scaffold(
       appBar: widget.root
-          ? AppBar(centerTitle: false, toolbarHeight: rootAppBarHeight, title: rootTitle(l.artifactsTitle))
-          : AppBar(title: Text(l.artifactsTitle)),
+          ? AppBar(centerTitle: false, toolbarHeight: rootAppBarHeight, title: rootTitle(l.artifactsTitle), actions: actions)
+          : AppBar(title: Text(l.artifactsTitle), actions: actions),
       body: RefreshIndicator.adaptive(
         onRefresh: _load,
         child: ListView(
@@ -248,6 +272,12 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: AppCard(leftBar: context.pal.error, child: Text(l.readOnlyGrant)),
               ),
+            if (uploads != null)
+              ArtifactUploadsView(uploads: uploads, onOpen: (id, title) {
+                final open = widget.onOpen;
+                final a = _rows.where((r) => r.id == id).firstOrNull;
+                open != null && a != null ? open(a) : openArtifact(context, id, title: title);
+              }),
             MeetingNotesLink(refresh: _generation),
             _filtersBar(context, l),
             ..._body(context, l),
