@@ -28,7 +28,7 @@ The REST/SSE/webchat results below were first measured with a personal API key (
 1. **Org selection.** Superseded by OAuth: the org is chosen on the consent page. See "Which organization a sign-in is bound to" below.
 2. **Approval decision body and option ids** are unverified until a real pending request appears. Need the test team to trigger one (an agent in a non-auto permission mode running a tool).
 3. **"Only mine" filter**: use `triggeredBy` filter on `/sessions` if it accepts the user id; verify next.
-4. **SSE events** (`session`, `session-activity`, `session-state`) not yet observed.
+4. **SSE events** (`session`, `session-activity`, `session-state`): each wraps its payload in a key of its own, `{daemonId, event | activity | state: {sessionId, agentId, …}}` (`http/routes/stream.ts`).
 5. **No push channel** on the server, as the task expects. Background reminders are best-effort polling.
 
 ## Verified while building the app
@@ -41,6 +41,7 @@ The REST/SSE/webchat results below were first measured with a personal API key (
 - In-stream approvals: server event `permission{requestId,tool,detail}`; the reply op is `permission_choice{requestId,allow}` (relay-daemon protocol). Not exercised live.
 - Steering: a turn's `output.status.steerable: true` means a message sent meanwhile can go into it. Send `{"text","turnId","steer":true}` (text only). Verdict: `ack{accepted:true, steered:true}` and that turn id's own `done{stopReason:"steered_into_turn"}` (the running turn goes on); `ack{accepted:true}` without `steered` when the turn had ended and the message runs as its own turn; `ack{accepted:false, reason:"busy"}` when it must wait (the client keeps it queued). An unanswered steer is re-sent under the same `turnId` after a reconnect. From the protocol sources; not exercised live.
 - Resuming after a reconnect: on the new socket's `ready`, send `{"type":"resume","turnId","generation","afterIndex"}` for the running turn (`generation`: integer from 1, higher on every resume of that turn; `afterIndex`: the last output index applied in order, -1 for none; `agentId` optional, default the conversation's agent). The daemon replays the outputs after that index, and the `done` if the turn ended (it keeps a finished turn's stream 5 minutes; 256 events or 1 MB), then the relay answers `resumed{ack:{accepted, turnId?, agentId, reason?}}`. Refusals: `stream_not_found`, `stream_gap` (replay no longer reaches the cursor), `stream_stale` (a newer `generation` holds the stream), `stream_cursor_invalid`, `no_agent`; with one agent and no daemon link the relay sends `error` (`agent daemon offline`) instead. A turn sent again under its `turnId` while the daemon holds its stream is answered `ack{accepted:false, reason:"busy"}`; a `resume` then tells a lost ack (accepted) from a real refusal (`stream_not_found`). `{"type":"resync","agentIds"}` means the daemon relinked to the relay: resume again. From the protocol sources (`relay-browser-connection.ts`, `daemon/src/webchat/transport.ts`, the console's `LegacyPlaygroundProvider.tsx`); not exercised live.
+- Finding a running turn: `{"type":"attach","agentId","thread"?}` is answered `attached{ack:{accepted, turnId?, generation?, agentId, reason?}}` and changes nothing. `generation` is the highest resume the daemon has taken for that stream from any device, so the next resume names one above it; a lower one is refused `stream_stale`. Refusals: `stream_not_found` (idle, or the turn is over), `stream_gap` with the `turnId` (it runs, but its first outputs are no longer kept), `unsupported` (older daemon), `no_agent`; a relay that predates it answers `error`. Mid-turn the transcript already holds the turn's reasoning and tool rows; reply text is saved when the turn ends, each segment under the `postId` the stream named as `segmentId`.
 - Answering a question (`{"type":"elicitation_choice","requestId","value","agentId"}`): the daemon takes it only on the conversation the question was asked in and only while it waits. Any other answer (another conversation, a second one, an unknown `requestId`) is ignored, and the browser gets no frame about it. `elicitation_resolved` goes only to the connection that holds the turn's stream. What always tells is the transcript's `elicit` row: `body` is the card, with `outcome` (and `answerLabel`) once it settles, rewritten in place under the same `seq`, so a `liveCursor` read returns it again. A coordinator's task asks in the coordinator's conversation (`sessionKey.channel` of the task's session); a turn started through `POST /sessions/{taskSession}/webchat/token` asks in that token's `conversationId`, which is the same for one person and task every time. While a question waits the session detail reads `status: "prompting"`, `activityState: "idle"`. From the sources at 463da58c1 (`permissions/coordinator.ts`, `webchat-conversation.repo.ts`); not exercised live.
 - New chat with an agent: webchat round trip verified in the app (notices, `message` chunks, `post`, `done`).
 - Simulator Keychain needs an entitlement: build with `airbuild-xcode archive`, not an unsigned `flutter build`.
@@ -570,6 +571,44 @@ no new server route.
   "Make private" says the listed members keep access.
   A `schedule` session is a read-only line; `everyone` reads as Everyone, as the console's `shownSessionVisibility`.
 
+## Google Meeting: notes and transcript (2026-12-30; from agentconnect `artifacts.ts` and `session-meeting.ts` at 463da58, not yet run live)
+- `GET /runtime-config` → `meetingService: {enabled}`; absent on older servers, which reads as off.
+- `GET /orgs/{org}/notes?kind=meeting&limit=&cursor=` → `{notes: [{artifactId, title, agentId, integrationId: null,
+  conversationId, kind: 'meeting', meetingId, latestRevision, writtenAt}], nextCursor}`, most recently written first.
+  Empty with meetings off, 409 `ARTIFACTS_NOT_ENABLED` without artifacts. Notes never appear in `GET /artifacts`.
+- `GET /orgs/{org}/artifacts/{id}` adds `notes: bool` and `notesSource: {kind: 'meeting', agentId, integrationId: null,
+  meetingId} | {kind: 'group'|'direct', …} | null`; a session's artifact rows and the organization's list leave both out.
+- `GET /orgs/{org}/meetings/{meetingId}/transcript` → `{meetingId, startedAt, url, expiresAt}` once final, or
+  `{…, live: {url, expiresAt}}` while it grows. 404 when the caller can't view the notes, 410 once deleted, 503 when the
+  meeting service doesn't answer.
+- `url` is a signed link to the meeting service, good for 15 minutes and for anyone who has it: no `Authorization`
+  header is sent. It answers 403 once expired and 410 once deleted, else `{meetingId, version, segments: [{startMs,
+  endMs, speaker?, text?, gap?, chat?}], participants}`; the times count from `startedAt`.
+- Session rows carry `meeting: true` on a conversation opened for a meeting. `mine=true` leaves those out (#5356), so
+  Home's My chats has none.
+
+## Google Meeting: joining and during the call (2026-12-30; from agentconnect origin/main, not yet run live)
+- `GET /orgs/{org}/agents/{id}/meeting-integration` → `{integration: {addedAt, …} | null, included}`. `included: false`:
+  the plan has no meetings; past ones stay listed. The app only reads it.
+- `GET /orgs/{org}/agents/{id}/meetings` → `{meetings: [{meetingId, sessionId, state, attempt?, step?, reason?, tries?,
+  code, title?, notesArtifactId?, invitedBy?, canLeave, sessionPending?, record, audioOn?, screenOn?, audioKept?,
+  screensKept?, transcriptIssue?, createdAt, admittedAt?, endedAt?}], outOfCredits?, transcribeOnly?, screens?,
+  hosted?}`, newest first. The last three say what a join may ask for; an older server leaves them out, and the app
+  then doesn't offer it. Without `audioOn` / `screenOn` there is no such switch. 404 on a server without the route:
+  the card stays hidden.
+- `state`: `joining` (then `attempt` and `step` say how far), `in_call`, `rejoining`, `ended`, `failed` (then `reason`).
+  Unknown values are shown in general words.
+- `POST /orgs/{org}/agents/{id}/meetings` `{url, record: 'audio'|'screen'|'none', joinMode?: 'anonymous', hosted?:
+  'ours'|'other'}` → `{meetingId, sessionId, state, record}`. `record` in the answer is what it really records. Not
+  idempotent, so never repeated. Refusals by `code`: `MEETING_LINK_INVALID`, `MEETING_INTEGRATION_MISSING`,
+  `MEETING_ALREADY_JOINED`, `MEETING_BUSY`, `MEETING_NO_ACCOUNT`, `AGENT_PAUSED`, `NO_DAEMON`, `DAEMON_FEATURE_MISSING`,
+  `FEATURE_NOT_INCLUDED`, `MEETING_TRANSCRIBE_ONLY_UNAVAILABLE`, `MEETING_SCREENS_UNAVAILABLE`, `ORG_SUSPENDED`. A 5xx
+  may still have sent the notetaker.
+- `GET /orgs/{org}/sessions/{id}/meeting` → `{meeting: {state, …} | null}`, for a join the list doesn't have yet.
+- `POST /orgs/{org}/sessions/{id}/meetings/{meetingId}/leave` makes the notetaker leave; 409 once it is over.
+- `POST …/audio` and `POST …/screen` `{on}` → `{on}`, how the switch then stands: unchanged when the call could not be
+  told. 409 out of the call.
+
 ## Editing an agent (2026-12-30; from agentconnect `agents.ts`, `dto/index.ts` and `AgentDetailView.tsx` at 463da58c, not yet run live)
 - `GET /orgs/{org}/agents/{id}` carries `canEdit` (never a Viewer, nor someone the agent is shared with to chat only)
   and `lastModifiedAt`. Settings, sharing, call policy, workspace and moves all advance `lastModifiedAt`.
@@ -584,3 +623,11 @@ no new server route.
 - The console opens its Edit dialog on `/<org>/agents/<id>?edit=placement` and drops the parameter; closing the
   dialog leaves the agent's page. A console without it ignores the parameter and shows the page. `?tab=tools` is the
   Tools tab.
+- `runtime`, `model`, `reasoningEffort`, `fastMode` and `permissionMode` are saved without checking that the daemon has
+  them, so the app offers only what `GET /orgs/{org}/daemons/{id}` reports (`runtimeProfiles`; the fleet reads leave
+  each model's efforts out). An agent's `execution` strategy can have its own model list
+  (`runtimeProfiles[].strategies`).
+- A new `runtime` without a `permissionMode` makes the server pick one: the runtime's automatic mode, else the one
+  that never asks. The app sends the mode it shows.
+- These changes restart the agent's idle runtime at once and a busy one after its turns (five minutes at most);
+  conversations pick them up on their next turn. With the daemon offline they are kept and sent when it is back.

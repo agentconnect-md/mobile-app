@@ -21,18 +21,20 @@ String sessionMeta(AppLocalizations l, Conversation c) {
   return [agents.join(', '), where].where((x) => x.isNotEmpty).join(' · ');
 }
 
-/// One conversation row: avatar with state dot, title, agent · place, time,
-/// and (in Sessions) the last reply.
+/// One conversation row: avatar with state dot, title, agent · place, time, and the last reply: on a line of its own
+/// ([preview], in Sessions), or after the agent ([previewInline], on Home, where a row is two lines).
 class SessionTile extends StatelessWidget {
   const SessionTile(
       {super.key,
       required this.conversation,
       this.preview = false,
+      this.previewInline = false,
       this.onTap,
       this.selected = false,
       this.unread = false});
   final Conversation conversation;
   final bool preview;
+  final bool previewInline;
   final VoidCallback? onTap;
 
   /// The member hasn't read its latest activity (on any device): a dot before
@@ -51,11 +53,13 @@ class SessionTile extends StatelessWidget {
     final s = c.primary;
     final agent = app.orgData?.agent(s.agentId);
     final title = c.title ?? l.untitled;
-    final previewText = preview ? app.previews?.of(s) : null;
+    final previewText = preview || previewInline ? app.previews?.of(s) : null;
+    // Larger text leaves no room beside the agent.
+    final large = MediaQuery.textScalerOf(context).scale(12) > 16;
     final tile = InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
         child: Row(crossAxisAlignment: preview ? CrossAxisAlignment.start : CrossAxisAlignment.center, children: [
           AgentAvatar(
             iconUrl: agent?.iconUrl,
@@ -96,15 +100,37 @@ class SessionTile extends StatelessWidget {
               const SizedBox(height: 2),
               Row(children: [
                 if (preview) ...[SourceGlyph(c.source, size: 11), const SizedBox(width: 5)],
-                Expanded(
-                  child: Text(sessionMeta(l, c),
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 12)),
+                Flexible(
+                  child: Text.rich(
+                      TextSpan(children: [
+                        TextSpan(text: sessionMeta(l, c)),
+                        if (preview && s.coordinator && !large) ...[
+                          const TextSpan(text: ' · '),
+                          TextSpan(
+                              text: l.sessionCoordinator,
+                              style: TextStyle(fontFamily: sansFamily, color: p.brandText)),
+                        ],
+                        if (previewInline && previewText != null)
+                          TextSpan(
+                              text: '  $previewText',
+                              style: TextStyle(fontFamily: sansFamily, fontSize: 13, color: p.secondary)),
+                      ]),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mono(context, size: 12)),
                 ),
+                // Beside the line, so a long agent name or place never pushes it out.
+                if (preview && s.meeting && !large) ...[
+                  Text(' · ', style: mono(context, size: 12)),
+                  Text(l.sessionMeeting, style: TextStyle(fontSize: 12, color: p.secondary)),
+                ],
               ]),
-              if (preview && s.coordinator)
+              if (preview && s.coordinator && large)
                 Text(l.sessionCoordinator, style: TextStyle(fontSize: 12, color: p.brandText)),
-              if (previewText != null) ...[
-                const SizedBox(height: 3),
+              if (preview && s.meeting && large)
+                Text(l.sessionMeeting, style: TextStyle(fontSize: 12, color: p.secondary)),
+              if (preview && previewText != null) ...[
+                const SizedBox(height: 2),
                 Text(previewText,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

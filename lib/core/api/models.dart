@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../ui/agent_glyphs.dart';
 import '../webchat/attachments.dart';
 import 'computers.dart';
 
@@ -41,6 +42,22 @@ class Org {
   }
 }
 
+final _iconColor = RegExp(r'^#[0-9a-fA-F]{6}$');
+
+/// What an agent looks like: the glyph and color chosen for it (`icon`), drawn as the web console draws it, else the
+/// address the server gives (an uploaded picture, or its own drawing), else null: the runtime's mark.
+String? agentIconOf(Map<String, dynamic> m) {
+  final icon = asMap(m['icon']);
+  final glyph = asStr(icon['glyph']);
+  if (icon['kind'] == 'glyph' && glyph != null) {
+    // AgentConnect's own agents: the brand mark, which has no plate.
+    if (glyph == 'agentconnect') return 'glyph:$glyph:';
+    final color = asStr(icon['color']) ?? '';
+    if (agentGlyphs.containsKey(glyph) && _iconColor.hasMatch(color)) return 'glyph:$glyph:$color';
+  }
+  return asStr(m['iconUrl']);
+}
+
 class Agent {
   const Agent({
     required this.id,
@@ -67,7 +84,33 @@ class Agent {
     this.chatActions,
     this.canEdit = false,
     this.lastModifiedAt,
+    this.effort,
+    this.permissionMode,
+    this.hasPermissionMode = false,
+    this.fastMode = false,
+    this.modelByDecision = false,
+    this.savedCredentials = false,
+    this.execution,
   });
+
+  /// The stored reasoning effort; null: the model's own.
+  final String? effort;
+
+  /// The stored permission mode; null: the runtime's own.
+  final String? permissionMode;
+
+  /// The server says which permission mode it has (an older one does not).
+  final bool hasPermissionMode;
+  final bool fastMode;
+
+  /// A Decision picks the model ("By decision"); [model] is only its fallback.
+  final bool modelByDecision;
+
+  /// Runs on the organization's saved provider keys, which decide what models it can use.
+  final bool savedCredentials;
+
+  /// The strategy its sessions run in (`host`, `srt`, …), which can have models of its own.
+  final String? execution;
 
   /// This member may change the agent (never an organization Viewer, nor someone it is shared with to chat only).
   /// An older server that does not say: no.
@@ -114,6 +157,8 @@ class Agent {
   final String? memoryProvider;
   final String? daemonId;
   final String? daemonName;
+
+  /// Its picture: an address, or `glyph:<name>:<#rrggbb>` for an icon the app draws itself ([agentIconOf]).
   final String? iconUrl;
   final bool builtin;
   final bool paused;
@@ -148,7 +193,7 @@ class Agent {
       placementKind: asStr(m['placementKind']),
       setId: asStr(m['setId']),
       daemonName: asStr(m['daemonName']),
-      iconUrl: asStr(m['iconUrl']),
+      iconUrl: agentIconOf(m),
       builtin: m['builtin'] == true,
       paused: m['pause'] == true,
       placementReady: m['placementReady'] != false,
@@ -158,6 +203,13 @@ class Agent {
       computers: AgentComputers.fromJson(m['computerUse']),
       canEdit: m['canEdit'] == true,
       lastModifiedAt: asStr(m['lastModifiedAt']),
+      effort: asStr(m['reasoningEffort']),
+      permissionMode: asStr(m['permissionMode']),
+      hasPermissionMode: m.containsKey('permissionMode'),
+      fastMode: m['fastMode'] == true,
+      modelByDecision: m['modelSelection'] != null,
+      savedCredentials: m['modelProvider'] != null,
+      execution: asStr(m['execution']),
     );
   }
 }

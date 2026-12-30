@@ -14,7 +14,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   `mine=true`) plus those shared with them by name, up to the newest 50 across both.
   All shows the newest 30 visible conversations. Both leave out tasks and memory dreams. The
   choice is kept on the device (`shared_preferences`). Either way unread conversations come first within what was
-  loaded, with a dot (see **Read and unread**). Phones also show **Recent artifacts** (the three last updated, and
+  loaded, with a dot (see **Read and unread**). Six show, each with the start of its last reply. Phones also show **Recent artifacts** (the three last updated, and
   All for the Artifacts page) where the deployment offers artifacts and there are any; the Mac has Artifacts in its
   sidebar instead.
 - **Approvals** (shield in the header, "All" on Home): Pending · N / Decided. Cards show agent, age, a "Join"
@@ -32,14 +32,19 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   failed with its reason, expired, already decided, not confirmed) until **Dismiss**.
 - **Agents**: list (status dot, model · daemon, new-chat button) → detail (description, Chat with,
   Status / Model / Runtime / Daemon, Channels, Recent sessions). Members who may edit the agent (the server's
-  `canEdit`, and a sign-in with write access) can change its display name and description there; everyone else sees
-  the page as before. If someone else changed the agent meanwhile, nothing is overwritten: the edits stay in the
+  `canEdit`, and a sign-in with write access) can change its display name, description, runtime, model, effort, Fast
+  mode and permission mode there; everyone else sees the page as before. Runtimes, models and modes are only those
+  the agent's daemon reports (for a group or Cloud, one online member's); choosing another runtime or model moves the
+  choices under it as the console does. A permission mode that never asks is confirmed first. With a By decision
+  model or saved provider keys only the permission mode can be changed. If someone else changed the agent meanwhile, nothing is overwritten: the edits stay in the
   sheet, the other person's text shows under the field, and Save tries again. **More settings in the console** at the
   bottom opens the agent's Edit dialog in the web console for the rest (sharing, secrets, tool permissions,
   integrations and so on): a Custom Tab on Android, Safari on iPhone, the default browser on the Mac. The page reads
   the agent again when the app comes back to the front. Agents are created and deleted in the console.
 - **Sessions**: filter by agent, integration, channel, trigger and type. Type starts with Conversations.
-  Choose any combination of Conversations, Tasks and Dreams. Clear all restores the default.
+  Choose any combination of Conversations, Tasks and Dreams. Clear all restores the default. The filters keep to one
+  line (it scrolls sideways on a narrow phone or with large text), and the notice about hidden conversations folds to one
+  line that a tap opens (`AccessNotice`), so the list gets the screen.
   A conversation held in the console or the app is named **Chat** (platform `webchat` on the wire), as in the console.
   The list shows the last reply and offers a new chat action. Unread conversations carry a dot and
   keep their place. The Sessions tab counts unread chats the member started, without meetings.
@@ -170,6 +175,9 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   focused on it. A chat thread several agents answered in (Slack and other chat apps) still reads
   one member at a time; a "To <agent> ▾" chip above the box says which member's session a message continues and
   picks another (not while a turn runs).
+- **Choosing an agent** (Home's ask box, New chat, Add an agent): a search field, then the four agents of the person's
+  latest chats, then the rest by name. An agent looks as in the console: the glyph and color picked for it (`Agent.icon`,
+  drawn from `lib/ui/agent_glyphs.dart`), its uploaded picture, or its runtime's mark.
 - **Starting a conversation with several agents**: Home's ask box has a "+" beside the agent choice, and the New
   chat picker (Sessions, the Mac's ⌘N) a "+" on each row: the agents gather as chips (the first is the primary,
   unmarked; a chip is removed by tapping it; up to 8). Agents that can't join are dimmed with the reason (offline,
@@ -195,13 +203,23 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   daemon still answers a second copy `busy` rather than running it). The relay's `resync` (the agent's machine
   relinked) asks for the same replay. If the turn can't be picked up it ends and the transcript reloads: without
   a word when the daemon no longer holds the turn (it is over), with a note above the box when the agent may
-  still be working (too much was missed, or the agent's machine is offline) or when an unanswered message may never
-  have arrived. With several agents each lane resumes on its own (`resume` names its `agentId`, with that lane's
+  still be working (its machine is offline) or when an unanswered message may never have arrived. A resume refused
+  because another device's was numbered higher (`stream_stale`), or because too much was missed (`stream_gap`), ends
+  nothing: `attach` tells the number to go above, or that the turn can only be waited for; then the chat stays busy,
+  Stop works, and the daemon is asked every 5 s (as the console does) until the turn is over and the transcript has
+  the reply. A turn given up with the note is asked about the same way: the note goes when the turn goes on here,
+  turns out to be over, or its reply is read. With several agents each lane resumes on its own (`resume` names its `agentId`, with that lane's
   generation and last index), a `resync` resumes only the agents it names, and a lane that can't be picked up ends
   alone, its note naming the agent. A message no agent answered yet is sent again as a whole (it names every agent).
-- **Opening a conversation mid-reply**: a webchat conversation that the list shows as working connects on open and
+- **Opening a conversation mid-reply**: a webchat conversation that the list shows as working, or whose last saved
+  row is a message or a step with no answer after it, connects on open and
   asks each agent's daemon for a reply still being written (`attach`); one that answers with a turn is resumed from
-  its start, so the reply streams in. An idle agent, an older daemon or a relay without `attach` changes nothing.
+  its start, so the reply streams in. Every sign that the conversation moved asks again while nothing runs here (at
+  most once a second), so an old list row, or a reply started on another device, is caught up with too. What the
+  replay repeats of the saved rows is left out, known by `toolCallId` and `postId` and never by its words
+  (`withoutSaved` in `live_turn.dart`): each step shows once and the newest message stays last. An idle agent, an
+  older daemon or a relay without `attach` changes nothing. When this look itself can't connect, nothing is
+  said: "Connection lost" is for a connection that was there, or that something waits for.
 - **Fill card** (live chat and task threads): an agent with computer use asks the person to fill a website form.
   Shows the computer, the website origin and title (and a frame's origin), the agent's reason as plain text, and
   one control per field; every secret is masked (with a show toggle). Fill sends `fill_submit` with only what was
@@ -397,6 +415,32 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   the link could open the file, it is not sent until the person says so. The button is absent without artifacts, for
   an organization Viewer, for a view-only sign-in and on a server without the route. Code:
   `lib/core/artifacts/upload.dart`, `lib/features/artifacts/artifact_upload.dart`.
+- **Meeting notes** (agentconnect `docs/designs/google-meeting-service.md` §8.4; shown only where `GET /runtime-config`
+  says `meetingService.enabled`, which is read together with the artifacts switch; otherwise no notes or transcript
+  show or are asked for). **Meeting notes** at the top of the Artifacts page opens the notes this account can view
+  (`GET /notes?kind=meeting`), once there are any. They are artifacts and open in the artifact viewer, which adds the
+  meeting's **Transcript**: a Notes | Transcript switch, or both beside each other in a Mac column of 860 pt or more.
+  The transcript names each speaker and the time of day, marks chat messages and stretches that were not
+  transcribed, and says when it is not final yet or was deleted; someone who may not read it gets the notes alone. Its
+  file comes from the meeting service through a signed link, fetched without the app's sign-in and never logged or
+  kept; an expired link is asked for again once. Meeting notes are read-only here: no Edit, Fork, Share, Rename,
+  Delete or Restore, whatever the CP's `permissions` say; More has **Open the conversation** where the account can
+  view it. In Sessions, a conversation opened for a meeting is marked **Meeting**, also once
+  the deployment's notetaker is turned off, as in the console. Code: `lib/core/meetings/`,
+  `lib/core/api/meetings.dart`, `lib/features/meetings/`.
+- **Google Meeting on an agent's page** (same design, §7 and §8.1; shown only where the deployment runs the notetaker
+  and the agent has the Google Meeting integration, which is added and removed in the console). **Join** asks for a
+  Google Meet link or code and sends the agent's notetaker; its sheet offers what the server says a join can do: what
+  to record (audio, audio and shared screens, or the transcript alone), to join as a guest, and who hosts the meeting.
+  A refusal says why in the sheet. Without an answer the app says that the notetaker may be on its way and never sends
+  it again by itself. Below Join are the agent's recent meetings: where the notetaker is (waiting to be let in, in the
+  call, ended and why, …), what is recorded now, when, and who sent it. A tap opens the notes, or the conversation
+  until there are any. The ⋯ button (a long press, a right-click on the Mac) also has Open in Google Meet and, for
+  someone who may, the audio and shared-screen recording switches during the call and **End call** (confirmed). The
+  list is read every 2 seconds while something is on its way, every 10 during a call and every 30 otherwise, and only
+  while the page is on screen with the app in front. A view-only sign-in sees the meetings without Join, switches or
+  End call. Approvals are not mentioned. Code: `lib/core/meetings/agent_meetings.dart`,
+  `lib/features/meetings/agent_meetings_card.dart`, `join_meeting_sheet.dart`.
 - **Opening an artifact tries again by itself** (artifacts.md §11.8; the console's `useLoadRetry`): a read that failed
   for want of an answer, on 408, 425, 429 or 5xx, or on a signature the store refused is made again after 1, 2, 4, 8,
   15, 30 and 30 seconds (±20%), at most two minutes after the first failure. It covers the artifact, its revision, the
@@ -1034,8 +1078,7 @@ as ids and a timestamp.
 - Approval decisions and the 409/503 paths were not exercised against live data (no pending request existed).
 - Queueing and steering mid-turn follow the protocol sources and unit tests; neither was exercised against a live daemon.
 - Resuming a turn after a reconnect follows the protocol sources and unit tests; not exercised against a live daemon.
-  A chat reopened mid-turn does not attach to the running turn (the console's `attach` probe), and a turn that
-  goes quiet on an open connection is not probed (the console's stall watch).
+  A turn that goes quiet on an open connection is not probed (the console's stall watch).
 - A live turn is shown from the chat stream until its reply is in the stored transcript (or, failing that, 3 s
   after the chat goes quiet); until then the turn's stored rows are hidden as a whole, not merged row by row.
 - Only English strings. Settings → Privacy opens agentconnect.md/privacy, Support opens the docs (no support page yet).

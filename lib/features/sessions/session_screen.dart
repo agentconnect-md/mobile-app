@@ -470,6 +470,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _sub = app.live?.events.listen((e) {
       final ids = widget.conversation.sessions.map((s) => s.sessionId);
       if (e.kind != 'connected' && e.sessionId != null && !ids.contains(e.sessionId)) return;
+      if (e.sessionId != null) _activity++;
       _refreshSoon();
     });
     _load();
@@ -478,6 +479,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _newProbe();
     _publish();
   }
+
+  /// Signals that this conversation moved, during this visit.
+  int _activity = 0;
 
   void _refreshSoon() {
     _debounce?.cancel();
@@ -662,6 +666,12 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final at = x.lastActivityAt;
     return at != null && DateTime.now().difference(at) < const Duration(minutes: 2);
   }
+
+  /// The saved transcript stops before an answer: a question, a step. Then a reply may be on its way however old the
+  /// list row is, and an agent that is only starting up sends no sign of it. A question of the agent's connects when it
+  /// is answered.
+  bool get _unanswered =>
+      _items.isNotEmpty && const {ItemKind.user, ItemKind.reasoning, ItemKind.tool}.contains(_items.last.kind);
 
   Set<String> get _agentIds => widget.conversation.sessions.map((s) => s.agentId).toSet();
 
@@ -924,7 +934,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           byAuthor: _agentIds.length > 1,
           onRoster: conv.sessions.length > 1 ? _openParticipants : null,
           // A webchat conversation opened while an agent may still be writing picks the reply up live.
-          attachOnOpen: s.isWebchat && conv.sessions.any(_mayBeWriting),
+          attachOnOpen: s.isWebchat && (_activity > 0 || _unanswered || conv.sessions.any(_mayBeWriting)),
+          activity: _activity,
           usage: s.usage,
           model: s.model ?? agent?.model,
           onReload: () => _load(silent: true),

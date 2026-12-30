@@ -294,6 +294,11 @@ class ChatController extends ChangeNotifier {
 
   final List<LiveItem> items = [];
   ChatConn conn = ChatConn.connecting;
+
+  /// Worth telling that the connection is gone: there was one, or something here waits for one. Not when a saved chat
+  /// was only being looked at for a running reply.
+  bool get missesConnection => conn == ChatConn.lost && (_wasReady || !idle);
+  bool _wasReady = false;
   bool busy = false;
   bool offline = false;
   bool forbidden = false;
@@ -566,6 +571,7 @@ class ChatController extends ChangeNotifier {
     _ready = false;
     // As when the socket closes: verdicts asked for on it never come, and agents' own turns end here.
     _resuming = _attaching = _lenient = false;
+    _stopAsking();
     for (final l in _lanes.values) {
       if (l.turnId != _turnId && !l.resumable) l.done = true;
     }
@@ -593,6 +599,7 @@ class ChatController extends ChangeNotifier {
     _ready = false;
     // Verdicts asked for on that connection never come.
     _resuming = _attaching = _lenient = false;
+    _stopAsking();
     // Agents' own turns aren't resumed: their lanes end here and the transcript reload shows them.
     for (final l in _lanes.values) {
       if (l.turnId != _turnId && !l.resumable) l.done = true;
@@ -654,6 +661,7 @@ class ChatController extends ChangeNotifier {
         _ready = true;
         _attempt = 0;
         conn = ChatConn.ready;
+        _wasReady = true;
         for (final r in _pendingRun) {
           _write(r);
         }
@@ -671,9 +679,11 @@ class ChatController extends ChangeNotifier {
           s.resent = true;
           _write(s.frame);
         }
+        _attachWaiting = 0;
         _recover();
         _recoverOthers();
         _probeAttach();
+        _askAgain();
       case AckFrame(turnId: final id?) when _steerIds.contains(id):
         final s = _steers.remove(id);
         if (s != null) _settleSteer(id, s, f);
@@ -708,12 +718,9 @@ class ChatController extends ChangeNotifier {
       case ResumedFrame(:final accepted, :final reason) when multi:
         final lane = _resumingLane(f.turnId, f.agentId);
         if (lane != null) _settleLaneResume(lane, accepted, reason);
-      case AttachedFrame(:final accepted, :final turnId):
+      case AttachedFrame():
         if (_attachWaiting > 0) _attachWaiting--;
-        // A miss is idle (`stream_not_found`), an older daemon (`unsupported`) or no link: nothing to pick up.
-        if (accepted && turnId != null && !_lanes.containsKey('$turnId ${f.agentId ?? _defaultAgent}')) {
-          _attached(turnId, f.agentId, f.generation);
-        }
+        _settleAttach(f);
       case ResumedFrame(:final accepted, :final turnId, :final reason):
         // Only the verdict this connection waits for, on the turn still running.
         if (!_resuming || (turnId != null && turnId != _turnId)) break;
@@ -721,6 +728,11 @@ class ChatController extends ChangeNotifier {
         _resuming = _attaching = _lenient = false;
         if (accepted) {
           // The stream is on this connection: what was missed comes replayed.
+          _unacked = null;
+          _asked.clear();
+          _askTries = 0;
+        } else if ((reason == 'stream_stale' || reason == 'stream_gap') && _ask(_defaultAgent, _turnId)) {
+          // Running, but not to be had this way: the daemon says how, or when it is over.
           _unacked = null;
         } else if (lenient && (reason == 'stream_stale' || reason == 'no_agent')) {
           // Not now (no daemon link yet, or a newer resume holds the stream).
@@ -869,9 +881,11 @@ class ChatController extends ChangeNotifier {
           }
         }
         error = StateError('frame');
-      case ErrorFrame() when _attachWaiting > 0 && !busy:
-        // A relay that predates `attach` answers the probe `unrecognized frame`: nothing to pick up.
+      case ErrorFrame() when _attachWaiting > 0 && !_resuming && (!busy || _asked.isNotEmpty):
+        // A relay that predates `attach` answers the probe `unrecognized frame`: nothing to pick up, or to ask.
         _attachWaiting = 0;
+        _noAttach = true;
+        _giveUpAsking();
       case ErrorFrame():
         if (_resuming && _lenient) {
           // The relay couldn't deliver a resume it asked for: the turn goes on.
@@ -1034,6 +1048,11 @@ class ChatController extends ChangeNotifier {
     if (accepted) {
       lane.acked = true;
       _unacked = null;
+      _asked.remove(lane.agentId);
+      _askTries = 0;
+    } else if ((reason == 'stream_stale' || reason == 'stream_gap') && _ask(lane.agentId, lane.turnId)) {
+      lane.acked = true;
+      _unacked = null;
     } else if (lenient && (reason == 'stream_stale' || reason == 'no_agent')) {
       // Not now: the lane waits for the next resync.
     } else if (attaching && reason == 'stream_not_found') {
@@ -1055,6 +1074,7 @@ class ChatController extends ChangeNotifier {
       ..statusLine = null
       ..waitingApproval = false;
     if (why != null) note = ComposerNote(why, 1, lane.agentId);
+    if (why == ComposerNoteKind.turnLost) _keepAsking(lane.agentId, lane.turnId);
     if (lane.turnId == _turnId) _endIfSettled();
   }
 
@@ -1065,11 +1085,192 @@ class ChatController extends ChangeNotifier {
   void _probeAttach() {
     if (!attachOnReady || _attachAsked || busy || thread != null || anyThread) return;
     _attachAsked = true;
+    _probedAt = clock();
     final ids = roster.isEmpty ? [agentId] : [for (final p in roster) p.agentId];
-    _attachWaiting = ids.length;
     for (final id in ids) {
-      _write(_encode({'type': 'attach', 'agentId': id, ..._scope}));
+      _writeAttach(id);
     }
+  }
+
+  void _writeAttach(String agent) {
+    _attachWaiting++;
+    _write(_encode({'type': 'attach', 'agentId': agent, ..._scope}));
+  }
+
+  DateTime? _probedAt;
+  Timer? _probeTimer;
+
+  /// The conversation moved: a reply started elsewhere never reaches this connection by itself, so while nothing
+  /// runs here the agents are asked again, at most once a second.
+  void probe() {
+    if (_disposed || _noAttach || thread != null || anyThread || busy || streaming) return;
+    if (!_ready) {
+      attachOnReady = true;
+      _attachAsked = false;
+      return;
+    }
+    if (_probeTimer?.isActive ?? false) return;
+    final at = _probedAt;
+    final wait = at == null ? Duration.zero : const Duration(seconds: 1) - clock().difference(at);
+    void ask() {
+      if (_disposed || !_ready || busy || streaming) return;
+      attachOnReady = true;
+      _attachAsked = false;
+      _probeAttach();
+    }
+    if (wait <= Duration.zero) return ask();
+    _probeTimer = Timer(wait, ask);
+  }
+
+  /// The relay doesn't know `attach`: nothing more is asked.
+  bool _noAttach = false;
+
+  /// The running turns the daemon was asked about, by agent: its resume was numbered below another device's
+  /// (`stream_stale`), or their start is gone and they can only be waited for (`stream_gap`).
+  final Map<String, String> _asked = {};
+
+  /// Resumes refused as stale in a row: two devices must not outbid each other for ever.
+  int _askTries = 0;
+
+  /// The turns given up with a note, by agent. The daemon is asked about them until it says they are over, or they
+  /// go on here after all.
+  final Map<String, String> _lost = {};
+  Timer? _askTimer;
+
+  /// As the console's `UNSTREAMED_REPROBE_MS`.
+  static const _askEvery = Duration(seconds: 5);
+
+  /// How many turns given up here turned out to be over since: the transcript holds their replies now.
+  int turnsOver = 0;
+
+  /// [items] holds a turn replayed from its start by [_attached], whose first rows may be saved already.
+  bool pickedUp = false;
+
+  bool get _canAsk => _ready && !_noAttach && !anyThread && (thread == null || _scope.isNotEmpty);
+
+  /// Asks where [agent]'s running [turn] stands; false when nobody can say.
+  bool _ask(String agent, String? turn) {
+    if (turn == null || !_canAsk || ++_askTries > 5) return false;
+    _asked[agent] = turn;
+    _writeAttach(agent);
+    return true;
+  }
+
+  void _askSoon() {
+    if (_askTimer?.isActive ?? false) return;
+    _askTimer = Timer(_askEvery, _askAgain);
+  }
+
+  void _askAgain() {
+    if (_disposed || !_canAsk) return;
+    for (final agent in {..._asked.keys, ..._lost.keys}) {
+      _writeAttach(agent);
+    }
+  }
+
+  void _stopAsking() {
+    _askTimer?.cancel();
+    _asked.clear();
+    _askTries = 0;
+  }
+
+  /// Nobody can say any more: the turns asked about end with the note.
+  void _giveUpAsking() {
+    final asked = {..._asked};
+    _stopAsking();
+    for (final MapEntry(key: agent, value: turn) in asked.entries) {
+      _endAsked(agent, turn, ComposerNoteKind.turnLost);
+    }
+    _lost.clear();
+  }
+
+  void _endAsked(String agent, String turn, ComposerNoteKind? why) {
+    if (multi) {
+      final lane = _lanes['$turn $agent'];
+      if (lane != null && !lane.done) _endLane(lane, why);
+    } else if (busy && _turnId == turn) {
+      _loseTurn(why);
+    }
+  }
+
+  /// The daemon's answer to `attach`: to the probe on open, or about a turn that is asked for.
+  void _settleAttach(AttachedFrame f) {
+    final agent = multi ? f.agentId ?? _defaultAgent : _defaultAgent;
+    final turn = f.accepted ? f.turnId : null;
+    final gap = !f.accepted && f.reason == 'stream_gap';
+    if (_asked[agent] case final asked?) {
+      if (turn == asked) return _follow(agent, asked, f.generation);
+      if (gap && (f.turnId ?? asked) == asked) return _askSoon();
+      _asked.remove(agent);
+      _askTries = 0;
+      final over = turn != null || gap || f.reason == 'stream_not_found';
+      _endAsked(agent, asked, over ? null : ComposerNoteKind.turnLost);
+    } else if (_lost[agent] case final lost?) {
+      if (turn == lost || (gap && f.turnId == lost)) {
+        _lost.remove(agent);
+        _dropLostNote(agent);
+        return turn == null ? _await(agent, lost) : _follow(agent, lost, f.generation);
+      }
+      if (f.reason == 'no_agent') return _askSoon();
+      _lost.remove(agent);
+      if (turn != null || gap || f.reason == 'stream_not_found') {
+        _dropLostNote(agent);
+        turnsOver++;
+      }
+    }
+    // A miss is idle (`stream_not_found`), an older daemon (`unsupported`) or no link: nothing to pick up.
+    if (turn != null) {
+      if (!_lanes.containsKey('$turn $agent')) _attached(turn, f.agentId, f.generation);
+    } else if (gap && f.turnId != null && (multi ? !_lanes.containsKey('${f.turnId} $agent') : !busy)) {
+      _await(agent, f.turnId!);
+    }
+  }
+
+  void _dropLostNote(String agent) {
+    final n = note;
+    if (n?.kind == ComposerNoteKind.turnLost && (n!.agentId == null || n.agentId == agent)) note = null;
+  }
+
+  /// [turn] runs on, on this connection again, after the last output applied here.
+  void _follow(String agent, String turn, int? generation) {
+    if (multi) {
+      final lane = _run(agent, turn);
+      lane.resumeGen = max(lane.resumeGen, generation ?? 0);
+      _resumeLane(lane);
+      return;
+    }
+    busy = true;
+    _turnId = turn;
+    _turnSocket = _socket;
+    _resumeGen = max(_resumeGen, generation ?? 0);
+    _resume();
+  }
+
+  /// [turn] runs, but its start is gone: it can be stopped and waited for, and the transcript has it at the end.
+  void _await(String agent, String turn) {
+    if (multi) {
+      _run(agent, turn).statusLine = 'thinking';
+    } else {
+      if (_turnId != turn) _openTurn(turn, _socket);
+      busy = true;
+      _turnId = turn;
+      _turnSocket = _socket;
+    }
+    statusLine = 'thinking';
+    _asked[agent] = turn;
+    _askSoon();
+  }
+
+  ChatLane _run(String agent, String turn) {
+    if (!busy) {
+      busy = true;
+      _turnId = turn;
+      _turnSocket = _socket;
+    }
+    return _lane(turn, agent)
+      ..done = false
+      ..acked = true
+      ..resumable = turn != _turnId;
   }
 
   /// Lanes picked up on open that aren't the running turn resume on a new connection on their own.
@@ -1084,17 +1285,22 @@ class ChatController extends ChangeNotifier {
   /// agent's different turn streams in a lane of its own, and each is replayed from its start.
   void _attached(String turnId, String? agent, int? generation) {
     if (!multi) {
-      if (busy && turnId != _turnId) return;
-      _openTurn(turnId, 0);
+      if (busy) return;
+      // On this connection: opening it asks for nothing by itself. A second, lower-numbered resume would be
+      // refused as stale and end the turn here.
+      _openTurn(turnId, _socket);
+      statusLine = 'thinking';
+      pickedUp = true;
       _resumeGen = generation ?? 0;
-      _unacked = null;
       _resume();
       return;
     }
     if (!busy) {
       busy = true;
       _turnId = turnId;
+      _turnSocket = _socket;
     }
+    pickedUp = true;
     final lane = _lane(turnId, agent)
       ..acked = true
       ..resumable = turnId != _turnId
@@ -1118,6 +1324,7 @@ class ChatController extends ChangeNotifier {
   /// unless it is known to be over. The transcript reload that follows shows
   /// what the agent saved.
   void _loseTurn(ComposerNoteKind? why) {
+    if (why == ComposerNoteKind.turnLost && !multi && _turnId != null) _keepAsking(_defaultAgent, _turnId!);
     _endLanes();
     busy = false;
     statusLine = null;
@@ -1128,6 +1335,12 @@ class ChatController extends ChangeNotifier {
     _nextOwnTurn();
   }
 
+  void _keepAsking(String agent, String turn) {
+    if (_noAttach) return;
+    _lost[agent] = turn;
+    _askSoon();
+  }
+
   /// Clears what was kept to recover the turn that ended (or to start one).
   void _forget() {
     _unacked = null;
@@ -1136,6 +1349,9 @@ class ChatController extends ChangeNotifier {
     _turnSocket = 0;
     _resumeGen = 0;
     _resuming = _attaching = _lenient = false;
+    // Another agent's turn that goes on in its own lane is still asked about.
+    _asked.removeWhere((agent, turn) => !multi || (_lanes['$turn $agent']?.done ?? true));
+    _askTries = 0;
   }
 
   /// Sends the oldest queued message once nothing is running.
@@ -1407,6 +1623,7 @@ class ChatController extends ChangeNotifier {
     _steerable = false;
     _orderer = OutputOrderer();
     _segments.clear();
+    _lost.clear();
     _lanes.removeWhere((_, l) => l.done);
     _turnId = newTurnId();
     items.last.turnId = _turnId;
@@ -1453,11 +1670,17 @@ class ChatController extends ChangeNotifier {
 
   /// Drops the finished live turns once the saved transcript shows them, so
   /// a turn isn't listed twice (transcript above, live copy below). Doesn't
-  /// notify: it is called while the view is about to rebuild anyway.
-  void dropSettled() {
+  /// notify: it is called while the view is about to rebuild anyway. [whole]:
+  /// it holds the last reply too, so a note that it could not be had goes.
+  void dropSettled({bool whole = false}) {
     if (busy || streaming) return;
     items.clear();
     _lanes.clear();
+    pickedUp = false;
+    if (whole && const {ComposerNoteKind.turnLost, ComposerNoteKind.turnUnconfirmed}.contains(note?.kind)) {
+      note = null;
+      _lost.clear();
+    }
   }
 
   /// A lane is still being written: an agent-started turn can outlive the person's.
@@ -1638,6 +1861,7 @@ class ChatController extends ChangeNotifier {
     _ready = true;
     _socket++;
     conn = ChatConn.ready;
+    _wasReady = true;
   }
 
   /// Tests: the connection closed.
@@ -1660,6 +1884,8 @@ class ChatController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _retry?.cancel();
+    _askTimer?.cancel();
+    _probeTimer?.cancel();
     _ws?.close();
     _ws = null;
     super.dispose();

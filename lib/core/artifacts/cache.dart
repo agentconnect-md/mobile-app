@@ -13,6 +13,7 @@ class ArtifactsAvailability {
   static final Map<String, bool> _known = {};
   static final Map<String, ArtifactMobileHost?> _hosts = {};
   static final Map<String, String?> _contentDomains = {};
+  static final Map<String, bool> _meetings = {};
   static final Map<String, Future<bool>> _asking = {};
   static final Map<String, Object> _failures = {};
 
@@ -30,6 +31,7 @@ class ArtifactsAvailability {
         _hosts[base] = config.artifactsMobileHost;
         _contentDomains[base] = config.artifactsContentDomain;
         _transfers[base] = config.fileTransfer;
+        _meetings[base] = config.meetingsEnabled;
         _failures.remove(base);
         return config.artifactsEnabled;
       } catch (e) {
@@ -81,11 +83,20 @@ class ArtifactsAvailability {
     return _contentDomains[client.apiBase];
   }
 
+  /// Whether the deployment runs the meeting notetaker, as the same read reported it. Nothing about meetings shows,
+  /// and nothing is asked about them, unless it does.
+  static Future<bool> meetings(ApiClient client) async {
+    await of(client);
+    return _meetings[client.apiBase] ?? false;
+  }
+
   /// A refusal that says the deployment has no artifacts (409 `ARTIFACTS_NOT_ENABLED`) settles it for that server.
   static void sawNotEnabled(String apiBase) => _known[apiBase] = false;
 
   @visibleForTesting
-  static void debugSet(String apiBase, bool? enabled, {ArtifactMobileHost? mobileHost, String? contentDomain}) {
+  static void debugSet(String apiBase, bool? enabled,
+      {ArtifactMobileHost? mobileHost, String? contentDomain, bool meetings = false}) {
+    _meetings[apiBase] = meetings;
     _hosts[apiBase] = mobileHost;
     _contentDomains[apiBase] = contentDomain;
     _places.remove(apiBase);

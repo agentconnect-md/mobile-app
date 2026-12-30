@@ -1,3 +1,6 @@
+import 'dart:math';
+
+import '../../core/webchat/attachments.dart' show splitFilesMarker;
 import '../../core/webchat/chat_controller.dart';
 import 'bubbles.dart';
 
@@ -76,6 +79,46 @@ bool liveTurnStored(List<Entry> tail, List<LiveItem> live, {required bool waited
   if (sent == null) return waited;
   final at = tail.lastIndexWhere((e) => e is UserEntry && e.text.trim() == sent);
   return at >= 0 && (waited || at < tail.length - 1);
+}
+
+/// A turn picked up mid-reply is replayed from its start, though the transcript may hold its first steps, or all of
+/// it with newer messages after. What [stored] (the rows shown) already has stays where it is; [live] keeps what comes
+/// after the last of it, and cards. A row the live copy has gone past leaves [stored] for it.
+///
+/// Rows are known by the ids the daemon gives both (`toolCallId`; `postId`, the stream's `segmentId`), never by their
+/// words: the same answer may have been given before.
+({List<Entry> stored, List<LiveItem> live}) withoutSaved(List<Entry> older, List<Entry> stored, List<LiveItem> live) {
+  final saved = <String, Entry>{
+    for (final e in older.followedBy(stored))
+      if (e case ToolEntry(toolCallId: final id?) || AgentEntry(postId: final id?)) id: e,
+  };
+  if (saved.isEmpty) return (stored: stored, live: live);
+  bool whole(Entry e, LiveItem i) => switch (e) {
+        ToolEntry(:final status) => status == 'completed' || status == 'failed' || status == i.status,
+        AgentEntry(:final text) => splitFilesMarker(i.text).$1.trim().length <= text.trim().length,
+        _ => true,
+      };
+  Entry? rowOf(LiveItem i) =>
+      i.kind == LiveKind.tool || i.kind == LiveKind.agent ? (i.key == null ? null : saved[i.key]) : null;
+  // Per agent: a room's streams are written side by side.
+  final past = <String?, int>{};
+  for (final (n, i) in live.indexed) {
+    final row = rowOf(i);
+    if (row != null && whole(row, i)) past[i.agentId] = n;
+  }
+  bool open(LiveItem i) => switch (i.kind) {
+        LiveKind.user || LiveKind.elicit || LiveKind.capability => true,
+        LiveKind.fill => i.fillOutcome == null,
+        _ => false,
+      };
+  // A row that names no agent went by with whichever wrote after it.
+  final latest = past.values.fold(-1, max);
+  final rest = [
+    for (final (n, i) in live.indexed)
+      if (open(i) || n > (i.agentId == null ? latest : past[i.agentId] ?? -1)) i,
+  ];
+  final replaced = {for (final i in rest) ?rowOf(i)};
+  return (stored: replaced.isEmpty ? stored : [for (final e in stored) if (!replaced.contains(e)) e], live: rest);
 }
 
 /// The saved copy wins. Keep ordinary rows in their original order, placing

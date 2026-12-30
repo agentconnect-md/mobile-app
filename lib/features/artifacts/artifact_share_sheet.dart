@@ -53,8 +53,8 @@ Future<bool> showArtifactShareSheet(
 }
 
 /// Whether Share is offered on [a]: on the sharing model to anyone who can view it (read-only without the right to
-/// share, as the console does); before it, only with write access.
-bool artifactShareOffered(AppState app, Artifact a) => app.canWrite || a.sharing != null;
+/// share, as the console does); before it, only with write access. Never on a meeting's notes.
+bool artifactShareOffered(AppState app, Artifact a) => a.meetingId == null && (app.canWrite || a.sharing != null);
 
 /// Older servers without the sharing model still use the latest link and its audience controls.
 /// Any previous revision links are listed only for revocation.

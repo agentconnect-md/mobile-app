@@ -15,6 +15,7 @@ import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../desktop/desktop_nav.dart';
 import '../files/file_kind.dart';
+import '../meetings/meeting_notes_page.dart';
 import '../nav.dart';
 import 'artifact_card.dart';
 import 'artifact_edit.dart';
@@ -277,6 +278,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
                 final a = _rows.where((r) => r.id == id).firstOrNull;
                 open != null && a != null ? open(a) : openArtifact(context, id, title: title);
               }),
+            MeetingNotesLink(refresh: _generation),
             _filtersBar(context, l),
             ..._body(context, l),
           ],

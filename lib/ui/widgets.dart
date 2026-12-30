@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../core/api/models.dart';
+import 'agent_glyphs.dart';
 import 'theme.dart';
 import 'icons.dart';
 import 'platform.dart';
@@ -231,18 +233,19 @@ class AgentAvatar extends StatelessWidget {
     final p = context.pal;
     Widget fallback() => RuntimeMark(runtime: runtime, name: name, size: size);
     final url = iconUrl;
+    final glyph = url != null && url.startsWith('glyph:') ? _GlyphIcon.parse(url, size) : null;
     final inner = ClipRRect(
       borderRadius: BorderRadius.circular(size * 0.24),
       child: SizedBox(
         width: size,
         height: size,
-        child: url != null && url.startsWith('https://')
+        child: glyph ?? (url != null && url.startsWith('https://')
             ? Image.network(url,
                 fit: BoxFit.cover,
                 errorBuilder: (_, _, _) => fallback(),
                 // Icons are public images; no credential is sent.
                 headers: const {'User-Agent': 'AgentConnect-iOS/1.0'})
-            : fallback(),
+            : fallback()),
       ),
     );
     return SizedBox(
@@ -259,6 +262,37 @@ class AgentAvatar extends StatelessWidget {
         if (showDot)
           Positioned(right: 0, bottom: 0, child: StatusDot(color: dot, size: size * 0.28)),
       ]),
+    );
+  }
+}
+
+/// An agent's chosen glyph, white on its color, or the brand mark (`glyph:<name>:<#rrggbb>`, see `agentIconOf`).
+class _GlyphIcon extends StatelessWidget {
+  const _GlyphIcon._(this.name, this.color, this.size);
+  final String name;
+  final Color? color;
+  final double size;
+
+  static Widget? parse(String icon, double size) {
+    final parts = icon.split(':');
+    if (parts.length != 3) return null;
+    final [_, name, hex] = parts;
+    if (name == 'agentconnect') return _GlyphIcon._(name, null, size);
+    final rgb = hex.length == 7 ? int.tryParse(hex.substring(1), radix: 16) : null;
+    if (rgb == null || agentGlyphSvg(name) == null) return null;
+    return _GlyphIcon._(name, Color(0xFF000000 | rgb), size);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final plate = color;
+    if (plate == null) {
+      return ColoredBox(color: context.pal.surface, child: Center(child: BrandMark(size: size * 0.72)));
+    }
+    final side = size * 0.56;
+    return ColoredBox(
+      color: plate,
+      child: Center(child: SvgPicture.string(agentGlyphSvg(name)!, width: side, height: side)),
     );
   }
 }
