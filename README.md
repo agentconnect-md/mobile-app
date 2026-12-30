@@ -435,7 +435,14 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   newest line unless the reader went up. The notes are read again every 10 seconds until half an hour after the call and
   change in place, keeping how far they were read. All of that only while the page is on screen with the app in front.
   The transcript comes from the meeting service through signed links, fetched without the app's sign-in and never logged
-  or kept; an expired link is asked for again. Meeting notes are read-only here: no Edit, Fork, Share, Rename,
+  or kept; an expired link is asked for again. After the call the **recording** plays at the bottom of the page: play and
+  pause, a time bar that marks where audio was off, the speed (0.5× to 2×) and, where the notetaker came back into the
+  call, the part. In the transcript a line's play button plays just that line; one said while audio was off is marked
+  **No audio**. A part is downloaded whole when it is first wanted, into a temporary folder that goes with the page (what
+  an ended app left behind goes at the next start). On iOS and the Mac it is put from Ogg into a CAF file first, without
+  coding it anew (`ogg_caf.dart`), because Apple's player finds the wrong places in a long Ogg file. It goes on with the
+  phone locked or another app in front, stops for a call, and shows in the system's playback controls (`Playback.swift`,
+  `Playback.kt`). Where nothing was kept the bar says why. Meeting notes are read-only here: no Edit, Fork, Share, Rename,
   Delete or Restore, whatever the CP's `permissions` say; More has **Open the conversation** where the account can
   view it. In Sessions, a conversation opened for a meeting is marked **Meeting**, also once
   the deployment's notetaker is turned off, as in the console. Code: `lib/core/meetings/`,
@@ -1026,7 +1033,8 @@ Geist and Geist Mono fonts (`assets/fonts`, SIL Open Font License, `OFL-Geist.tx
 mobile_scanner (QR sign-in camera; on Android the bundled ML Kit barcode model), flutter_secure_storage (Keychain), local_auth (Face ID), shared_preferences (non-secret prefs: current account, read positions, Home's My chats | All),
 crypto (SHA-256 for PKCE), flutter_svg (artifact SVGs; draws no script), connectivity_plus (is this device on
 cellular, for the large-artifact question), webview_flutter with webview_flutter_android and
-webview_flutter_wkwebview (the artifact web view; the bridge itself is the app's own native code), and Android's
+webview_flutter_wkwebview (the artifact web view; the bridge itself is the app's own native code), just_audio and
+audio_session (a meeting's recording: the platforms' own players, AVPlayer and Media3 ExoPlayer, and pausing for a call), and Android's
 `androidx.webkit` (the main-frame-only bridge) and `androidx.core` (`FileProvider`). Android: `com.google.firebase:firebase-messaging` (native, no Flutter plugin) for server
 push; inert without a `google-services.json`, no Analytics. `androidx.work:work-runtime-ktx` (native, no Flutter
 plugin) for the background checks: a Kotlin worker starts the Dart check itself, so it shares the app's
@@ -1043,6 +1051,8 @@ the same two in plaintext through Google or Apple (an organization can hide titl
 APNs token and the installation id are sent only to the organization's own server and never logged.
 Android's background checks keep only session and approval ids of what they last saw (preferences), never a
 title, a name or message text.
+A meeting's recording is downloaded only to play it, to a temporary folder deleted with the page. While it plays, the
+system's playback controls (the lock screen too) show the meeting's title.
 How far a conversation was read is kept on the device as a session id and a transcript seq, nothing else; what
 the app sends the server about reading is session ids (`PUT /sessions/read-state`), which the Control Plane keeps
 as ids and a timestamp.
@@ -1053,6 +1063,8 @@ as ids and a timestamp.
   Links for `/<org>/artifacts/<id>` and `/share/<token>` reach the app only once each console's
   `apple-app-site-association` and `assetlinks.json` list those paths. Viewing and sharing have been tested against
   fake servers only, not on a device.
+- A meeting's recording: the lock screen, a call coming in, and headphones pulled out have not been tried on a phone.
+  A line is found by the transcript's times, which can be a few hundredths of a second off late in a long recording.
 - Artifact web view on iOS and the Mac: it uses WebKit's default website data store (webview_flutter can't hand it
   a separate one), cleared when the last account signs out. On iOS, artifacts of a server other than the build's two
   (console and content domain in `WKAppBoundDomains`) open in the browser or QuickLook, since WKWebView runs no

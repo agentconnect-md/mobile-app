@@ -3,6 +3,11 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <!-- Android 13+: asked for when notifications are turned on in Settings. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- A meeting's recording goes on sounding with the app in the background (Playback.kt). None of these asks the
+         person anything. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <application
         android:label="AgentConnect"
         android:name="${applicationName}"
@@ -83,6 +88,11 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT"/>
             </intent-filter>
         </service>
+        <!-- Only while a meeting's recording plays, or is paused with its page open. -->
+        <service
+            android:name=".PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback"/>
         <!-- "Open with another app" for an artifact (ArtifactHost.kt): read grants for files in
              cache/artifact-open only, one URI at a time. -->
         <provider

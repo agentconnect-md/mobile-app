@@ -2,11 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../core/api/meetings.dart';
+import '../../core/api/api_client.dart';
 import '../../core/artifacts/cache.dart';
 import '../../core/artifacts/files.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/meetings/notes_follow.dart';
+import '../../core/meetings/player.dart';
 import '../../core/meetings/transcript.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/icons.dart';
@@ -14,6 +15,7 @@ import '../../ui/platform.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import 'meeting_transcript_view.dart';
+import 'recording_bar.dart';
 
 enum _View { notes, transcript }
 
@@ -22,15 +24,27 @@ enum _View { notes, transcript }
 /// transcript isn't this person's to read. During the call the transcript grows and the notes are read again, while
 /// this is on screen and the app in front.
 class MeetingNotes extends StatefulWidget {
-  const MeetingNotes({super.key, required this.meetingId, required this.notes, this.onReadNotes, this.fetch});
+  const MeetingNotes({
+    super.key,
+    required this.meetingId,
+    required this.notes,
+    this.onReadNotes,
+    this.title = '',
+    this.fetch,
+    this.newPlayer,
+  });
   final String? meetingId;
   final Widget notes;
 
   /// Reads the notes again: the agent may have written a newer revision.
   final VoidCallback? onReadNotes;
 
-  /// Fetches signed files; a test passes its own.
+  /// The meeting's name, for the system's playback controls.
+  final String title;
+
+  /// Fetches signed files, and plays the recording; a test passes its own.
   final SignedFetch? fetch;
+  final MeetingPlayer Function(ApiClient client, String org, String meetingId)? newPlayer;
 
   @override
   State<MeetingNotes> createState() => _MeetingNotesState();
@@ -45,10 +59,11 @@ class _MeetingNotesState extends State<MeetingNotes> with WidgetsBindingObserver
   final _notesKey = GlobalKey();
   final _transcriptKey = GlobalKey();
   MeetingTranscript? _transcript;
+  MeetingPlayer? _player;
   String? _asked;
 
-  /// When the call ended has been asked for.
-  bool _ended = false;
+  /// The transcript has been read: while it grows there is no recording yet.
+  bool _settled = false;
   _View _view = _View.notes;
   late final _follow = NotesFollow(() => widget.onReadNotes?.call());
   bool _onScreen = false;
@@ -79,12 +94,14 @@ class _MeetingNotesState extends State<MeetingNotes> with WidgetsBindingObserver
   void _setActive() {
     final on = _onScreen && _inFront;
     _transcript?.active = on;
+    _player?.active = on;
     _follow.active = on;
   }
 
   @override
   void didUpdateWidget(MeetingNotes old) {
     super.didUpdateWidget(old);
+    _player?.title = widget.title;
     unawaited(_open());
   }
 
@@ -94,7 +111,9 @@ class _MeetingNotesState extends State<MeetingNotes> with WidgetsBindingObserver
     _asked = id;
     _transcript?.dispose();
     _transcript = null;
-    _ended = false;
+    _player?.dispose();
+    _player = null;
+    _settled = false;
     _follow.meeting(live: false);
     final app = AppScope.read(context);
     final org = app.current?.orgId;
@@ -103,32 +122,37 @@ class _MeetingNotesState extends State<MeetingNotes> with WidgetsBindingObserver
     if (!await ArtifactsAvailability.meetings(client) || !mounted || _asked != id) return;
     final t = MeetingTranscript(client: client, org: org, meetingId: id, fetch: widget.fetch);
     t.addListener(() => _transcriptChanged(t));
-    setState(() => _transcript = t);
+    setState(() {
+      _transcript = t;
+      _player = (widget.newPlayer?.call(client, org, id) ??
+          MeetingPlayer(client: client, org: org, meetingId: id, fetch: widget.fetch))
+        ..title = widget.title;
+    });
     _setActive();
     unawaited(t.load());
   }
 
   /// Follows the notes while the transcript grows, and for a while after the call.
   void _transcriptChanged(MeetingTranscript t) {
-    switch (t.state) {
-      case TranscriptState.live:
-        _follow.meeting(live: true);
-      case TranscriptState.ready when !_ended:
-        _ended = true;
-        unawaited(_askEnd(t));
-      default:
+    if (t.state == TranscriptState.loading) return;
+    final live = t.state == TranscriptState.live || t.state == TranscriptState.growing;
+    if (live) {
+      _follow.meeting(live: true);
+    } else if (!_settled) {
+      unawaited(_askEnd(t));
     }
+    if (_settled == !live) return;
+    setState(() => _settled = !live);
   }
 
   Future<void> _askEnd(MeetingTranscript t) async {
     // A call that ended before these eyes did so just now, or the service says when.
-    DateTime? at = t.wasLive ? DateTime.now() : null;
-    try {
-      at = await t.client.meetingEndedAt(t.org, t.meetingId) ?? at;
-    } catch (_) {
-      // The notes are only not read again by themselves.
+    final now = t.wasLive ? DateTime.now() : null;
+    final player = _player!;
+    await player.load();
+    if (mounted && identical(t, _transcript)) {
+      _follow.meeting(live: false, endedAt: player.recording?.endedAt ?? now);
     }
-    if (mounted && identical(t, _transcript)) _follow.meeting(live: false, endedAt: at);
   }
 
   @override
@@ -136,6 +160,7 @@ class _MeetingNotesState extends State<MeetingNotes> with WidgetsBindingObserver
     WidgetsBinding.instance.removeObserver(this);
     _follow.dispose();
     _transcript?.dispose();
+    _player?.dispose();
     super.dispose();
   }
 
@@ -143,14 +168,22 @@ class _MeetingNotesState extends State<MeetingNotes> with WidgetsBindingObserver
   Widget build(BuildContext context) {
     final notes = KeyedSubtree(key: _notesKey, child: widget.notes);
     final transcript = _transcript;
-    if (transcript == null) return notes;
+    final player = _player;
+    if (transcript == null || player == null) return notes;
+    return Column(children: [
+      Expanded(child: _withTranscript(notes, transcript, player)),
+      if (_settled) RecordingBar(player: player),
+    ]);
+  }
+
+  Widget _withTranscript(Widget notes, MeetingTranscript transcript, MeetingPlayer player) {
     return ListenableBuilder(
       listenable: transcript,
       builder: (context, _) {
         if (transcript.state == TranscriptState.hidden) return notes;
         final l = AppLocalizations.of(context);
         final p = context.pal;
-        final pane = KeyedSubtree(key: _transcriptKey, child: MeetingTranscriptView(transcript: transcript));
+        final pane = KeyedSubtree(key: _transcriptKey, child: MeetingTranscriptView(transcript: transcript, player: player));
         final size = MediaQuery.sizeOf(context);
         if (isMacOS && size.width >= _besideFrom) {
           // Each side is measured against its own width, as a screen is against its column.

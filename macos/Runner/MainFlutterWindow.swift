@@ -64,6 +64,7 @@ class MainFlutterWindow: NSWindow {
     ArtifactHost.register(
       with: flutterViewController.registrar(forPlugin: "AgentConnectArtifactHost"),
       registry: flutterViewController)
+    Playback.register(with: flutterViewController.registrar(forPlugin: "AgentConnectPlayback"))
 
     super.awakeFromNib()
   }

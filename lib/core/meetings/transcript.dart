@@ -22,8 +22,13 @@ class TranscriptDay extends TranscriptItem {
 
 /// What one person said, or typed in the meeting's chat.
 class TranscriptLine extends TranscriptItem {
-  const TranscriptLine(super.at, {required this.text, this.speaker, this.chat = false});
+  const TranscriptLine(super.at,
+      {required this.text, this.speaker, this.chat = false, this.startMs = 0, this.endMs = 0});
   final String text;
+
+  /// When it was said, on the meeting's clock.
+  final int startMs;
+  final int endMs;
 
   /// Null when the speaker isn't known.
   final String? speaker;
@@ -60,7 +65,14 @@ List<TranscriptItem> transcriptTimeline(DateTime startedAt, Iterable<dynamic> se
     final text = asStr(s['text'])?.trim() ?? '';
     if (text.isEmpty) continue;
     final speaker = asStr(s['speaker'])?.trim() ?? '';
-    items.add((i, TranscriptLine(at, text: text, speaker: speaker.isEmpty ? null : speaker, chat: s['chat'] == true)));
+    items.add((i, TranscriptLine(
+          at,
+          text: text,
+          speaker: speaker.isEmpty ? null : speaker,
+          chat: s['chat'] == true,
+          startMs: from.round(),
+          endMs: (end is num && end.isFinite ? end : from).round(),
+        )));
   }
   items.sort((a, b) {
     final byTime = a.$2.at.compareTo(b.$2.at);

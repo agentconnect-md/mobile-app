@@ -23,6 +23,7 @@ import io.flutter.plugin.common.MethodChannel
  */
 class MainActivity : FlutterFragmentActivity() {
     private var channel: MethodChannel? = null
+    private var playback: Playback? = null
     private var pending: MethodChannel.Result? = null
     private var leftForBrowser = false
 
@@ -34,6 +35,8 @@ class MainActivity : FlutterFragmentActivity() {
     private var initialOpen: Map<String, Any>? = null
 
     override fun onDestroy() {
+        // The engine goes with the activity, and the sound with it.
+        playback?.stop()
         if (channel != null) Push.toDart = null
         if (channel != null && BackgroundPoll.foreground === channel) BackgroundPoll.foreground = null
         super.onDestroy()
@@ -52,6 +55,8 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         flutterEngine.plugins.add(ArtifactHost(this))
+        val playbackChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "agentconnect/playback")
+        playback = Playback(applicationContext, playbackChannel).also { playbackChannel.setMethodCallHandler(it) }
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "agentconnect/native")
         channel = ch
         ch.setMethodCallHandler { call, result ->

@@ -354,8 +354,4 @@ extension MeetingsApi on ApiClient {
     if (link == null) throw BadResponseException();
     return link;
   }
-
-  /// When the notetaker left the call; null while it is in one. Errors as [meetingTranscript].
-  Future<DateTime?> meetingEndedAt(String org, String meetingId) async => asDate(
-      asMap(await request('GET', '/orgs/$org/meetings/${Uri.encodeComponent(meetingId)}/recording'))['endedAt']);
 }

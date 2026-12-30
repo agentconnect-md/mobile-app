@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart' show DateFormat;
 
+import '../../core/meetings/player.dart';
 import '../../core/meetings/transcript.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/icons.dart';
@@ -11,11 +12,17 @@ import '../../ui/widgets.dart';
 /// A meeting's transcript from its start: who said what and when, chat messages, and the stretches that were not
 /// transcribed.
 class MeetingTranscriptView extends StatelessWidget {
-  const MeetingTranscriptView({super.key, required this.transcript});
+  const MeetingTranscriptView({super.key, required this.transcript, this.player});
   final MeetingTranscript transcript;
 
+  /// Plays a line, where the recording has it.
+  final MeetingPlayer? player;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      player == null ? _view(context) : ListenableBuilder(listenable: player!, builder: (context, _) => _view(context));
+
+  Widget _view(BuildContext context) {
     final l = AppLocalizations.of(context);
     final items = transcript.items;
     return switch (transcript.state) {
@@ -94,7 +101,11 @@ class MeetingTranscriptView extends StatelessWidget {
           ),
         );
       case TranscriptLine(:final at, :final speaker, :final text, :final chat):
-        return Padding(
+        final player = transcript.state == TranscriptState.ready ? this.player : null;
+        final plays = player?.spanOf(item) != null;
+        final on = plays && identical(player!.line, item);
+        final sounds = on && (player.playing || player.loading);
+        final words = Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -111,9 +122,34 @@ class MeetingTranscriptView extends StatelessWidget {
                   const SizedBox(width: 4),
                   Flexible(child: Text(l.meetingChatMessage, style: TextStyle(fontSize: 12, color: p.secondary))),
                 ]),
+              if (player?.saidWhileOff(item) ?? false)
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(AppIcons.volumeOff, size: 12, color: p.secondary),
+                  const SizedBox(width: 4),
+                  Flexible(child: Text(l.transcriptNoAudio, style: TextStyle(fontSize: 12, color: p.secondary))),
+                ]),
             ]),
             const SizedBox(height: 2),
             Text(text, style: const TextStyle(fontSize: 15, height: 1.45)),
+          ]),
+        );
+        if (!plays) return words;
+        return DecoratedBox(
+          // A little wider than the line, whose words stay where the others' are.
+          decoration: BoxDecoration(
+            color: on ? p.brandSoft : null,
+            border: on ? Border.all(color: p.brandSoft, width: 6, strokeAlign: BorderSide.strokeAlignOutside) : null,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: words),
+            IconButton(
+              tooltip: sounds
+                  ? l.recordingPause
+                  : l.transcriptPlay(speaker ?? l.meetingUnknownSpeaker, time.format(at)),
+              onPressed: () => player!.toggleLine(item),
+              icon: Icon(sounds ? AppIcons.pause : AppIcons.playArrow, size: 20, color: on ? p.accent : p.secondary),
+            ),
           ]),
         );
     }

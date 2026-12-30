@@ -45,6 +45,9 @@ import UserNotifications
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "AgentConnectArtifactHost") {
       ArtifactHost.register(with: registrar)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "AgentConnectPlayback") {
+      Playback.register(with: registrar)
+    }
   }
 }
 
