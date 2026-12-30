@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/api/models.dart';
+import '../../core/api/runtime_models.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/webchat/legacy_task_calls.dart';
 import '../../core/read_state.dart';
@@ -18,6 +19,7 @@ import '../../core/webchat/roster_edit.dart';
 import '../../core/coordinator.dart' show roomBlock;
 import '../../l10n/app_localizations.dart';
 import '../../ui/theme.dart';
+import '../approvals/approval_parts.dart' show RunningSteps;
 import '../home/home_screen.dart' show SendButton;
 import '../sessions/task_results.dart';
 import 'attachment_views.dart';
@@ -464,6 +466,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     _text.addListener(_onDraftChanged);
     widget.rosterEdit?.addListener(_onRosterEdit);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadModels();
       if (!mounted || widget.readOnly) return;
       if (widget.connectOnOpen || widget.attachOnOpen) _ensure();
       _initAttach();
@@ -505,6 +508,8 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(ChatView old) {
     super.didUpdateWidget(old);
+    final was = old.runDefaults?.agent ?? old.agent;
+    if (was?.daemonId != _runAgent?.daemonId || was?.runtime != _runAgent?.runtime) _loadModels();
     if (old.coordinatorActions?.sessionId != widget.coordinatorActions?.sessionId ||
         old.coordinatorActions?.agentId != widget.coordinatorActions?.agentId) {
       _taskCalls?.dispose();
@@ -724,22 +729,23 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   /// Messages sent live so far, to tell a send from other chat activity.
   int _sentCount = 0;
 
-  List<String>? _fallbackModels;
+  Agent? get _runAgent => widget.runDefaults?.agent ?? widget.agent;
+
+  /// What the agent's runtime offers: the names and the choice of models.
+  List<RuntimeModel> _offered() => AppScope.read(context).orgData?.modelsOf(_runAgent) ?? const [];
+
+  Future<void> _loadModels() async {
+    if (widget.runDefaults == null && widget.model == null) return;
+    await AppScope.read(context).orgData?.loadModels(_runAgent);
+    if (mounted) setState(() {});
+  }
 
   Future<void> _openRun() async {
     final chat = _ensure();
     final d = widget.runDefaults!;
-    final a = d.agent;
-    if (_fallbackModels == null && a?.daemonId != null) {
-      final app = AppScope.read(context);
-      try {
-        _fallbackModels = await app.client.runtimeModels(app.current!.orgId, a!.daemonId!, a.runtime);
-      } catch (_) {
-        _fallbackModels = const [];
-      }
-    }
+    await _loadModels();
     if (!mounted) return;
-    await showRunSettings(context, chat: chat, defaults: d, fallbackModels: _fallbackModels ?? const []);
+    await showRunSettings(context, chat: chat, defaults: d, offered: _offered());
   }
 
   List<SkillRow>? _skills;
@@ -792,12 +798,12 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final runtime = d != null && widget.footnote == null && c?.conn != ChatConn.readOnly && app.canWrite && !_multi;
     if (!runtime) return out;
     final run = c?.run;
-    final model = run?.model ?? d.model;
     final effort = run?.effort ?? d.effort;
     final perm = run?.permissionMode ?? d.permissionMode;
-    final models = run?.models ?? (_fallbackModels?.isEmpty ?? true ? null : _fallbackModels);
+    final offered = _offered();
+    final (models, model) = modelChoices(run?.models, offered, d.modelOf(c));
     if (models != null && models.isNotEmpty) {
-      out.add(ControlCommand(ControlName.model, [for (final m in models) ControlChoice(m, m, current: m == model)]));
+      out.add(ControlCommand(ControlName.model, [for (final m in models) ControlChoice(m, modelName(m, offered), current: m == model)]));
     }
     final efforts = run?.efforts;
     if (efforts != null && efforts.isNotEmpty) {
@@ -1132,57 +1138,60 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     }
     return Column(children: [
       Expanded(
-        child: TranscriptScroll(
-          key: _list,
-          messageCount: entries.where((e) => e is UserEntry || e is AgentEntry).length,
-          openAtLatest: widget.focusSeq == null,
-          openAt: _newKey,
-          onFollowing: widget.onAtLatest,
-          // While landing on a linked message, build every row so it can be found.
-          buildAll: focusing && !_highlight && _focusKey.currentContext == null,
-          earlier: [
-            ?widget.earlier,
-            ...rowsOf(older),
-          ],
-          rows: [
-            if (widget.headerSliver != null && live.isEmpty) widget.headerSliver!,
-            ...rowsOf(entries),
-            ...widget.trailing,
-            // MCP writes the agent asked for here, waiting for the conversation's owner.
-            // Asked over REST, so it shows before the chat connects (which waits for a first send).
-            if (mcpConversation != null && !readOnly && app.canWrite && app.current != null)
-              McpApprovalStrip(
-                key: ValueKey('mcp:$mcpConversation'),
-                client: app.client,
-                orgId: app.current!.orgId,
-                agentId: widget.agentId,
-                conversationId: mcpConversation,
-                // Where tasks write under this conversation's grant, each answers its own.
-                raisedHere: widget.thread != null ||
-                        widget.header.any(
-                            (e) => e is ThreadFooterEntry || e is HandedEntry || e is InThreadEntry || e is TaskEntry)
-                    ? mcpRaisedIn(widget.header)
-                    : null,
-                turnRunning: c?.busy ?? false,
-                onDecided: _notify,
-              ),
-            if (multi && c != null)
-              for (final lane in c.lanes.where((l) => !l.done)) _LaneStatus(lane: lane, agent: agentOf(lane.agentId))
-            else if (status != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(36, 6, 0, 0),
-                child: Row(children: [
-                  SizedBox(width: 12, height: 12, child: Spinner(strokeWidth: 1.5, color: p.tertiary)),
-                  const SizedBox(width: 8),
-                  Flexible(child: Text(status, style: TextStyle(color: p.secondary, fontSize: 13))),
-                ]),
-              ),
-            if (c?.offline == true)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(l.agentOffline(widget.agentName), style: TextStyle(color: p.paused, fontSize: 13)),
-              ),
-          ],
+        child: RunningSteps(
+          titles: runningSteps(entries),
+          child: TranscriptScroll(
+            key: _list,
+            messageCount: entries.where((e) => e is UserEntry || e is AgentEntry).length,
+            openAtLatest: widget.focusSeq == null,
+            openAt: _newKey,
+            onFollowing: widget.onAtLatest,
+            // While landing on a linked message, build every row so it can be found.
+            buildAll: focusing && !_highlight && _focusKey.currentContext == null,
+            earlier: [
+              ?widget.earlier,
+              ...rowsOf(older),
+            ],
+            rows: [
+              if (widget.headerSliver != null && live.isEmpty) widget.headerSliver!,
+              ...rowsOf(entries),
+              ...widget.trailing,
+              // MCP writes the agent asked for here, waiting for the conversation's owner.
+              // Asked over REST, so it shows before the chat connects (which waits for a first send).
+              if (mcpConversation != null && !readOnly && app.canWrite && app.current != null)
+                McpApprovalStrip(
+                  key: ValueKey('mcp:$mcpConversation'),
+                  client: app.client,
+                  orgId: app.current!.orgId,
+                  agentId: widget.agentId,
+                  conversationId: mcpConversation,
+                  // Where tasks write under this conversation's grant, each answers its own.
+                  raisedHere: widget.thread != null ||
+                          widget.header.any(
+                              (e) => e is ThreadFooterEntry || e is HandedEntry || e is InThreadEntry || e is TaskEntry)
+                      ? mcpRaisedIn(widget.header)
+                      : null,
+                  turnRunning: c?.busy ?? false,
+                  onDecided: _notify,
+                ),
+              if (multi && c != null)
+                for (final lane in c.lanes.where((l) => !l.done)) _LaneStatus(lane: lane, agent: agentOf(lane.agentId))
+              else if (status != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(36, 6, 0, 0),
+                  child: Row(children: [
+                    SizedBox(width: 12, height: 12, child: Spinner(strokeWidth: 1.5, color: p.tertiary)),
+                    const SizedBox(width: 8),
+                    Flexible(child: Text(status, style: TextStyle(color: p.secondary, fontSize: 13))),
+                  ]),
+                ),
+              if (c?.offline == true)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(l.agentOffline(widget.agentName), style: TextStyle(color: p.paused, fontSize: 13)),
+                ),
+            ],
+          ),
         ),
       ),
       SafeArea(
@@ -1298,11 +1307,17 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
                             : widget.runDefaults != null && widget.footnote == null
                             ? Align(
                                 alignment: Alignment.centerLeft,
-                                child: RunChips(chat: c, defaults: widget.runDefaults!, onOpen: _openRun),
+                                child: RunChips(
+                                    chat: c, defaults: widget.runDefaults!, models: _offered(), onOpen: _openRun),
                               )
                             : Padding(
                                 padding: const EdgeInsets.only(left: 4),
-                                child: Text(widget.footnote ?? widget.model ?? '',
+                                child: Text(
+                                    widget.footnote ??
+                                        switch (c?.run?.model ?? widget.model) {
+                                          final model? => modelName(model, _offered()),
+                                          null => '',
+                                        },
                                     maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 12)),
                               ),
                       ),

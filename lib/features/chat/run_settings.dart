@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/api/models.dart';
+import '../../core/api/runtime_models.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/webchat/chat_controller.dart';
 import '../../core/webchat/frames.dart';
@@ -34,13 +35,20 @@ class RunDefaults {
   final String? effort;
   final String? permissionMode;
   final Agent? agent;
+
+  /// The model the conversation runs on: what it reported last, else what it was opened with.
+  String? modelOf(ChatController? chat) => chat?.run?.model ?? model;
 }
 
 /// "claude-sonnet… · high" and "Auto" chips under the message box.
 class RunChips extends StatelessWidget {
-  const RunChips({super.key, required this.chat, required this.defaults, required this.onOpen});
+  const RunChips(
+      {super.key, required this.chat, required this.defaults, this.models = const [], required this.onOpen});
   final ChatController? chat;
   final RunDefaults defaults;
+
+  /// The models offered, which name the one that runs.
+  final List<RuntimeModel> models;
   final VoidCallback onOpen;
 
   @override
@@ -48,7 +56,7 @@ class RunChips extends StatelessWidget {
     final l = AppLocalizations.of(context);
     final p = context.pal;
     final run = chat?.run;
-    final model = run?.model ?? defaults.model;
+    final model = defaults.modelOf(chat);
     final effort = run?.effort ?? defaults.effort;
     final perm = run?.permissionMode ?? defaults.permissionMode;
     Widget chip(Widget child) => InkWell(
@@ -76,7 +84,7 @@ class RunChips extends StatelessWidget {
                   showDot: false),
               const SizedBox(width: 6),
               Flexible(
-                child: Text([model, if (effort != null) effortLabel(l, effort).toLowerCase()].join(' · '),
+                child: Text([modelName(model, models), if (effort != null) effortLabel(l, effort).toLowerCase()].join(' · '),
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 12, color: p.ink)),
               ),
             ])),
@@ -94,10 +102,22 @@ class RunChips extends StatelessWidget {
   }
 }
 
+/// The models to choose from (what the session reports, else what its runtime offers), and which one of them
+/// [current] is. A model that is not offered comes first, so what runs is always in the list. Null: none known.
+(List<String>?, String?) modelChoices(List<String>? reported, List<RuntimeModel> offered, String? current) {
+  final ids = reported ?? (offered.isEmpty ? null : [for (final m in offered) m.id]);
+  if (ids == null || current == null || current.isEmpty) return (ids, current);
+  final known = runtimeModelFor(current, [
+    for (final id in ids) offered.where((m) => m.id == id).firstOrNull ?? RuntimeModel(id),
+  ]);
+  if (known != null) return (ids, known.id);
+  return (ids.isEmpty ? ids : [current, ...ids], current);
+}
+
 /// Model / Effort / Permission for the session's next turn, from what the
 /// session reports (no invented options). Changes go over the live chat.
 Future<void> showRunSettings(BuildContext context,
-    {required ChatController chat, required RunDefaults defaults, List<String> fallbackModels = const []}) {
+    {required ChatController chat, required RunDefaults defaults, List<RuntimeModel> offered = const []}) {
   final app = AppScope.read(context);
   return showAppSheet<void>(
     context: context,
@@ -106,16 +126,16 @@ Future<void> showRunSettings(BuildContext context,
     showDragHandle: true,
     builder: (_) => AppScope(
       state: app,
-      child: _RunSheet(chat: chat, defaults: defaults, fallbackModels: fallbackModels),
+      child: _RunSheet(chat: chat, defaults: defaults, offered: offered),
     ),
   );
 }
 
 class _RunSheet extends StatelessWidget {
-  const _RunSheet({required this.chat, required this.defaults, required this.fallbackModels});
+  const _RunSheet({required this.chat, required this.defaults, required this.offered});
   final ChatController chat;
   final RunDefaults defaults;
-  final List<String> fallbackModels;
+  final List<RuntimeModel> offered;
 
   @override
   Widget build(BuildContext context) {
@@ -125,10 +145,10 @@ class _RunSheet extends StatelessWidget {
       listenable: chat,
       builder: (context, _) {
         final RunStatus? run = chat.run;
-        final model = run?.model ?? defaults.model;
+        final current = defaults.modelOf(chat);
         final effort = run?.effort ?? defaults.effort;
         final perm = run?.permissionMode ?? defaults.permissionMode;
-        final models = run?.models ?? (fallbackModels.isEmpty ? null : fallbackModels);
+        final (models, model) = modelChoices(run?.models, offered, current);
         final efforts = run?.efforts;
         final perms = run?.permissionModes;
         Widget radioRow(String title, String? sub, bool selected, VoidCallback onTap, {bool monoTitle = false, Color? color}) =>
@@ -167,7 +187,8 @@ class _RunSheet extends StatelessWidget {
             if (models != null && models.isNotEmpty) ...[
               SectionHeader(l.fieldModel, trailing: defaults.agent?.runtime),
               GroupCard(children: [
-                for (final m in models) radioRow(m, null, m == model, () => chat.setModel(m), monoTitle: true),
+                for (final m in models) if (modelName(m, offered) case final name)
+                    radioRow(name, null, m == model, () => chat.setModel(m), monoTitle: name == m),
               ]),
             ],
             if (efforts != null && efforts.isNotEmpty) ...[
