@@ -354,8 +354,9 @@ class _AgentMoveSheetState extends State<AgentMoveSheet> {
                 t.place,
                 moveTargetName(l, t),
                 detail: [
-                  if (t.kind == MoveKind.cloud) l.moveCloudBody,
-                  if (t.kind == MoveKind.group && t.daemons > 0) l.moveGroupBody(t.daemons),
+                  // With a reason why not, that is what matters.
+                  if (t.kind == MoveKind.cloud && t.block == null) l.moveCloudBody,
+                  if (t.kind == MoveKind.group && t.block == null) l.moveGroupBody(t.daemons),
                   if (t.place == here) l.moveHere,
                 ].join(' '),
                 note: t.block == null ? null : moveBlockText(l, t),
