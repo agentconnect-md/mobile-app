@@ -334,20 +334,51 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final now = _boxNow();
     if (now == _box) return;
     final before = _box;
-    // Agents added or removed before the first message: what already waits for just those stays theirs, and this text
-    // stays where it was.
+    // Agents added or removed before the first message, and something waits for just those already: neither may be lost.
     if (before != null &&
         before.startsWith('n:') &&
         (now?.startsWith('n:') ?? false) &&
         _keeps &&
         DraftStore.instance.has(_owner!, now!)) {
-      return;
+      Set<String> agents(String box) => box.substring(2).split(',').toSet();
+      // Only added (an @ pick does it mid-sentence): what is being written stays in view and in its box, which nobody
+      // new sees. Otherwise the boxes change places, so nothing meant for the ones left is kept for the one removed.
+      final writing = _text.text.trim().isNotEmpty || !(_tray?.isEmpty ?? true);
+      if (writing && agents(now).containsAll(agents(before))) return;
+      return _swapBox(before, now);
     }
     _box = now;
     if (!_keeps) return;
     if (before != null) DraftStore.instance.write(_owner!, before, '');
     if (now != null && _text.text.isNotEmpty) DraftStore.instance.write(_owner!, now, _text.text);
   }
+
+  /// Puts away what is unsent for [from] and takes out what waits for [to].
+  void _swapBox(String from, String to) {
+    final store = DraftStore.instance;
+    final owner = _owner!;
+    store.write(owner, from, _text.text);
+    _box = to;
+    final text = store.read(owner, to) ?? '';
+    _keptText = text;
+    _setDraft(text);
+    if (_tray case final tray?) {
+      final kept = store.unstash(owner, to);
+      _tray = _newTray(tray.orgId, tray.uploads, tray.transfer);
+      if (kept != null) _tray!.adopt(kept);
+      _tray!.addListener(_onTray);
+      tray.removeListener(_onTray);
+      store.stash(owner, from, tray);
+    }
+  }
+
+  AttachTray _newTray(String org, bool uploads, FileTransferConfig? transfer) => AttachTray(
+        client: AppScope.read(context).client,
+        orgId: org,
+        agentId: widget.agentId,
+        uploads: uploads,
+        transfer: transfer,
+      );
 
   void _onTray() {
     if (mounted) setState(() {});
@@ -1069,13 +1100,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
         (daemon.features.contains(fileTransferFeature) && daemon.features.contains(uploadPreviewsFeature));
     if (!mounted) return;
     setState(() {
-      final tray = _tray = AttachTray(
-        client: app.client,
-        orgId: org,
-        agentId: widget.agentId,
-        uploads: transfer != null && daemonOk,
-        transfer: transfer,
-      );
+      final tray = _tray = _newTray(org, transfer != null && daemonOk, transfer);
       // What was picked here before, while the app runs.
       if (_owner case final owner?) {
         final box = _box;
