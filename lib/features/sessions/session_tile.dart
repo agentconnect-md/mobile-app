@@ -100,7 +100,7 @@ class SessionTile extends StatelessWidget {
               const SizedBox(height: 2),
               Row(children: [
                 if (preview) ...[SourceGlyph(c.source, size: 11), const SizedBox(width: 5)],
-                Expanded(
+                Flexible(
                   child: Text.rich(
                       TextSpan(children: [
                         TextSpan(text: sessionMeta(l, c)),
@@ -109,12 +109,6 @@ class SessionTile extends StatelessWidget {
                           TextSpan(
                               text: l.sessionCoordinator,
                               style: TextStyle(fontFamily: sansFamily, color: p.brandText)),
-                        ],
-                        if (preview && s.meeting && !large) ...[
-                          const TextSpan(text: ' · '),
-                          TextSpan(
-                              text: l.sessionMeeting,
-                              style: TextStyle(fontFamily: sansFamily, color: p.secondary)),
                         ],
                         if (previewInline && previewText != null)
                           TextSpan(
@@ -125,6 +119,11 @@ class SessionTile extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: mono(context, size: 12)),
                 ),
+                // Beside the line, so a long agent name or place never pushes it out.
+                if (preview && s.meeting && !large) ...[
+                  Text(' · ', style: mono(context, size: 12)),
+                  Text(l.sessionMeeting, style: TextStyle(fontSize: 12, color: p.secondary)),
+                ],
               ]),
               if (preview && s.coordinator && large)
                 Text(l.sessionCoordinator, style: TextStyle(fontSize: 12, color: p.brandText)),

@@ -573,6 +573,28 @@ no new server route.
 - Session rows carry `meeting: true` on a conversation opened for a meeting. `mine=true` leaves those out (#5356), so
   Home's My chats has none.
 
+## Google Meeting: joining and during the call (2026-12-30; from agentconnect origin/main, not yet run live)
+- `GET /orgs/{org}/agents/{id}/meeting-integration` → `{integration: {addedAt, …} | null, included}`. `included: false`:
+  the plan has no meetings; past ones stay listed. The app only reads it.
+- `GET /orgs/{org}/agents/{id}/meetings` → `{meetings: [{meetingId, sessionId, state, attempt?, step?, reason?, tries?,
+  code, title?, notesArtifactId?, invitedBy?, canLeave, sessionPending?, record, audioOn?, screenOn?, audioKept?,
+  screensKept?, transcriptIssue?, createdAt, admittedAt?, endedAt?}], outOfCredits?, transcribeOnly?, screens?,
+  hosted?}`, newest first. The last three say what a join may ask for; an older server leaves them out, and the app
+  then doesn't offer it. Without `audioOn` / `screenOn` there is no such switch. 404 on a server without the route:
+  the card stays hidden.
+- `state`: `joining` (then `attempt` and `step` say how far), `in_call`, `rejoining`, `ended`, `failed` (then `reason`).
+  Unknown values are shown in general words.
+- `POST /orgs/{org}/agents/{id}/meetings` `{url, record: 'audio'|'screen'|'none', joinMode?: 'anonymous', hosted?:
+  'ours'|'other'}` → `{meetingId, sessionId, state, record}`. `record` in the answer is what it really records. Not
+  idempotent, so never repeated. Refusals by `code`: `MEETING_LINK_INVALID`, `MEETING_INTEGRATION_MISSING`,
+  `MEETING_ALREADY_JOINED`, `MEETING_BUSY`, `MEETING_NO_ACCOUNT`, `AGENT_PAUSED`, `NO_DAEMON`, `DAEMON_FEATURE_MISSING`,
+  `FEATURE_NOT_INCLUDED`, `MEETING_TRANSCRIBE_ONLY_UNAVAILABLE`, `MEETING_SCREENS_UNAVAILABLE`, `ORG_SUSPENDED`. A 5xx
+  may still have sent the notetaker.
+- `GET /orgs/{org}/sessions/{id}/meeting` → `{meeting: {state, …} | null}`, for a join the list doesn't have yet.
+- `POST /orgs/{org}/sessions/{id}/meetings/{meetingId}/leave` makes the notetaker leave; 409 once it is over.
+- `POST …/audio` and `POST …/screen` `{on}` → `{on}`, how the switch then stands: unchanged when the call could not be
+  told. 409 out of the call.
+
 ## Editing an agent (2026-12-30; from agentconnect `agents.ts`, `dto/index.ts` and `AgentDetailView.tsx` at 463da58c, not yet run live)
 - `GET /orgs/{org}/agents/{id}` carries `canEdit` (never a Viewer, nor someone the agent is shared with to chat only)
   and `lastModifiedAt`. Settings, sharing, call policy, workspace and moves all advance `lastModifiedAt`.

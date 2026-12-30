@@ -109,3 +109,75 @@ class FakeSignedFetch extends SignedFetch {
 }
 
 Finder inTranscript(Finder f) => find.descendant(of: find.byType(MeetingTranscriptView), matching: f);
+
+const agentId = 'a-1';
+
+/// One of an agent's meetings as `GET /agents/{id}/meetings` lists it.
+Map<String, Object?> meetingRow({
+  String id = meetingId,
+  String session = 's-1',
+  String state = 'in_call',
+  Map<String, Object?> more = const {},
+}) =>
+    {
+      'meetingId': id,
+      'sessionId': session,
+      'state': state,
+      'code': 'abc-defg-hij',
+      'record': 'audio',
+      'canLeave': state != 'ended' && state != 'failed',
+      'createdAt': '2026-12-29T09:00:00.000Z',
+      ...more,
+    };
+
+/// The agent's meeting routes on top of [FakeMeetingApi]: what each answers is set by the test, an [Exception] is
+/// thrown, and every POST is in [sent].
+class FakeJoinApi extends FakeMeetingApi {
+  Object integration = {
+    'integration': {'addedAt': '2026-12-01T00:00:00.000Z'},
+    'included': true,
+  };
+
+  /// The list's answer; a test changes it as the meeting goes on.
+  Object list = {'meetings': <Object?>[]};
+  Object? sessionAnswer = {'meeting': null};
+  Object joinAnswer = {'meetingId': meetingId, 'sessionId': 's-new', 'state': 'joining', 'record': 'audio'};
+  Object leaveAnswer = {'state': 'in_call', 'reached': true};
+
+  /// A switch's answer; null says what was asked.
+  Object? switchAnswer;
+
+  /// Held until completed, to look at the moment in between.
+  Future<void>? hold;
+  final sent = <(String, Object?)>[];
+
+  int get lists => askedPaths.where((p) => p == '/orgs/org/agents/$agentId/meetings').length - joins;
+  int get joins => sent.where((s) => s.$1 == '/orgs/org/agents/$agentId/meetings').length;
+
+  Object? _give(Object? answer) => answer is Exception ? throw answer : answer;
+
+  @override
+  Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
+    if (method == 'POST') {
+      asked.add((method, path, {}));
+      sent.add((path, body));
+      await hold;
+      if (path.endsWith('/leave')) return _give(leaveAnswer);
+      if (path.endsWith('/audio') || path.endsWith('/screen')) return _give(switchAnswer ?? {'on': (body! as Map)['on']});
+      return _give(joinAnswer);
+    }
+    if (path.endsWith('/meeting-integration')) {
+      asked.add((method, path, {}));
+      return _give(integration);
+    }
+    if (path == '/orgs/org/agents/$agentId/meetings') {
+      asked.add((method, path, {}));
+      return _give(list);
+    }
+    if (path.startsWith('/orgs/org/sessions/') && path.endsWith('/meeting')) {
+      asked.add((method, path, {}));
+      return _give(sessionAnswer);
+    }
+    return super.request(method, path, query: query, body: body);
+  }
+}
