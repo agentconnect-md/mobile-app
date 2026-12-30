@@ -21,8 +21,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   tag for join requests, the server's secret-masked request in a code box, the conversation link and the
   server's options as given (reject, always, once), side by side only while every label fits on one line, otherwise
   one under another: a label is never cut. A request longer than six lines opens in full with **Show whole command**.
-  The server sends the first 240 characters of a request: in the conversation the card takes the rest from the running
-  step, and where it can't, it says that the end is missing. "Always allow" asks for Face ID / passcode first.
+  The server sends the first 240 characters of a request: the card then says that the end is missing and, in the
+  conversation, shows the running step that starts the same way under it. "Always allow" asks for Face ID / passcode first.
   **Waiting for you** (Pending tab, while the screen is open): what the org's assistant-mode agents wait on a
   person for, read per agent (`GET /agents/{id}/assistant/drafts`, agents this account may edit; refreshed every
   45 s and on pull). A message draft shows where it would post, the exact text, who approves and when it lapses,

@@ -249,7 +249,7 @@ class _ToolGroupEntry extends Entry {
   final List<ToolEntry> tools;
 }
 
-/// The titles of the steps still running, which an approval card completes its request from.
+/// The titles of the steps still running, for an approval card whose request came cut short.
 List<String> runningSteps(List<Entry> entries) => [
       for (final e in entries)
         for (final t in e is _ToolGroupEntry ? e.tools : [if (e is ToolEntry) e])
