@@ -76,7 +76,7 @@ class AgentMove extends ChangeNotifier {
     } on ApiException catch (e) {
       final refused = e.status < 500 && e.status != 408 || e.code == 'ORG_STANDING_UNAVAILABLE';
       if (refused) return _fail(e);
-      _brokeOff = e.status == 503 && _ownFailure.hasMatch(e.message ?? '');
+      _brokeOff = e.status == 503 && _ownFailures.any((e.message ?? '').startsWith);
       await _look();
     } catch (_) {
       await _look();
@@ -95,7 +95,18 @@ class AgentMove extends ChangeNotifier {
 
   /// How the server words a move it broke off ("target daemon bootstrap failed"). Any other 503 may be a gateway's,
   /// with the move still under way behind it.
-  static final _ownFailure = RegExp(r'\b(agent|daemon|source|target|placement)\b');
+  static const _ownFailures = [
+    'source daemon cutover failed',
+    'failed to record source coordinator retirement',
+    'failed to release source session affinities',
+    'failed to persist agent placement',
+    'target bootstrap failed and target detach was not confirmed',
+    'target daemon bootstrap failed',
+    'target daemon repair failed',
+    'agent definition did not stabilize',
+    'agent placement changed during move',
+    'agent registry definitions could not be',
+  ];
 
   Future<void> _look() async {
     final Agent a;

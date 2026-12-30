@@ -389,7 +389,7 @@ void main() {
     }
 
     test('of a gateway leaves the move open, with or without a message', () async {
-      for (final m in [null, 'Service Unavailable', 'no healthy upstream']) {
+      for (final m in [null, 'Service Unavailable', 'no healthy upstream', 'no healthy target available']) {
         final (api, move) = await start(m);
         expect(move.state, MoveState.unsure, reason: m);
         await move.start(agentOf(api), to, const []);
