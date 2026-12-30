@@ -33,8 +33,9 @@ int storedBefore(List<Entry> stored, int mark) {
 }
 
 /// What to show of [stored] beside the live copy: everything before the live
-/// turns' stored rows, and after that independent task results and messages
-/// from people that the live chat doesn't show itself.
+/// turns' stored rows, and after that independent task results, questions (one
+/// the live copy shows too is drawn once) and messages from people that the
+/// live chat doesn't show itself.
 List<Entry> storedBesideLive(List<Entry> stored, int mark, List<LiveItem> live) {
   final cut = storedBefore(stored, mark);
   if (cut == stored.length) return stored;
@@ -45,7 +46,7 @@ List<Entry> storedBesideLive(List<Entry> stored, int mark, List<LiveItem> live) 
   return [
     ...stored.take(cut),
     ...stored.skip(cut).where((e) =>
-        (e is AgentEntry && e.result != null) || (e is UserEntry && !sent.contains(e.text.trim()))),
+        e is ElicitEntry || (e is AgentEntry && e.result != null) || (e is UserEntry && !sent.contains(e.text.trim()))),
   ];
 }
 

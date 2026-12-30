@@ -130,7 +130,7 @@ class ApprovalChoice {
   final bool primary;
 }
 
-/// The answers side by side while every label fits on one line; otherwise one under another, each label in full. A
+/// The answers to an approval or a question, side by side while every label fits on one line; otherwise one under another, each label in full. A
 /// label is never cut: "Yes, and don't ask again" must not read as "Yes".
 class ApprovalChoices extends StatelessWidget {
   const ApprovalChoices(this.choices, {super.key});
