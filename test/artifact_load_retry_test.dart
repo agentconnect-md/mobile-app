@@ -2,16 +2,20 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:agentconnect/core/api/api_client.dart';
+import 'package:agentconnect/core/api/artifacts.dart';
 import 'package:agentconnect/core/artifacts/cache.dart';
 import 'package:agentconnect/core/artifacts/files.dart';
 import 'package:agentconnect/core/artifacts/load_retry.dart';
 import 'package:agentconnect/core/artifacts/share_open.dart';
+import 'package:agentconnect/features/artifacts/artifact_body.dart';
 import 'package:agentconnect/features/artifacts/artifact_viewer.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'artifact_docx_fixture.dart' show docxMime;
 import 'artifact_fakes.dart';
+import 'artifact_revision_cache_test.dart' show fileOf;
 import 'artifacts_test.dart' show id;
 
 /// The artifact routes, each failing while [failures] has something to throw.
@@ -236,6 +240,50 @@ void main() {
       expect(api.reads, reads);
     });
   });
+
+  for (final (path, type) in [
+    ('notes.txt', 'text/plain'),
+    ('rows.csv', 'text/csv'),
+    ('photo.png', 'image/png'),
+    ('report.pdf', 'application/pdf'),
+    ('brief.docx', docxMime),
+  ]) {
+    testWidgets('a read of $path cut off by leaving ends quietly', (tester) async {
+      final entry = fileOf(path, [1, 2, 3], type: type);
+      final cut = Completer<ArtifactFileUrl>();
+      var asked = 0;
+      final files = ArtifactFiles.signedBy(RevisionSigner((_) {
+        asked++;
+        return cut.future;
+      }), artifactId: id, revision: 1);
+      await tester.pumpWidget(wrapArtifactApp(
+        FakeArtifactApp(FakeArtifactApi()),
+        Scaffold(
+          body: ArtifactBody(
+            revision: ArtifactRevision(
+              summary: ArtifactRevisionSummary(number: 1, entry: path, entryMediaType: type),
+              latestRevision: 1,
+              files: [entry],
+            ),
+            files: files,
+            onDownload: () {},
+            onOpenInBrowser: () {},
+          ),
+        ),
+      ));
+      for (var i = 0; i < 50 && asked == 0; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump();
+      }
+      expect(asked, 1);
+      await tester.pumpWidget(const SizedBox());
+      cut.completeError(const SocketException('closed'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await files.dispose();
+    });
+  }
 
   testWidgets("a page's host plan is read again when the server did not answer", (tester) async {
     ArtifactsAvailability.debugSet('https://example.test/v1', null);
