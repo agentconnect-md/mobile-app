@@ -91,7 +91,11 @@ class Agent {
     this.modelByDecision = false,
     this.savedCredentials = false,
     this.execution,
+    this.mcpServers,
   });
+
+  /// The names of the MCP servers it uses, some of which this member may not see; null when the server does not say.
+  final List<String>? mcpServers;
 
   /// The stored reasoning effort; null: the model's own.
   final String? effort;
@@ -210,6 +214,7 @@ class Agent {
       modelByDecision: m['modelSelection'] != null,
       savedCredentials: m['modelProvider'] != null,
       execution: asStr(m['execution']),
+      mcpServers: m['mcpServers'] is List ? asList(m['mcpServers']).whereType<String>().toList() : null,
     );
   }
 }

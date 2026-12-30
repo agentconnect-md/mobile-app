@@ -9,6 +9,7 @@ import '../auth/oauth_session.dart';
 export '../auth/http_fetch.dart' show NetworkException;
 import '../push/push.dart';
 import '../webchat/attachments.dart';
+import 'agent_mcp.dart';
 import 'approvals.dart';
 import 'artifact_folders.dart';
 import 'artifact_shares.dart';
@@ -756,9 +757,35 @@ class ApiClient {
         query: {'sessionId': sessionId}, body: {'message': message}));
   }
 
-  /// The runtimes a daemon reports, with each model's efforts (only the read of one daemon carries those).
-  Future<List<RuntimeProfile>> runtimeProfiles(String org, String daemonId) async =>
-      RuntimeProfile.listFromJson(asMap(await request('GET', '/orgs/$org/daemons/$daemonId'))['runtimeProfiles']);
+  /// What a daemon reports: its runtimes with each model's efforts (only the read of one daemon carries those), and
+  /// its own MCP servers.
+  Future<DaemonReport> daemonReport(String org, String daemonId) async =>
+      DaemonReport.fromJson(await request('GET', '/orgs/$org/daemons/$daemonId'));
+
+  /// The organization's MCP servers this member can see.
+  Future<List<McpProvider>> mcpProviders(String org) async =>
+      McpProvider.listFromJson(await request('GET', '/orgs/$org/mcp-providers'));
+
+  /// The tools an MCP server listed when it was last asked; null from a server that keeps no such list.
+  Future<McpToolCatalog?> mcpTools(String org, String providerId) =>
+      _unless404(() async => McpToolCatalog.fromJson(await request('GET', '/orgs/$org/mcp-providers/$providerId/tools')));
+
+  /// The agent's restrictions by MCP server id; a server without one has full access. Null from a server without
+  /// restrictions. Saving one takes a console sign-in, so the app only reads them.
+  Future<Map<String, McpToolPolicy>?> mcpToolPolicies(String org, String agentId) => _unless404(() async => {
+        for (final p in asList(asMap(await request('GET', '/orgs/$org/agents/$agentId/mcp-tool-policies'))['policies'])
+            .map(McpToolPolicy.fromJson))
+          p.providerId: p,
+      });
+
+  Future<T?> _unless404<T>(Future<T> Function() read) async {
+    try {
+      return await read();
+    } on ApiException catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
 
   /// What a runtime on a daemon offers (from the daemon's runtime profiles).
   Future<RuntimeOffer> runtimeOffer(String org, String daemonId, String? runtime) async {

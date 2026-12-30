@@ -13,11 +13,12 @@ import '../../ui/icons.dart';
 import 'agent_basics_sheet.dart';
 import 'agent_console.dart';
 import 'agent_editor.dart';
+import 'agent_mcp_screen.dart';
 import 'agent_run_sheet.dart';
 
 /// Agent detail: description, "Chat with", status/model/runtime/daemon, its
 /// workspace, channels and recent sessions. Those who may edit the agent change
-/// its name, description, model and permission mode here, and find the rest in the console.
+/// its name, description, model, permission mode and MCP servers here, and find the rest in the console.
 class AgentDetailScreen extends StatefulWidget {
   const AgentDetailScreen({super.key, required this.agent});
   final Agent agent;
@@ -175,6 +176,9 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> with WidgetsBindi
               if (a.hasPermissionMode)
                 field(l.agentPermissionMode, permissionModeName(l, a.runtime, a.permissionMode), onTap: editRun),
               field(l.fieldDaemon, a.daemonName),
+              if (canEdit && a.mcpServers != null)
+                field(l.mcpTitle, '${a.mcpServers!.length}',
+                    onTap: () => push(context, AgentMcpScreen(editor: _editor!, agent: a))),
             ]),
             const SizedBox(height: 14),
             AppCard(

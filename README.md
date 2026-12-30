@@ -30,17 +30,19 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   it would take, with **Approve** / **Deny**. Each asks for confirmation, then posts
   `…/drafts/{draftId}/decision`; the card then says what the decision did (posted, runs as a task, taken, denied,
   failed with its reason, expired, already decided, not confirmed) until **Dismiss**.
-- **Agents**: list (status dot, model · daemon, new-chat button) → detail (description, Chat with,
-  Status / Model / Runtime / Daemon, Channels, Recent sessions). Members who may edit the agent (the server's
-  `canEdit`, and a sign-in with write access) can change its display name, description, runtime, model, effort, Fast
-  mode and permission mode there; everyone else sees the page as before. Runtimes, models and modes are only those
-  the agent's daemon reports (for a group or Cloud, one online member's); choosing another runtime or model moves the
-  choices under it as the console does. A permission mode that never asks is confirmed first. With a By decision
-  model or saved provider keys only the permission mode can be changed. If someone else changed the agent meanwhile, nothing is overwritten: the edits stay in the
-  sheet, the other person's text shows under the field, and Save tries again. **More settings in the console** at the
-  bottom opens the agent's Edit dialog in the web console for the rest (sharing, secrets, tool permissions,
-  integrations and so on): a Custom Tab on Android, Safari on iPhone, the default browser on the Mac. The page reads
-  the agent again when the app comes back to the front. Agents are created and deleted in the console.
+- **Agents**: list (status dot, model · daemon, new-chat button) → detail (description, Chat with, Status / Model /
+  Runtime / Daemon, Channels, Recent sessions). Members who may edit the agent (the server's `canEdit`, and a sign-in
+  with write access) can change its display name, description, runtime, model, effort, Fast mode and permission mode
+  there; everyone else sees the page as before. Runtimes, models and modes are only those the agent's daemon reports
+  (for a group or Cloud, one online member's); choosing another runtime or model moves the choices under it as the
+  console does. A permission mode that never asks is confirmed first. With a By decision model or saved provider keys
+  only the permission mode can be changed. **MCP servers** lists what the agent can use, with a switch that saves at
+  once for new conversations; a server's row says if it needs signing in and opens its tools and their restrictions,
+  which are changed in the console. If someone else changed the agent meanwhile, nothing is overwritten: the edits
+  stay in the sheet, the other person's text shows under the field, and Save tries again. **More settings in the
+  console** at the bottom opens the agent's Edit dialog in the web console for the rest (sharing, secrets, tool
+  permissions, integrations and so on): a Custom Tab on Android, Safari on iPhone, the default browser on the Mac. The
+  page reads the agent again when the app comes back to the front. Agents are created and deleted in the console.
 - **Sessions**: filter by agent, integration, channel, trigger and type. Type starts with Conversations.
   Choose any combination of Conversations, Tasks and Dreams. Clear all restores the default. The filters keep to one
   line (it scrolls sideways on a narrow phone or with large text), and the notice about hidden conversations folds to one
