@@ -117,7 +117,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   void _renamed() {
     if (!mounted) return;
-    setState(() {});
+    final last = _titles?.last;
+    setState(() {
+      if (last != null && last.sessionId == _rename?.sessionId) _rename = _rename!.withTitle(last.title);
+    });
     _publish();
   }
 
@@ -154,10 +157,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     }
   }
 
-  Future<void> _renameSession() async {
-    final saved = await renameSession(context, _rename!, shown: _title);
-    if (saved != null && mounted) setState(() => _rename = _rename?.withTitle(saved.title));
-  }
+  Future<void> _renameSession() => renameSession(context, _rename!, shown: _title);
 
   /// The person picked an agent (or a link named one): the primary no longer takes the focus when it becomes known.
   late bool _picked = widget.focusSessionId != null;

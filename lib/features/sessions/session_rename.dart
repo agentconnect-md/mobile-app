@@ -52,16 +52,15 @@ Future<RenameTarget?> findRenameTarget(ApiClient client, String org,
 const sessionTitleMax = 200;
 
 /// Asks for a new title and saves it; every list and page follows through [SessionTitles]. The dialog stays open
-/// with the reason when saving fails. Answers the saved rename, or null.
-Future<SessionRename?> renameSession(BuildContext context, RenameTarget target, {required String? shown}) async {
+/// with the reason when saving fails.
+Future<void> renameSession(BuildContext context, RenameTarget target, {required String? shown}) {
   final l = AppLocalizations.of(context);
   final app = AppScope.read(context);
   final client = app.client;
   final org = app.current!.orgId;
   final titles = app.orgData?.titles;
   final approvals = app.approvals;
-  SessionRename? saved;
-  await savingPromptDialog(
+  return savingPromptDialog(
     context,
     title: l.sessionRenameTitle,
     initial: shown ?? '',
@@ -75,7 +74,7 @@ Future<SessionRename?> renameSession(BuildContext context, RenameTarget target, 
     onSave: (title) async {
       try {
         final answer = await client.setSessionTitle(org, target.sessionId, title);
-        final r = saved = SessionRename(
+        final r = SessionRename(
           sessionId: target.sessionId,
           title: answer.title,
           manual: answer.manual,
@@ -90,7 +89,6 @@ Future<SessionRename?> renameSession(BuildContext context, RenameTarget target, 
       }
     },
   );
-  return saved;
 }
 
 /// Why a rename failed, in the console's words.
