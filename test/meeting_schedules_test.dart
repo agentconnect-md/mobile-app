@@ -332,6 +332,21 @@ void main() {
       expect(tester.getTopLeft(find.text('Launch review')).dy, greaterThan(tester.getTopLeft(find.textContaining('Missed')).dy));
     });
 
+    on('a call going on stays, however many joins were not sent since', TargetPlatform.android, (tester) async {
+      api.list = {
+        'meetings': [
+          meetingRow(state: 'in_call', more: {'createdAt': '2026-12-29T09:00:00.000Z', 'title': 'The long call'}),
+        ],
+        'unsent': [
+          for (var i = 0; i < 6; i++)
+            {'id': 'u$i', 'code': 'abc-defg-hij', 'startsAt': '2026-12-30T0$i:00:00.000Z', 'state': 'missed'},
+        ],
+      };
+      await show(tester, size: const Size(400, 1400));
+      expect(find.text('The long call'), findsOneWidget);
+      expect(find.textContaining('Missed'), findsNWidgets(5));
+    });
+
     on('a join at a later time', TargetPlatform.iOS, (tester) async {
       await show(tester);
       await tester.tap(find.text('Join'));
@@ -344,6 +359,9 @@ void main() {
       await settle(tester);
       await tester.tap(find.text('Every weekday (Monday to Friday)'));
       await settle(tester);
+      await tester.tap(find.text('Later'));
+      await settle(tester);
+      expect(find.text('Every weekday (Monday to Friday)'), findsOneWidget, reason: 'Later again keeps what was chosen');
       await tester.tap(find.text('Starts at'));
       await settle(tester);
       expect(find.byType(CupertinoDatePicker), findsOneWidget);

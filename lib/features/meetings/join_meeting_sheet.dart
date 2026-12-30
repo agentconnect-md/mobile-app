@@ -216,7 +216,10 @@ class _JoinMeetingSheetState extends State<JoinMeetingSheet> {
                 items: [(false, l.meetingWhenNow), (true, l.meetingWhenLater)],
                 value: when != null,
                 disabled: locked ? {when == null} : const {},
-                onChanged: (later) => _set(() => _when = later ? suggestedWhen(DateTime.now(), zone) : null),
+                onChanged: (later) {
+                  // A second tap on Later keeps what was chosen.
+                  if (later != (when != null)) _set(() => _when = later ? suggestedWhen(DateTime.now(), zone) : null);
+                },
               ),
             ],
             if (when != null) ...[

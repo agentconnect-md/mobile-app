@@ -226,7 +226,7 @@ class _AgentMeetingsCardState extends State<AgentMeetingsCard>
   }
 }
 
-/// As many as the server lists.
+/// As many as the server lists; a meeting still going on shows whatever came after it.
 const _recentMax = 5;
 
 /// The recent meetings and the scheduled joins that were not sent, newest first.
@@ -237,7 +237,11 @@ List<({AgentMeeting? meeting, UnsentMeeting? unsent})> _recent(AgentMeetings? re
     for (final m in read.meetings) (m.createdAt, (meeting: m as AgentMeeting?, unsent: null as UnsentMeeting?)),
     for (final u in read.unsent) (u.startsAt, (meeting: null as AgentMeeting?, unsent: u as UnsentMeeting?)),
   ]..sort((a, b) => b.$1.compareTo(a.$1));
-  return [for (final r in rows.take(_recentMax)) r.$2];
+  var past = 0;
+  return [
+    for (final (_, r) in rows)
+      if (!(r.meeting?.status.over ?? true) || past++ < _recentMax) r,
+  ];
 }
 
 class _Heading extends StatelessWidget {
