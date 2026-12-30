@@ -126,9 +126,21 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   can't read (or another org's) shows a not-found state.
 - **Composer helpers**: the runtime's predicted next prompt (`prompt_suggestion`) shows as a chip above an empty box;
   tapping it fills an editable draft (never sent by itself), and sending or an empty prediction clears it. A leading
-  `/` or `!` opens a list: console commands first (`stop` while a turn runs; `model`, `effort`, `permission`, `fast`
-  when the run chips would allow them; aliases `cancel`, `models`, `permissions`/`perm`), then the agent's skills
+  `/` or `!` opens a list: console commands first (`stop` while a turn runs; `new`; `model`, `effort`, `permission`,
+  `fast`; aliases `cancel`, `clear`/`reset`, `models`, `permissions`/`perm`), then the agent's skills
   (`GET /agents/{id}/commands`, `/` only). Commands run as console actions; their text never reaches the agent.
+  The settings are offered from the first moment: until the session reports its own, the choices are what the agent's
+  runtime offers on its daemon. An agent whose `chatActions` keeps settings out of chat has none of them. `/new` starts
+  a one-agent web chat over with a fresh context (a coordinator's goes on in a new session, on a fresh page) and says
+  what it did; it is offered once the chat has begun and only where the daemon and the relay take it.
+- **Unsent text** stays in the box it was typed in (`lib/core/draft_store.dart`): saved on the device by server,
+  organization, member and conversation (a thread has its own, a new chat one per set of agents; one opened with
+  a message or text of its own leaves that alone), put back when the conversation opens again, forgotten when it is
+  sent or cleared, and all of an account's when it signs out. Changing a new chat's agents takes the text along, or,
+  when the new set has its own waiting, brings that up; text being written stays when agents are only added. Picked
+  images and files stay only while the app runs, as in the web console while its tab is open: their uploads expire.
+- **Copying**: a button under each finished answer copies all the agent said in that turn, as Markdown. Selected text
+  keeps its line breaks, list items and table cells (`lib/features/chat/copy_selection.dart`).
 - **Sending while the agent runs**: a message sent mid-turn is queued and goes out when the turn ends, one per
   turn, in order. Queued messages show above the box (attachments wait with them), each with "Cancel queued
   message"; they live in memory only and are dropped, with a note above the box, if the connection is lost or the
@@ -236,7 +248,15 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   images get a 16 KiB preview) with progress, retry and remove; Send waits for them. Otherwise one image, shrunk
   to 160 KiB and sent inline. A continued session follows `continuationAttachments` (images only for a mirrored
   Slack thread, none when null). Messages draw images and files as same-size cards; images open full screen. Files
-  can't be downloaded back (no endpoint), as in the console.
+  a person sent can't be downloaded back (no endpoint), as in the console.
+- **Files an agent sends back**: a message ending in `[shared: <path> (<type>, <n> bytes, sha256:<digest>)]` (parsed as
+  the console's `sharedFileMarker`, in an agent's message only) shows its caption and a card with the file's name and
+  size, live and in the saved transcript. A tap opens it in the workspace file viewer, or says it can't be shown and
+  offers the system's preview (iOS, Mac) or another app (Android); the download button hands it to the share sheet.
+  The bytes are the copy kept when the file was shared, else the session's workspace file while it still matches the
+  digest; a picture's come from its own original. A changed, deleted, expired or too large file says so. A path
+  outside the workspace gets a card without actions. `lib/core/webchat/shared_file.dart`,
+  `lib/features/chat/shared_file_card.dart`.
 - **Run settings** (the chips): model, effort and permission preset for the session's next turn, from the
   session's own status snapshot (models fall back to the daemon's runtime catalog). The model shown is the
   conversation's own (its last report, else its session's, else the agent's), by the name its runtime gives it. Sent over the live chat.
@@ -351,8 +371,11 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
 - **Artifacts page** (`mobile-artifacts.md` §5.1, §5.2; artifacts.md §11.5; `GET /artifacts`): every artifact the
   account can view, most recently updated first. On phones, open it from the Artifacts tab, Home's Recent artifacts
   or a session's All artifacts. On the Mac, open it from the sidebar (the list on the left, the viewer on the right).
-  Filters: Organization | Mine, a type
-  (All types, Page, Document, …) and Publicly shared, each read from the CP. A row shows the title, type, agent,
+  Places: All (every artifact the account can view, wherever it is kept, their own private ones included), Mine and
+  Shared with me (`place=shared`), which shows once a list row carries `folder`, since an older CP would ignore the
+  parameter and answer with everything. The console's own first list, `place=all`, is not used: it leaves out what is
+  inside the person's folders, and the app has no folder browsing. Filters: a type
+  (All types, Page, Document, …) and Publicly shared. Each is read from the CP. A row shows the title, type, agent,
   update time, size, "Fork of <title>" for a fork and, in words, whether it has a public link or is shared with
   members. A rename, audience change or delete made in a viewer reaches the rows (`ArtifactCache.changed`). Its actions (the ⋯
   button, a long press, a right-click on the Mac) are Edit with agent or Fork (see below), Open, Share, Rename, Change who can see it (Private or
@@ -385,6 +408,15 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   while the page is on screen with the app in front. A view-only sign-in sees the meetings without Join, switches or
   End call. Approvals are not mentioned. Code: `lib/core/meetings/agent_meetings.dart`,
   `lib/features/meetings/agent_meetings_card.dart`, `join_meeting_sheet.dart`.
+- **Opening an artifact tries again by itself** (artifacts.md §11.8; the console's `useLoadRetry`): a read that failed
+  for want of an answer, on 408, 425, 429 or 5xx, or on a signature the store refused is made again after 1, 2, 4, 8,
+  15, 30 and 30 seconds (±20%), at most two minutes after the first failure. It covers the artifact, its revision, the
+  body's files (text, table, image, PDF, DOCX), the host page and a share link's read. From the third failure the
+  spinner says what it is waiting for; then the viewer says whether the connection or the server is the problem, with
+  Try again. A failure that will not pass (deleted, no access, refused) is said at once. Nothing is asked while the
+  app is in the background; coming back, or the network returning, starts over. Offline, a saved copy still shows at
+  once and nothing is tried until Try again. Cards and downloads don't try again by themselves. Code:
+  `lib/core/artifacts/load_retry.dart`, `lib/features/artifacts/artifact_loading.dart`.
 - **Edit with agent / Fork** (`mobile-artifacts.md` §3, §5.1, phase 3; artifacts.md §11.7): the first entry of the
   viewer's More and of an Artifacts page row's menu, chosen by the CP's `edit` alone, and Fork whenever an older
   revision shows (the console's `artifactEditButton`). Never in the share viewer, and not with a view-only sign-in.

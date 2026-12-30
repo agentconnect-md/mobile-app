@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/api/artifacts.dart';
 import '../../core/artifacts/files.dart';
+import '../../core/artifacts/load_retry.dart';
 import '../../core/artifacts/web_host.dart';
 import '../../core/artifacts/web_host_native.dart';
 import '../../l10n/app_localizations.dart';
@@ -15,6 +17,7 @@ import '../../ui/icons.dart';
 import '../../ui/platform.dart';
 import '../../ui/theme.dart';
 import '../../ui/adaptive.dart';
+import 'artifact_loading.dart';
 
 /// How long the host page has to ask for its revision before the viewer gives up on it.
 const hostHelloTimeout = Duration(seconds: 20);
@@ -63,7 +66,7 @@ class ArtifactWebHost extends StatefulWidget {
 
 enum _Failure { load, crashed, timeout, outdated }
 
-class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHostHandler {
+class _ArtifactWebHostState extends State<ArtifactWebHost> with LoadRetrying implements ArtifactHostHandler {
   WebViewController? _controller;
   late final ArtifactHostBridge _bridge = ArtifactHostBridge(open: _open, sign: _sign, onEvent: _event);
   int _generation = 0;
@@ -71,6 +74,15 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
   _Failure? _failure;
   HostFallbackReason? _fallback;
   bool _entryFailed = false;
+
+  /// A failure that passes: the page loads again by itself, or says what the problem is once that has stopped.
+  bool _passing = false;
+
+  /// Why the page's last request for a signed URL failed.
+  Object? _signError;
+
+  /// The page was loaded again after failing on an entry that can be read.
+  bool _entryRetried = false;
   bool _noticeDismissed = false;
   Timer? _helloTimer;
   String _lang = 'en';
@@ -113,7 +125,52 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
       );
 
   // From the revision's batch signature, never within a minute of its expiry; the page caches the bytes.
-  Future<String> _sign(String path) async => (await widget.files.sign(path)).url.toString();
+  Future<String> _sign(String path) async {
+    try {
+      final f = await widget.files.sign(path);
+      _signError = null;
+      return f.url.toString();
+    } catch (e) {
+      _signError = e;
+      rethrow;
+    }
+  }
+
+  /// The page says only that its entry failed: the signing, or a small read, tells why.
+  Future<void> _entryLost() async {
+    final generation = _generation;
+    final entry = widget.revision.entryFile;
+    final error = _signError ?? (entry == null ? null : await widget.files.probe(entry.path));
+    if (!mounted || generation != _generation || _failure != null || _passing) return;
+    if (error != null && loadFailureOf(error).passes) return _failPassing(error);
+    if (error == null && !_entryRetried) {
+      _entryRetried = true;
+      return _failPassing(NetworkException());
+    }
+    setState(() {
+      _loading = false;
+      _entryFailed = true;
+    });
+  }
+
+  void _failPassing(Object error) {
+    _helloTimer?.cancel();
+    setState(() {
+      _passing = true;
+      _loading = false;
+    });
+    loading.failed(error);
+  }
+
+  /// The host page didn't load.
+  void _pageFailed(Object error) {
+    if (_passing || _failure != null) return;
+    if (loadFailureOf(error).passes) return _failPassing(error);
+    _fail(_Failure.load);
+  }
+
+  @override
+  void read() => _reload();
 
   void _event(HostEvent e) {
     if (!mounted) return;
@@ -126,11 +183,9 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
           _fallback = reason;
         });
       case HostFailedEvent():
-        setState(() {
-          _loading = false;
-          _entryFailed = true;
-        });
+        unawaited(_entryLost());
       case HostRenderedEvent() || HostViewerEvent():
+        loading.succeeded();
         if (_loading) setState(() => _loading = false);
     }
   }
@@ -175,11 +230,13 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
         onWebResourceError: (e) {
           if (!mounted || controller != _controller) return;
           if (e.errorType == WebResourceErrorType.webContentProcessTerminated) return _fail(_Failure.crashed);
-          if (e.isForMainFrame ?? false) _fail(_Failure.load);
+          if (e.isForMainFrame ?? false) _pageFailed(NetworkException());
         },
         onHttpError: (e) {
           final u = e.request?.uri;
-          if (mounted && controller == _controller && u != null && isHostPageUrl(page, u)) _fail(_Failure.load);
+          if (mounted && controller == _controller && u != null && isHostPageUrl(page, u)) {
+            _pageFailed(ApiException(e.response?.statusCode ?? 0));
+          }
         },
         // No certificate exceptions: a console outside the system's trust falls back to the browser.
         onSslAuthError: (e) => e.cancel(),
@@ -213,6 +270,8 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
       _failure = null;
       _fallback = null;
       _entryFailed = false;
+      _passing = false;
+      _signError = null;
       _noticeDismissed = false;
       _loading = true;
       _bridge.helloSeen = false;
@@ -223,6 +282,7 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    if (_passing) return loading.problem == null ? LoadProblemView(loading) : _failed(l, _Failure.load);
     final failure = _failure;
     if (failure != null) return _failed(l, failure);
     final c = _controller;
@@ -285,6 +345,8 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
     final (title, body) = switch (f) {
       _Failure.crashed => (l.artifactHostCrashedTitle, l.artifactHostCrashedBody),
       _Failure.outdated => (l.artifactHostOutdatedTitle, l.artifactHostOutdatedBody),
+      _Failure.load when loading.problem == LoadFailure.unreachable => (l.artifactUnreachableTitle, l.artifactUnreachableBody),
+      _Failure.load when loading.problem == LoadFailure.server => (l.artifactServerErrorTitle, l.artifactServerErrorBody),
       _Failure.timeout || _Failure.load => (l.artifactLoadFailed, l.artifactHostFailedBody),
     };
     return Center(
@@ -298,7 +360,7 @@ class _ArtifactWebHostState extends State<ArtifactWebHost> implements ArtifactHo
           Text(body, textAlign: TextAlign.center, style: TextStyle(color: context.pal.secondary, fontSize: 14)),
           const SizedBox(height: 18),
           if (f != _Failure.outdated) ...[
-            FilledButton(onPressed: _reload, child: Text(l.tryAgain)),
+            FilledButton(onPressed: loading.retry, child: Text(l.tryAgain)),
             const SizedBox(height: 8),
             OutlinedButton(onPressed: widget.onOpenInBrowser, child: Text(l.artifactOpenInBrowser)),
           ] else

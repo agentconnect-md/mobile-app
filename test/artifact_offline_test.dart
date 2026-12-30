@@ -170,14 +170,20 @@ void main() {
 
   testWidgets('a saved revision without its file says it could not load', (tester) async {
     await saved(tester, 'notes.md', 'text/markdown', utf8.encode('# x'), withFile: false);
-    await open(tester, until: find.text("This artifact couldn't be loaded. Try again later."));
+    await open(tester, until: find.text('The connection failed'));
     expect(find.text('Offline — showing a saved copy.'), findsOneWidget);
-    expect(find.text("This artifact couldn't be loaded. Try again later."), findsOneWidget);
+    expect(find.text('The connection failed'), findsOneWidget);
   });
 
-  testWidgets('nothing saved: the failure shows as before', (tester) async {
+  testWidgets('nothing saved: it is tried again, then the connection is named', (tester) async {
     await open(tester);
     expect(find.text('Offline — showing a saved copy.'), findsNothing);
+    expect(find.text('Try again'), findsNothing);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(seconds: 40));
+      await settle(tester);
+    }
+    expect(find.text('The connection failed'), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
   });
 

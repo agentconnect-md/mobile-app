@@ -12,13 +12,18 @@ class ShareReader {
 
 /// A share link read: what it shows and who read it, or why it can't be opened.
 class ShareOpened {
-  const ShareOpened.ok(SharedArtifact this.artifact, ShareReader this.reader) : problem = null;
-  const ShareOpened.failed(ShareProblem this.problem)
+  const ShareOpened.ok(SharedArtifact this.artifact, ShareReader this.reader)
+      : problem = null,
+        error = null;
+  const ShareOpened.failed(ShareProblem this.problem, [this.error])
       : artifact = null,
         reader = null;
   final SharedArtifact? artifact;
   final ShareReader? reader;
   final ShareProblem? problem;
+
+  /// What the read ran into, which tells whether another try can help.
+  final Object? error;
 }
 
 /// Opens share links (`mobile-artifacts.md` §5.3): first with no credentials, which a `public` link answers; an
@@ -45,7 +50,7 @@ class ShareOpener {
           ..insert(0, r);
       }
     }
-    var refusedAll = true;
+    Object? failure;
     for (final r in readers) {
       try {
         final a = await r.client.readSharedArtifact(token);
@@ -55,20 +60,19 @@ class ShareOpener {
         final problem = shareProblemOf(e);
         if (r.accountId == null) {
           // An `org` link refuses a reader without credentials; anything else holds for everyone.
-          if (problem != ShareProblem.signIn) return ShareOpened.failed(problem);
+          if (problem != ShareProblem.signIn) return ShareOpened.failed(problem, e);
           continue;
         }
         // Another organization's member, or an account whose sign-in ended: the next account tries.
         if (problem == ShareProblem.membersOnly || problem == ShareProblem.signIn) continue;
-        refusedAll = false;
-        return ShareOpened.failed(problem);
-      } catch (_) {
-        if (r.accountId == null) return const ShareOpened.failed(ShareProblem.failed);
-        refusedAll = false;
+        return ShareOpened.failed(problem, e);
+      } catch (e) {
+        if (r.accountId == null) return ShareOpened.failed(ShareProblem.failed, e);
+        failure = e;
       }
     }
     _admitted.remove(token);
-    if (!refusedAll) return const ShareOpened.failed(ShareProblem.failed);
+    if (failure != null) return ShareOpened.failed(ShareProblem.failed, failure);
     return ShareOpened.failed(accounts.isEmpty ? ShareProblem.signIn : ShareProblem.membersOnly);
   }
 

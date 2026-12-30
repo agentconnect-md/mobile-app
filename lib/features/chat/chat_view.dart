@@ -16,7 +16,8 @@ import '../../core/webchat/attachments.dart';
 import '../../core/webchat/chat_controller.dart';
 import '../../core/webchat/frames.dart' show PostFrame;
 import '../../core/webchat/roster_edit.dart';
-import '../../core/coordinator.dart' show roomBlock;
+import '../../core/coordinator.dart' show capabilitySource, roomBlock;
+import '../../core/draft_store.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/theme.dart';
 import '../approvals/approval_parts.dart' show RunningSteps;
@@ -35,6 +36,7 @@ import 'mentions.dart';
 import 'run_settings.dart';
 import 'saved_questions.dart';
 import 'transcript_scroll.dart';
+import '../nav.dart' show openRotatedConversation;
 import '../../ui/icons.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/desktop_keys.dart';
@@ -95,6 +97,7 @@ class ChatView extends StatefulWidget {
     this.attachOnOpen = false,
     this.handle,
     this.draftController,
+    this.draftKey,
     this.usage,
   });
 
@@ -141,6 +144,9 @@ class ChatView extends StatefulWidget {
 
   /// An optional caller-owned controller that stays stable for this view's key.
   final MentionTextController? draftController;
+
+  /// Names the box its unsent text is kept under, where the session or conversation it writes to may change.
+  final String? draftKey;
 
   /// The thread this box writes in (see [ChatController.thread]).
   final String? thread;
@@ -263,9 +269,140 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
 
   AttachTray? _tray;
 
+  // The box's unsent text and attachments ([DraftStore]): who is signed in, and the box they are kept under.
+  AppState? _app;
+  String? _owner;
+  late String? _box = _boxNow();
+  String? _keptText;
+
+  /// Its conversation, once it has one; else its session, else the agents a new chat is with: what was meant for one
+  /// agent never comes up in a room with more. A thread has its own. Null: a new chat that opened with a message or
+  /// text of its own (from Home, an artifact), which leaves what was typed for a new chat before alone.
+  String? _boxNow() {
+    if (widget.draftKey case final key?) return key;
+    final conversation = widget.conversationId ?? ((_chat?.items.isNotEmpty ?? false) ? _chat?.conversationId : null);
+    final session = widget.sessionId;
+    if ((conversation == null || conversation.isEmpty) && session == null && _prefilled) return null;
+    final base = conversation != null && conversation.isNotEmpty
+        ? 'c:$conversation'
+        : session != null
+            ? 's:$session'
+            : _newBox;
+    return widget.thread == null || widget.anyThread ? base : '$base/t:${widget.thread}';
+  }
+
+  bool get _prefilled => widget.firstMessage != null || (widget.draft ?? '').trim().isNotEmpty;
+
+  /// A new chat's box, whichever agent was picked first.
+  String get _newBox => 'n:${({widget.agentId, ...widget.roster}.toList()..sort()).join(',')}';
+
+  /// Its account is still signed in: signing out forgot its drafts.
+  bool get _keeps => _owner != null && (_app?.accounts.any((a) => DraftStore.ownerOf(a) == _owner) ?? false);
+
+  /// Puts what was typed here before back into an empty box. Text the page opens with stays.
+  void _restoreText() {
+    if (widget.readOnly) return;
+    _app = AppScope.read(context);
+    final account = _app!.current;
+    if (account == null) return;
+    _owner = DraftStore.ownerOf(account);
+    _keptText = _text.text;
+    if (_text.text.isNotEmpty || widget.firstMessage != null) return;
+    final store = DraftStore.instance;
+    void restore() {
+      final box = _box;
+      final kept = box == null ? null : store.read(_owner!, box);
+      if (kept == null || _text.text.isNotEmpty) return;
+      _keptText = kept;
+      _setDraft(kept);
+    }
+
+    if (store.loaded) return restore();
+    unawaited(store.load().then((_) {
+      if (mounted) restore();
+    }));
+  }
+
+  void _keepText() {
+    _keptText = _text.text;
+    final box = _box;
+    if (_keeps && box != null) DraftStore.instance.write(_owner!, box, _text.text);
+  }
+
+  /// A chat that got its conversation keeps its draft there from now on.
+  void _syncBox() {
+    final now = _boxNow();
+    if (now == _box) return;
+    final before = _box;
+    // Agents added or removed before the first message, and something waits for just those already: neither may be lost.
+    if (before != null &&
+        before.startsWith('n:') &&
+        (now?.startsWith('n:') ?? false) &&
+        _keeps &&
+        DraftStore.instance.has(_owner!, now!)) {
+      Set<String> agents(String box) => box.substring(2).split(',').toSet();
+      // Only added (an @ pick does it mid-sentence): what is being written stays in view and in its box, which nobody
+      // new sees. Otherwise the boxes change places, so nothing meant for the ones left is kept for the one removed.
+      final writing = _text.text.trim().isNotEmpty || !(_tray?.isEmpty ?? true);
+      if (writing && agents(now).containsAll(agents(before))) return;
+      return _swapBox(before, now);
+    }
+    _box = now;
+    if (!_keeps) return;
+    if (before != null) DraftStore.instance.write(_owner!, before, '');
+    if (now != null && _text.text.isNotEmpty) DraftStore.instance.write(_owner!, now, _text.text);
+  }
+
+  /// Puts away what is unsent for [from] and takes out what waits for [to].
+  void _swapBox(String from, String to) {
+    final store = DraftStore.instance;
+    final owner = _owner!;
+    store.write(owner, from, _text.text);
+    _box = to;
+    final text = store.read(owner, to) ?? '';
+    _keptText = text;
+    _setDraft(text);
+    if (_tray case final tray?) {
+      final kept = store.unstash(owner, to);
+      _tray = _newTray(tray.orgId, tray.uploads, tray.transfer);
+      if (kept != null) _tray!.adopt(kept);
+      _tray!.addListener(_onTray);
+      tray.removeListener(_onTray);
+      store.stash(owner, from, tray);
+    }
+  }
+
+  AttachTray _newTray(String org, bool uploads, FileTransferConfig? transfer) => AttachTray(
+        client: AppScope.read(context).client,
+        orgId: org,
+        agentId: widget.agentId,
+        uploads: uploads,
+        transfer: transfer,
+      );
+
+  void _onTray() {
+    if (mounted) setState(() {});
+  }
+
+  /// The page closes: its attachments stay with its text. A new chat that never got its conversation leaves both for the
+  /// next one with these agents, unless something waits there already.
+  void _closeBox() {
+    final tray = _tray;
+    tray?.removeListener(_onTray);
+    final store = DraftStore.instance;
+    var box = _box;
+    if (box == null && _keeps && !store.has(_owner!, _newBox)) {
+      box = _newBox;
+      if (_text.text != widget.draft) store.write(_owner!, box, _text.text);
+    }
+    if (tray == null) return;
+    _keeps && box != null ? store.stash(_owner!, box, tray) : tray.dispose();
+  }
+
   void _onDraftChanged() {
     if (_text.text.trimLeft().startsWith('/')) _loadSkills();
     _syncMention();
+    if (_text.text != _keptText) _keepText();
     setState(() {});
   }
 
@@ -409,6 +546,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) DraftStore.instance.flushPending();
     // The Mac app is never suspended: its socket stays watched.
     if (isMacOS) return;
     switch (state) {
@@ -463,6 +601,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
       if (mounted) setState(_syncQuestions);
     });
     _attachHandle(widget.handle);
+    _restoreText();
     _text.addListener(_onDraftChanged);
     widget.rosterEdit?.addListener(_onRosterEdit);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -493,7 +632,8 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     _quiet?.cancel();
     _chat?.removeListener(_onChat);
     _chat?.dispose();
-    _tray?.dispose();
+    _closeBox();
+    DraftStore.instance.flushPending();
     _text.removeListener(_onDraftChanged);
     widget.rosterEdit?.removeListener(_onRosterEdit);
     if (widget.draftController == null) _text.dispose();
@@ -508,6 +648,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(ChatView old) {
     super.didUpdateWidget(old);
+    _syncBox();
     final was = old.runDefaults?.agent ?? old.agent;
     if (was?.daemonId != _runAgent?.daemonId || was?.runtime != _runAgent?.runtime) _loadModels();
     if (old.coordinatorActions?.sessionId != widget.coordinatorActions?.sessionId ||
@@ -681,6 +822,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
 
   void _onChat() {
     final c = _chat!;
+    _syncBox();
     _observeTaskCalls(c);
     _syncQuestions();
     // A refused multi-agent creation sent nothing: its text and attachments go back into the box.
@@ -731,8 +873,9 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
 
   Agent? get _runAgent => widget.runDefaults?.agent ?? widget.agent;
 
-  /// What the agent's runtime offers: the names and the choice of models.
-  List<RuntimeModel> _offered() => AppScope.read(context).orgData?.modelsOf(_runAgent) ?? const [];
+  /// What the agent's runtime offers: the models with their names, and their settings.
+  RuntimeOffer _offer() => AppScope.read(context).orgData?.offerOf(_runAgent) ?? RuntimeOffer.none;
+  List<RuntimeModel> _offered() => _offer().models;
 
   Future<void> _loadModels() async {
     if (widget.runDefaults == null && widget.model == null) return;
@@ -745,7 +888,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final d = widget.runDefaults!;
     await _loadModels();
     if (!mounted) return;
-    await showRunSettings(context, chat: chat, defaults: d, offered: _offered());
+    await showRunSettings(context, chat: chat, defaults: d, offer: _offer());
   }
 
   List<SkillRow>? _skills;
@@ -794,33 +937,67 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final app = AppScope.read(context);
     final out = <ControlCommand>[];
     if (c?.busy == true) out.add(const ControlCommand(ControlName.stop));
+    if (_canStartOver()) out.add(const ControlCommand(ControlName.newSession));
     final d = widget.runDefaults;
-    final runtime = d != null && widget.footnote == null && c?.conn != ChatConn.readOnly && app.canWrite && !_multi;
+    // Settings change from chat only where the agent lets people in its chats change them.
+    final runtime = d != null && (_runAgent?.chatSettings ?? true) && widget.footnote == null && c?.conn != ChatConn.readOnly && app.canWrite && !_multi;
     if (!runtime) return out;
-    final run = c?.run;
-    final effort = run?.effort ?? d.effort;
-    final perm = run?.permissionMode ?? d.permissionMode;
-    final offered = _offered();
-    final (models, model) = modelChoices(run?.models, offered, d.modelOf(c));
+    final offer = _offer();
+    final offered = offer.models;
+    final RunOptions(:models, :model, :efforts, :effort, permissions: perms, permission: perm, :fastMode, fast: on) =
+        RunOptions.of(c, d, offer);
     if (models != null && models.isNotEmpty) {
       out.add(ControlCommand(ControlName.model, [for (final m in models) ControlChoice(m, modelName(m, offered), current: m == model)]));
     }
-    final efforts = run?.efforts;
     if (efforts != null && efforts.isNotEmpty) {
       out.add(ControlCommand(
           ControlName.effort, [for (final e in efforts) ControlChoice(e, effortLabel(l, e), current: e == effort)]));
     }
-    final perms = run?.permissionModes;
     if (perms != null && perms.isNotEmpty) {
       out.add(ControlCommand(ControlName.permission,
           [for (final m in perms) ControlChoice(m, permissionLabel(l, m).$1, current: m == perm)]));
     }
-    if (run?.fastModeAvailable == true) {
-      final on = run?.fastMode == true;
+    if (fastMode) {
       out.add(ControlCommand(ControlName.fast,
           [ControlChoice('on', l.fastOn, current: on), ControlChoice('off', l.fastOff, current: !on)]));
     }
     return out;
+  }
+
+  /// `/new` starts the conversation over: a web chat with one agent that already began, where the agent's daemon and
+  /// the relay take it.
+  bool _canStartOver() {
+    final c = _chat;
+    final app = AppScope.read(context);
+    final conversation = c?.conversationId ?? widget.conversationId;
+    if (conversation == null || conversation.isEmpty || widget.thread != null || widget.anyThread) return false;
+    if (widget.sessionId == null && !(c?.items.any((i) => i.kind == LiveKind.user) ?? false)) return false;
+    if (_multi || widget.readOnly || c?.conn == ChatConn.readOnly || !app.canWrite) return false;
+    if (!(c?.features?.contains(newSessionFeature) ?? true)) return false;
+    final agent = widget.agent ?? app.orgData?.agent(widget.agentId);
+    if (agent == null) return false;
+    return capabilitySource(agent, app.orgData?.machines ?? const [])?.features.contains(newSessionFeature) ?? false;
+  }
+
+  Future<void> _startOver() async {
+    final chat = _ensure();
+    final did = await chat.newSession();
+    if (!mounted) return;
+    final l = AppLocalizations.of(context);
+    chat.addNotice(switch ((did.ok, did.reason)) {
+      (true, 'rotated') => l.newSessionRotated,
+      (true, 'cleared') => l.newSessionCleared,
+      (true, _) => l.newSessionEmpty,
+      (false, 'busy') => l.newSessionBusy,
+      (false, 'unavailable') => l.newSessionFailed,
+      (false, final why) => l.newSessionRefused(why),
+    });
+    widget.onTurnDone?.call();
+    final agent = widget.agent;
+    final conversation = chat.conversationId ?? widget.conversationId;
+    if (did.ok && did.reason == 'rotated' && agent != null && conversation != null) {
+      openRotatedConversation(context, agent, conversation);
+    }
   }
 
   /// Runs a console command (with its chosen value) and takes its line out
@@ -830,6 +1007,8 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     switch (cmd.name) {
       case ControlName.stop:
         chat.cancel();
+      case ControlName.newSession:
+        unawaited(_startOver());
       case ControlName.model:
         if (value != null) chat.setModel(value);
       case ControlName.effort:
@@ -921,15 +1100,14 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
         (daemon.features.contains(fileTransferFeature) && daemon.features.contains(uploadPreviewsFeature));
     if (!mounted) return;
     setState(() {
-      _tray = AttachTray(
-        client: app.client,
-        orgId: org,
-        agentId: widget.agentId,
-        uploads: transfer != null && daemonOk,
-        transfer: transfer,
-      )..addListener(() {
-          if (mounted) setState(() {});
-        });
+      final tray = _tray = _newTray(org, transfer != null && daemonOk, transfer);
+      // What was picked here before, while the app runs.
+      if (_owner case final owner?) {
+        final box = _box;
+        final kept = box == null ? null : DraftStore.instance.unstash(owner, box);
+        if (kept != null) tray.adopt(kept);
+      }
+      tray.addListener(_onTray);
     });
   }
 
@@ -1099,6 +1277,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
             : c.items;
     final liveSources = {for (final (index, item) in liveItems.indexed) live[index]: item};
     final project = actions?.projector(_taskCalls?.evidence ?? const {}, liveSources: liveSources);
+    final copies = answerCopies(older.followedBy(entries), streaming: c != null && (c.busy || c.streaming));
     // A question's saved row and its live copy may sit in both parts of the list; one of them holds its state.
     final asked = <String?>{};
     Widget row(Entry e, {bool showAuthor = true}) => EntryView(
@@ -1120,6 +1299,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
           highlight: _highlight && widget._isFocus(e),
           agentOf: byAuthor ? agentOf : null,
           showAuthor: showAuthor,
+          copyText: copies[e],
         );
     // In a multi-agent room a message right after another of the same agent doesn't repeat its author.
     List<Widget> rowsOf(List<Entry> grouped) {
@@ -1541,6 +1721,7 @@ class _CommandList extends StatelessWidget {
     final p = context.pal;
     String desc(ControlName n) => switch (n) {
           ControlName.stop => l.cmdStop,
+          ControlName.newSession => l.cmdNew,
           ControlName.model => l.cmdModel,
           ControlName.effort => l.cmdEffort,
           ControlName.permission => l.cmdPermission,

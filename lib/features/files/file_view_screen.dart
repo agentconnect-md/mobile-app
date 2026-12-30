@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -9,14 +11,17 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/workspace.dart';
 import '../../core/auth/app_state.dart';
+import '../../core/webchat/shared_file.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/markdown_syntax.dart';
+import '../../ui/platform.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../artifacts/folder_share_link.dart';
 import '../nav.dart';
 import 'code_view.dart';
 import 'file_kind.dart';
+import 'shared_file_open.dart';
 import 'workspace_files.dart';
 import '../../ui/icons.dart';
 import '../../ui/adaptive.dart';
@@ -32,6 +37,8 @@ class FileViewScreen extends StatefulWidget {
     this.size,
     this.changes = const Changes(),
     this.depth,
+    this.shared,
+    this.sharedMimeType = 'application/octet-stream',
   });
   final WorkspaceRef ws;
   final String path;
@@ -39,6 +46,11 @@ class FileViewScreen extends StatefulWidget {
   /// From the folder listing, when known (skips downloads over the cap).
   final int? size;
   final Changes changes;
+
+  /// A file an agent sent back: read through this (the copy that was shared, checked against its digest) instead of
+  /// the workspace as it is now, with a download button.
+  final SharedFileReader? shared;
+  final String sharedMimeType;
 
   /// Folder screens under this one (see [Breadcrumb.depth]).
   final int? depth;
@@ -50,7 +62,7 @@ class FileViewScreen extends StatefulWidget {
 enum _Problem { missing, folder, binary, tooLarge, oldDaemon, failed }
 
 class _FileViewScreenState extends State<FileViewScreen> {
-  late final FileKind _kind = FileKind.of(widget.path);
+  late final FileKind _kind = FileKind.of(_name);
   FileSlice? _slice;
   List<List<Token>>? _lines;
   Uint8List? _bytes;
@@ -63,7 +75,10 @@ class _FileViewScreenState extends State<FileViewScreen> {
   bool _wrap = true;
   late bool _preview = _kind.preview == FilePreview.markdown;
 
-  String get _name => widget.path.split('/').last;
+  /// The shared file, whole, in a temporary folder this page deletes.
+  File? _file;
+
+  String get _name => widget.shared?.name ?? widget.path.split('/').last;
 
   @override
   void initState() {
@@ -72,13 +87,79 @@ class _FileViewScreenState extends State<FileViewScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
+  @override
+  void dispose() {
+    final f = _file;
+    if (f != null) SharedFileReader.discard(f);
+    super.dispose();
+  }
+
+  Future<void> _loadShared(SharedFileReader shared) async {
+    final file = _file ?? await shared.download();
+    if (!mounted) return SharedFileReader.discard(file);
+    _file = file;
+    _size = await file.length();
+    if (_kind.usesBytes) {
+      if (_size! > maxPreviewBytes) {
+        if (mounted) setState(() => _problem = _Problem.tooLarge);
+        return;
+      }
+      return _showBytes(await file.readAsBytes());
+    }
+    final f = _kind.preview == FilePreview.binary ? null : await _sharedSlice(file, 0);
+    if (!mounted) return;
+    if (f == null) {
+      setState(() => _problem = _Problem.binary);
+      return;
+    }
+    await _show(f);
+  }
+
+  /// A page of the shared file's text, cut at a line end; null when it isn't text.
+  static Future<FileSlice?> _sharedSlice(File file, int offset) async {
+    const page = 64 * 1024;
+    final size = await file.length();
+    final raf = await file.open();
+    var bytes = Uint8List(0);
+    try {
+      await raf.setPosition(offset);
+      bytes = await raf.read(page);
+    } finally {
+      await raf.close();
+    }
+    if (bytes.contains(0)) return null;
+    final more = offset + bytes.length < size;
+    if (more) {
+      // The next page starts on a whole line, or at least on a whole character.
+      var end = bytes.lastIndexOf(0x0a) + 1;
+      if (end == 0) {
+        end = bytes.length;
+        while (end > 0 && (bytes[end - 1] & 0xc0) == 0x80) {
+          end--;
+        }
+        if (end > 0 && bytes[end - 1] >= 0xc0) end--;
+        if (end == 0) return null;
+      }
+      bytes = Uint8List.sublistView(bytes, 0, end);
+    }
+    final String text;
+    try {
+      text = utf8.decode(bytes);
+    } on FormatException {
+      return null;
+    }
+    return FileSlice(text, false, more, true, size: size, nextOffset: more ? offset + bytes.length : null);
+  }
+
   Future<void> _load() async {
     setState(() {
       _error = null;
       _problem = null;
     });
     try {
-      if (_kind.usesBytes) {
+      if (widget.shared case final shared?) {
+        await _loadShared(shared);
+      } else if (_kind.usesBytes) {
         await _loadBytes();
       } else {
         await _loadText();
@@ -123,6 +204,11 @@ class _FileViewScreenState extends State<FileViewScreen> {
     final app = AppScope.read(context);
     setState(() => _loadingMore = true);
     try {
+      if (_file case final file?) {
+        final next = await _sharedSlice(file, f.nextOffset!);
+        if (next != null) await _show(f.append(next));
+        return;
+      }
       final next = await withSession(
         (sid) =>
             app.client.file(app.current!.orgId, widget.ws.agentId, widget.path,
@@ -162,6 +248,10 @@ class _FileViewScreenState extends State<FileViewScreen> {
       if (mounted) setState(() => _problem = p);
       return;
     }
+    await _showBytes(bytes);
+  }
+
+  Future<void> _showBytes(Uint8List bytes) async {
     if (!mounted) return;
     _size = bytes.length;
     if (_kind.preview == FilePreview.image) {
@@ -232,9 +322,18 @@ class _FileViewScreenState extends State<FileViewScreen> {
               },
               icon: Icon(AppIcons.copyRounded, size: 20, color: p.secondary),
             ),
+          if (_file case final file?)
+            Builder(
+              builder: (button) => IconButton(
+                tooltip: l.sharedFileDownload(_name),
+                onPressed: () => saveSharedFile(file,
+                    name: _name, mimeType: widget.sharedMimeType, origin: shareOrigin(button)),
+                icon: Icon(AppIcons.download, size: 20, color: p.secondary),
+              ),
+            ),
           const SizedBox(width: 4),
         ],
-        bottom: PreferredSize(
+        bottom: widget.shared != null ? null : PreferredSize(
           preferredSize: const Size.fromHeight(34),
           child: Breadcrumb(segments: segs, depth: widget.depth, isFile: true),
         ),
@@ -288,7 +387,7 @@ class _FileViewScreenState extends State<FileViewScreen> {
     if (_error != null) {
       return StateView(
         icon: AppIcons.cloudOff,
-        title: workspaceError(l, _error!),
+        title: widget.shared != null ? sharedFileRefusal(l, _error!) : workspaceError(l, _error!),
         actionLabel: l.tryAgain,
         onAction: _load,
       );
@@ -300,7 +399,16 @@ class _FileViewScreenState extends State<FileViewScreen> {
       case _Problem.folder:
         return StateView(icon: AppIcons.folderOutlined, title: l.pathIsFolder);
       case _Problem.binary:
-        return StateView(icon: _kind.icon, title: l.binaryFile, body: size);
+        final file = _file;
+        return StateView(
+          icon: _kind.icon,
+          title: l.binaryFile,
+          body: size,
+          actionLabel: file == null ? null : (isApple ? l.artifactOpen : l.artifactOpenWith),
+          onAction: file == null
+              ? null
+              : () => openSharedFileElsewhere(context, file, name: _name, mimeType: widget.sharedMimeType),
+        );
       case _Problem.tooLarge:
         return StateView(icon: _kind.icon, title: l.previewTooLarge(size ?? '> 8 MB'));
       case _Problem.oldDaemon:
@@ -387,7 +495,7 @@ class _FileViewScreenState extends State<FileViewScreen> {
     final p = context.pal;
     return PdfViewer.data(
       bytes,
-      sourceName: 'workspace:${widget.ws.agentId}:${widget.ws.sessionId}:${widget.path}',
+      sourceName: 'workspace:${widget.ws.agentId}:${widget.ws.sessionId}:${widget.path}${widget.shared?.file?.sha256 ?? ''}',
       params: PdfViewerParams(
         backgroundColor: p.sunken,
         margin: 12,

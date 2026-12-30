@@ -57,7 +57,8 @@ class _ArtifactsEnabledState extends State<ArtifactsEnabled> {
 }
 
 /// The Artifacts page (artifacts.md §11.5, `mobile-artifacts.md` §5.1, §5.2): every artifact the account can view,
-/// most recently updated first, filtered by mine / the organization's, type and publicly shared. A row shows its
+/// most recently updated first, all of them, their own or shared with them, filtered by type
+/// and publicly shared. A row shows its
 /// title, type, agent, update time, size and whether it is shared; its actions are Open, Share, Rename, Change who
 /// can see it and Delete, as the CP's `permissions` allow and with write access. Phones have an Artifacts tab
 /// and a link from Home's Recent artifacts. The Mac opens it from its sidebar with the viewer beside the list
@@ -143,6 +144,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
       }
       final page = await app.client.artifacts(org, filters: _filters, cursor: more ? _cursor : null);
       if (!mounted || gen != _generation) return;
+      ArtifactsAvailability.sawRows(app.client.apiBase, page.artifacts);
       final cache = ArtifactCache.of(app.client, org, null);
       for (final a in page.artifacts) {
         cache.put(a);
@@ -259,10 +261,15 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
     final p = context.pal;
     final kind = _filters.kind;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Segmented<bool>(
-        items: [(false, l.artifactsScopeOrg), (true, l.artifactsScopeMine)],
-        value: _filters.mine,
-        onChanged: (v) => _setFilters(_filters.copyWith(mine: v)),
+      Segmented<ArtifactPlace>(
+        items: [
+          (ArtifactPlace.all, l.all),
+          (ArtifactPlace.mine, l.artifactsScopeMine),
+          if (ArtifactsAvailability.listsShared(AppScope.read(context).client.apiBase))
+            (ArtifactPlace.shared, l.artifactsScopeShared),
+        ],
+        value: _filters.place,
+        onChanged: (v) => _setFilters(_filters.copyWith(place: v)),
       ),
       const SizedBox(height: 8),
       Row(children: [
@@ -319,8 +326,15 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
                 icon: AppIcons.filterListOff,
                 title: l.artifactsNoMatchesTitle,
                 actionLabel: l.clearAll,
-                onAction: () => _setFilters(const ArtifactFilters()))
-            : StateView(icon: AppIcons.layersOutlined, title: l.artifactsEmptyTitle, body: l.artifactsPageEmptyBody)
+                onAction: () => _setFilters(ArtifactFilters(place: _filters.place)))
+            : switch (_filters.place) {
+                ArtifactPlace.all =>
+                  StateView(icon: AppIcons.layersOutlined, title: l.artifactsEmptyTitle, body: l.artifactsPageEmptyBody),
+                ArtifactPlace.mine =>
+                  StateView(icon: AppIcons.layersOutlined, title: l.artifactsMineEmptyTitle, body: l.artifactsPageEmptyBody),
+                ArtifactPlace.shared =>
+                  StateView(icon: AppIcons.groupOutlined, title: l.artifactsSharedEmptyTitle, body: l.artifactsSharedEmptyBody),
+              }
       else
         // The Mac marks the artifact shown beside the list.
         ListenableBuilder(

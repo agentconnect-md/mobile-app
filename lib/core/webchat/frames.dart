@@ -240,6 +240,13 @@ class DoneFrame extends ChatFrame {
 }
 
 /// The daemon refused an op for this browser alone (`refused`), with why.
+/// The answer to `new_session`: what it did (`rotated`, `cleared`, `empty`), or why it did not.
+class NewSessionFrame extends ChatFrame {
+  const NewSessionFrame({required this.accepted, required this.reason});
+  final bool accepted;
+  final String reason;
+}
+
 class RefusedFrame extends ChatFrame {
   const RefusedFrame(this.op, this.reason);
   final String? op;
@@ -286,6 +293,14 @@ class MessageEvent extends ChatEvent {
   const MessageEvent(this.text, this.segmentId, this.postId);
   final String text;
   final String? segmentId;
+  final String? postId;
+}
+
+/// An image the agent shared, a message of its own: the caption and `[shared: …]` line, and the picture.
+class SharedImageEvent extends ChatEvent {
+  const SharedImageEvent(this.text, this.image, this.postId);
+  final String text;
+  final ImageAttachment image;
   final String? postId;
 }
 
@@ -584,7 +599,7 @@ ChatFrame? decodeFrame(String raw) {
         thread: asStr(p['thread']),
         images: [
           ...ImageAttachment.listFrom(p['attachments']),
-          ?ImageAttachment.fromJson(asMap(p['image'])['attachment']),
+          ?ImageAttachment.sharedFrom(p['image']),
         ],
       );
     case 'done':
@@ -603,6 +618,9 @@ ChatFrame? decodeFrame(String raw) {
       return PromptSuggestionFrame(t == null || t.trim().isEmpty ? null : t, thread: asStr(sg['thread']));
     case 'error':
       return ErrorFrame(asStr(m['message']) ?? '');
+    case 'new_session':
+      final a = asMap(m['ack']);
+      return NewSessionFrame(accepted: a['accepted'] == true, reason: asStr(a['reason']) ?? '');
     case 'refused':
       final rf = asMap(m['refused']);
       return RefusedFrame(asStr(rf['op']), asStr(rf['reason']) ?? '');
@@ -618,6 +636,11 @@ ChatEvent _event(Map<String, dynamic> e) {
   switch (kind) {
     case 'message':
       return MessageEvent(asStr(e['text']) ?? '', asStr(e['segmentId']), asStr(e['postId']));
+    case 'image':
+      final image = ImageAttachment.sharedFrom(e);
+      return image == null
+          ? const UnsupportedEvent('image')
+          : SharedImageEvent(asStr(e['text']) ?? '', image, asStr(e['postId']));
     case 'thinking':
       return ThinkingEvent(asStr(e['text']) ?? '');
     case 'tool_call':

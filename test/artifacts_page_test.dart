@@ -115,9 +115,11 @@ void main() {
 
     test('filters become the query listArtifacts reads', () {
       expect(const ArtifactFilters().query.values.whereType<String>(), isEmpty);
-      expect(const ArtifactFilters(mine: true, kind: ArtifactKind.spreadsheet, publiclyShared: true).query,
-          {'scope': 'mine', 'type': 'spreadsheet', 'publiclyShared': 'true'});
-      expect(const ArtifactFilters(mine: true).copyWith(kind: () => ArtifactKind.pdf).any, isTrue);
+      expect(const ArtifactFilters(place: ArtifactPlace.mine, kind: ArtifactKind.spreadsheet, publiclyShared: true).query,
+          {'scope': 'mine', 'place': null, 'type': 'spreadsheet', 'publiclyShared': 'true'});
+      expect(const ArtifactFilters(place: ArtifactPlace.shared).query, {'scope': null, 'place': 'shared', 'type': null, 'publiclyShared': null});
+      expect(const ArtifactFilters(place: ArtifactPlace.mine).any, isFalse);
+      expect(const ArtifactFilters(place: ArtifactPlace.mine).copyWith(kind: () => ArtifactKind.pdf).any, isTrue);
       expect(const ArtifactFilters(kind: ArtifactKind.pdf).copyWith(kind: () => null), const ArtifactFilters());
     });
 
@@ -180,6 +182,35 @@ void main() {
       await tester.tap(find.text('All types').last);
       await tester.pumpAndSettle();
       expect(api.calls.last.query?['type'], isNull);
+    });
+
+    testWidgets('Shared with me shows once the server keeps artifacts in places, and an empty one says what belongs there',
+        (tester) async {
+      final api = await page(tester);
+      expect(find.text('All'), findsOneWidget);
+      expect(find.text('Organization'), findsNothing);
+      expect(find.text('Shared with me'), findsNothing, reason: 'an older server would answer with everything');
+      api.rows = [for (final r in api.rows) {...r, 'folder': null}];
+      await tester.tap(find.text('Mine'));
+      await tester.pumpAndSettle();
+      api.rows = [];
+      await tester.tap(find.text('Shared with me'));
+      await tester.pumpAndSettle();
+      expect(api.calls.last.query?['place'], 'shared');
+      expect(api.calls.last.query?['scope'], isNull);
+      expect(find.text('Nothing shared with you yet'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      // Clearing the filters stays in the place.
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clear all'));
+      await tester.pumpAndSettle();
+      expect(api.calls.last.query?['place'], 'shared');
+      expect(api.calls.last.query?['publiclyShared'], isNull);
+      await tester.tap(find.text('All'));
+      await tester.pumpAndSettle();
+      expect(api.calls.last.query?['place'], isNull);
+      expect(find.text('No artifacts yet'), findsOneWidget);
     });
 
     testWidgets('a rename or delete made in a viewer reaches the rows', (tester) async {

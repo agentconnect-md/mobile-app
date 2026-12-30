@@ -906,6 +906,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           agentName: s.agentName,
           sessionId: s.sessionId,
           platform: s.platform,
+          // The box stays the same one whichever agent of a merged timeline it writes to.
+          draftKey: _merged && !s.isWebchat ? 'm:${conv.key}' : null,
           firstMessage: widget.firstMessage,
           focusSeq: _mainFocus,
           focusSource: _merged ? (widget.focusSessionId ?? _session.sessionId) : null,

@@ -64,6 +64,7 @@ class Agent {
     this.placementKind,
     this.setId,
     this.computers,
+    this.chatActions,
     this.canEdit = false,
     this.lastModifiedAt,
   });
@@ -87,6 +88,12 @@ class Agent {
   /// member set), to find the daemon whose capabilities apply.
   final String? placementKind;
   final String? setId;
+
+  /// What people may do in its chats (`talk`, `approve`, `settings`); null from an older server.
+  final String? chatActions;
+
+  /// Whether chat may change the model, effort and permission mode; an older server decides on each change.
+  bool get chatSettings => chatActions == null || chatActions == 'settings';
 
   /// In assistant mode (`assistantMode.enabled`): it follows things up and
   /// may wait on a person for drafts and proposals.
@@ -146,6 +153,7 @@ class Agent {
       paused: m['pause'] == true,
       placementReady: m['placementReady'] != false,
       workspace: AgentRepo.fromJson(m['workspace']),
+      chatActions: asStr(m['chatActions']),
       assistant: asMap(m['assistantMode'])['enabled'] == true,
       computers: AgentComputers.fromJson(m['computerUse']),
       canEdit: m['canEdit'] == true,
@@ -1049,7 +1057,7 @@ class ApiMessage {
       handedTo: asStr(m['handedTo']),
       images: [
         ...ImageAttachment.listFrom(m['attachments']),
-        ?ImageAttachment.fromJson(asMap(m['sharedImage'])['attachment']),
+        ?ImageAttachment.sharedFrom(m['sharedImage']),
       ],
     );
   }

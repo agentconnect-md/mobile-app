@@ -12,27 +12,52 @@ import '../../l10n/app_localizations.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/icons.dart';
 import '../../ui/widgets.dart';
+import 'artifact_loading.dart';
 
 class ArtifactDocx extends StatefulWidget {
-  const ArtifactDocx({super.key, required this.files, required this.entry, required this.onDownload});
+  const ArtifactDocx({super.key, required this.files, required this.entry, required this.onDownload, this.onRetry});
 
   final ArtifactFiles files;
   final ArtifactFile entry;
   final VoidCallback onDownload;
 
+  /// A saved copy shown offline: reads the artifact again online.
+  final VoidCallback? onRetry;
+
   @override
   State<ArtifactDocx> createState() => _ArtifactDocxState();
 }
 
-class _ArtifactDocxState extends State<ArtifactDocx> {
-  Future<Uint8List>? _document;
+class _ArtifactDocxState extends State<ArtifactDocx> with LoadRetrying {
+  Uint8List? _document;
+  bool _tooLarge = false;
   bool _rendered = false;
-  bool _failed = false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.entry.bytes <= maxArtifactMemoryBytes) _document = _load();
+    if (widget.entry.bytes <= maxArtifactMemoryBytes) {
+      read();
+    } else {
+      _tooLarge = true;
+    }
+  }
+
+  @override
+  Future<void> read() async {
+    try {
+      final bytes = await _load();
+      if (!mounted) return;
+      loading.succeeded();
+      setState(() {
+        _document = bytes;
+        _rendered = false;
+      });
+    } on _DocxTooLarge {
+      if (mounted) setState(() => _tooLarge = true);
+    } catch (e) {
+      loading.failed(e, automatic: widget.files.offline ? false : null);
+    }
   }
 
   Future<Uint8List> _load() async {
@@ -50,54 +75,38 @@ class _ArtifactDocxState extends State<ArtifactDocx> {
     return compute(_preparePreview, await file.readAsBytes());
   }
 
-  void _retry() => setState(() {
-    _rendered = false;
-    _failed = false;
-    _document = _load();
-  });
-
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    return FutureBuilder<Uint8List>(
-      future: _document,
-      builder: (context, snapshot) {
-        if (_document == null || snapshot.error is _DocxTooLarge) {
-          return StateView(
-            icon: AppIcons.insertDriveFileOutlined,
-            title: l.artifactHostTooLarge,
-            actionLabel: widget.files.offline ? null : l.artifactDownload,
-            onAction: widget.onDownload,
-          );
-        }
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: Spinner());
-        }
-        final bytes = snapshot.data;
-        if (bytes == null || _failed) {
-          return StateView(
-            icon: AppIcons.errorOutline,
-            title: l.artifactPreviewFailed,
-            actionLabel: l.tryAgain,
-            onAction: _retry,
-          );
-        }
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            Offstage(
-              offstage: !_rendered,
-              child: DocxView(
-                bytes: bytes,
-                config: const DocxViewConfig(pageMode: DocxPageMode.continuous, enableSearch: false),
-                onLoaded: () => setState(() => _rendered = true),
-                onError: (_) => setState(() => _failed = true),
-              ),
-            ),
-            if (!_rendered) const Center(child: Spinner()),
-          ],
-        );
-      },
+    if (_tooLarge) {
+      return StateView(
+        icon: AppIcons.insertDriveFileOutlined,
+        title: l.artifactHostTooLarge,
+        actionLabel: widget.files.offline ? null : l.artifactDownload,
+        onAction: widget.onDownload,
+      );
+    }
+    final bytes = _document;
+    if (bytes == null) {
+      return LoadProblemView(loading, icon: AppIcons.errorOutline, unknownTitle: l.artifactPreviewFailed, onRetry: widget.onRetry);
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Offstage(
+          offstage: !_rendered,
+          child: DocxView(
+            bytes: bytes,
+            config: const DocxViewConfig(pageMode: DocxPageMode.continuous, enableSearch: false),
+            onLoaded: () => setState(() => _rendered = true),
+            onError: (_) {
+              setState(() => _document = null);
+              loading.failed(const FormatException());
+            },
+          ),
+        ),
+        if (!_rendered) const Center(child: Spinner()),
+      ],
     );
   }
 }
