@@ -243,9 +243,8 @@ const elicitOutcomes = {'accepted', 'dismissed', 'cancelled', 'completed'};
 
 /// A saved `elicit` row's body (`ElicitBody`): the card as it was offered,
 /// how it ended and the chosen label. The outcome is `unrenderable` for an
-/// ask no surface had a control for, and `unanswered` here when none was
-/// recorded. [text] is the row's own text, the question.
-({ElicitCard card, String outcome, String? label})? savedElicit(String? body, String text) {
+/// ask no surface had a control for, and null while the question is open. [text] is the row's own text, the question.
+({ElicitCard card, String? outcome, String? label})? savedElicit(String? body, String text) {
   if (body == null || body.isEmpty) return null;
   final Map<String, dynamic> m;
   try {
@@ -258,7 +257,7 @@ const elicitOutcomes = {'accepted', 'dismissed', 'cancelled', 'completed'};
   final outcome = asStr(m['outcome']);
   return (
     card: card,
-    outcome: elicitOutcomes.contains(outcome) || outcome == 'unrenderable' ? outcome! : 'unanswered',
+    outcome: elicitOutcomes.contains(outcome) || outcome == 'unrenderable' ? outcome : null,
     label: asStr(m['answerLabel']),
   );
 }
