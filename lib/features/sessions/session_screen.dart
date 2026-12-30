@@ -848,6 +848,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           agentId: s.agentId,
           agentName: s.agentName,
           sessionId: s.sessionId,
+          platform: s.platform,
           firstMessage: widget.firstMessage,
           focusSeq: _mainFocus,
           focusSource: _merged ? (widget.focusSessionId ?? _session.sessionId) : null,

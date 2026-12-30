@@ -68,12 +68,18 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   flavored: headings, lists, quotes, tables, code in `GeistMono` that scrolls sideways; a single newline breaks the
   line). Only http, https and mailto links open, in the external browser; any other link shows as its label. Over
   100,000 characters, or if the parser fails, the message shows as plain text. Your own messages show as typed.
+  Only `~~text~~` strikes, here and in thinking, artifacts and workspace files: a single tilde is how a range is
+  written (`200~300`) and stays as typed. As in the console, chat rows also strike Slack's own `~text~` when spaces or
+  punctuation surround it (never in code or a URL), except Mattermost's, which are standard Markdown; Google Chat's
+  strike single tildes as Chat does (`lib/ui/markdown_syntax.dart`).
 - **Transcript navigation**: a conversation opens on its latest message. "Load earlier messages" pages back with the
   messages cursor until the start; older pages sit above a fixed anchor (`lib/features/chat/transcript_scroll.dart`),
   so adding one leaves the rows on screen where they are, and a refresh keeps the pages already loaded
   (`lib/features/sessions/transcript_pager.dart`). A finished turn joins the stored transcript without reopening:
   the transcript is read forward from the last page's `liveCursor` (`after=`; the newest page again on daemons
   without one) and merged by seq, and the stored rows take the live copy's place (`lib/features/chat/live_turn.dart`).
+  Once the chat is quiet for 3 seconds the live copy goes even if its own row is older than the newest page, as in a
+  long thread; what arrives for other threads of the conversation doesn't count as activity here.
   The list follows new rows only while the person is at the latest one; scrolled up, a round "Jump to latest" button
   floats over the list's bottom right corner with a count of the messages that arrived meanwhile. Sending goes to
   the latest row. A "New" divider marks the first row that arrived since the conversation was last read on this

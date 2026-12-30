@@ -171,6 +171,9 @@ All with existing endpoints / frames:
   stand alone with their optional `title`. A `sessionMessage` report stays internal. A published `threadPost`
   belongs on the main timeline, with thread counts supplied by the daemon. Post `at` is epoch milliseconds,
   while history uses `eventTimeUs` in microseconds or the row's `ts`.
+- **Agent posts reach every socket of the conversation**, whichever thread they name (`post.thread`; none is the
+  root). The daemon saves the row before it sends the post, so a later read of that thread covers it even when the
+  row is no longer on the newest page (agentconnect#4938).
 - **Follow-ups and reminders in that list** (agentconnect#4588, #4590, #4622): a row with `kind: 'follow-up'`
   carries `followUp {id?, status waiting|checking|paused|done|stopped, nextCheck, once?: do|remind,
   gettingToKnow?, recentChecks[{at, …}], …}` and `parent {sessionId, …}`. One-off reminders (`once: 'remind'`)
