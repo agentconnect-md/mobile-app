@@ -5,6 +5,7 @@ import 'package:agentconnect/features/artifacts/artifact_viewer.dart';
 import 'package:agentconnect/features/artifacts/artifacts_page.dart';
 import 'package:agentconnect/features/meetings/meeting_notes.dart';
 import 'package:agentconnect/features/meetings/meeting_notes_page.dart';
+import 'package:agentconnect/features/meetings/meeting_transcript_view.dart';
 import 'package:agentconnect/features/sessions/session_tile.dart';
 import 'package:agentconnect/ui/theme.dart';
 import 'package:flutter/foundation.dart';
@@ -90,6 +91,12 @@ void main() {
     await _settle(tester);
     expect(find.text('THE NOTES').hitTestable(), findsOneWidget);
     expect(inTranscript(find.textContaining('Morning, everyone')).hitTestable(), findsOneWidget);
+    // The usual margin of its own pane, however wide the column is.
+    tester.view.physicalSize = const Size(1400, 700);
+    await _settle(tester);
+    final pane = tester.getRect(find.byType(MeetingTranscriptView));
+    expect(pane.width, 360);
+    expect(tester.getRect(inTranscript(find.text('Dana'))).left - pane.left, 16);
     tester.view.physicalSize = const Size(500, 520);
     await _settle(tester);
     expect(find.text('THE NOTES').hitTestable(), findsOneWidget);

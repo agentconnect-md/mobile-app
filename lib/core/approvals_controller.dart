@@ -67,6 +67,7 @@ class ApprovalsController extends ChangeNotifier {
       error = null;
       notifyListeners();
     }
+    final renamesAsOf = _renameTick;
     try {
       final sessions = await client.awaitingSessions(orgId);
       final agentIds = <String>{};
@@ -133,7 +134,8 @@ class ApprovalsController extends ChangeNotifier {
       for (final a in [...live, ...done]) {
         final s = titles[a.sessionId];
         a.agentName = agentNames[a.agentId] ?? s?.agentName ?? a.requester;
-        a.conversationTitle = s?.title;
+        final renamed = _renames[a.sessionId];
+        a.conversationTitle = renamed != null && renamed.$1 > renamesAsOf ? renamed.$2 : s?.title;
         a.platform = s?.platform;
         a.channel = s?.channelName;
         a.channelId = s?.channelId;
@@ -151,6 +153,20 @@ class ApprovalsController extends ChangeNotifier {
       loading = false;
       notifyListeners();
     }
+  }
+
+  /// Renames made in the app; a refresh under way when one was saved read the title from before it.
+  final Map<String, (int, String?)> _renames = {};
+  int _renameTick = 0;
+
+  /// A session was renamed: its cards name it by the new title at once.
+  void renamed(String sessionId, String? title) {
+    if (_disposed) return;
+    _renames[sessionId] = (++_renameTick, title);
+    for (final a in [...approvals, ...decidedFromServer]) {
+      if (a.sessionId == sessionId) a.conversationTitle = title;
+    }
+    notifyListeners();
   }
 
   /// Sends a decision. Returns false when the call needs the UI to react (no).

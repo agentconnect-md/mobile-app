@@ -91,7 +91,7 @@ void main() {
       const SessionFilters(agent: 'a1', integration: 'slack', channel: 'C1', trigger: 'u-2').query,
       {...defaults, 'agentId': 'a1', 'integration': 'slack', 'channel': 'C1', 'triggeredBy': 'u-2'},
     );
-    // Web chat channels collapse to one value, sent as a platform filter.
+    // Chat channels collapse to one value, sent as a platform filter.
     expect(const SessionFilters(channel: 'webchat').query, {...defaults, 'platform': 'webchat'});
     // GitHub triggers are per repository.
     expect(const SessionFilters(trigger: 'github-repo:42').query, {...defaults, 'githubRepoId': '42'});
@@ -149,9 +149,9 @@ void main() {
   });
 
   test('integration and channel pills use console names', () {
-    expect(labels(SessionFacet.integration), ['Slack', 'Web chat', 'GitHub']);
-    expect(labels(SessionFacet.channel), ['#deploys', '@Dana', 'Web chat', 'GitHub']);
-    final webchat = filterOptions(l, SessionFacet.channel, f).where((o) => o.label == 'Web chat');
+    expect(labels(SessionFacet.integration), ['Slack', 'Chat', 'GitHub']);
+    expect(labels(SessionFacet.channel), ['#deploys', '@Dana', 'Chat', 'GitHub']);
+    final webchat = filterOptions(l, SessionFacet.channel, f).where((o) => o.label == 'Chat');
     expect(webchat.single.value, 'webchat');
   });
 
