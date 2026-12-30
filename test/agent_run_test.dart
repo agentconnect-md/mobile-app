@@ -9,6 +9,7 @@ import 'package:agentconnect/features/agents/choice_sheet.dart';
 import 'package:agentconnect/l10n/app_localizations.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'agent_fakes.dart';
@@ -368,5 +369,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.agentRow['model'], 'claude-opus');
     expect(find.byType(AgentDetailScreen), findsOneWidget);
+  });
+
+  testWidgets('the page\'s values line up on the right, and go under their label at twice the text size', (tester) async {
+    tester.view
+      ..physicalSize = const Size(1125, 3600)
+      ..devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    // The app's own fonts: the test font is so wide that nothing would fit beside anything.
+    for (final (family, file) in [('Geist', 'Geist-Regular'), ('GeistMono', 'GeistMono-Regular')]) {
+      await (FontLoader(family)..addFont(rootBundle.load('assets/fonts/$file.ttf'))).load();
+    }
+    final api = FakeAgentApi(agent: agentJson({'permissionMode': 'default'}));
+    await tester.pumpWidget(wrapAgentApp(FakeAgentApp(api), AgentDetailScreen(agent: agentOf(api))));
+    await tester.pumpAndSettle();
+    final model = find.text('claude-sonnet'), manual = find.text(permissionModeName(l, 'claude-acp', 'default'));
+    // Both rows can be tapped, so both end in a chevron.
+    expect(tester.getTopRight(model).dx, moreOrLessEquals(tester.getTopRight(find.text('Claude Code')).dx, epsilon: 0.5));
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    await tester.pumpAndSettle();
+    expect(tester.getSize(manual).width, greaterThan(50));
+    expect(tester.getTopLeft(manual).dy, greaterThanOrEqualTo(tester.getBottomLeft(find.text(l.agentPermissionMode)).dy));
   });
 }

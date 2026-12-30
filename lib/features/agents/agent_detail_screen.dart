@@ -107,14 +107,15 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> with WidgetsBindi
           final row = Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               child: Row(children: [
-                Text(k, style: mono(context, size: 13, color: p.ink)),
-                const Spacer(),
-                Flexible(
-                  child: Text(v == null || v.isEmpty ? '—' : v,
-                      textAlign: TextAlign.right,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: mono(context, size: 13, color: p.ink)),
+                // The value goes under its label when larger text leaves no room beside it.
+                Expanded(
+                  child: Wrap(alignment: WrapAlignment.spaceBetween, spacing: 16, children: [
+                    Text(k, style: mono(context, size: 13, color: p.ink)),
+                    Text(v == null || v.isEmpty ? '—' : v,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: mono(context, size: 13, color: p.ink)),
+                  ]),
                 ),
                 if (onTap != null) ...[
                   const SizedBox(width: 4),
