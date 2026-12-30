@@ -260,6 +260,35 @@ class ApiClient {
           .map(Agent.fromJson)
           .toList();
 
+  /// One agent (`GET /agents/{id}`); 404 when it is gone or hidden.
+  Future<Agent> agent(String org, String id) async {
+    final a = Agent.fromJson(await request('GET', '/orgs/$org/agents/$id'));
+    if (a.id.isEmpty) throw BadResponseException();
+    return a;
+  }
+
+  /// Saves [changes] (only the fields that changed) on an agent and returns it as saved. [base] is the
+  /// `lastModifiedAt` the edit started from: when the agent changed since, nothing is saved and this throws 409
+  /// [agentChanged]. A server older than that check (agentconnect #5217) refuses the unknown field; the agent is
+  /// then read and compared here, just before saving without it.
+  Future<Agent> updateAgent(String org, String id, Map<String, Object?> changes, {String? base}) async {
+    final path = '/orgs/$org/agents/$id';
+    if (base != null) {
+      try {
+        return Agent.fromJson(await request('PATCH', path, body: {...changes, _baseField: base}));
+      } on ApiException catch (e) {
+        if (e.status != 400 || !jsonEncode(e.details).contains(_baseField)) rethrow;
+      }
+      if ((await agent(org, id)).lastModifiedAt != base) throw ApiException(409, agentChanged);
+    }
+    return Agent.fromJson(await request('PATCH', path, body: changes));
+  }
+
+  static const _baseField = 'expectedLastModifiedAt';
+
+  /// The code of a 409 that means someone else changed the agent after it was read.
+  static const agentChanged = 'AGENT_CHANGED';
+
   /// One Computer this member can see; 404 when it is gone or hidden.
   Future<Computer> computer(String org, String id) async {
     final c = Computer.fromJson(await request('GET', '/orgs/$org/computers/$id'));
