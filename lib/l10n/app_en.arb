@@ -140,6 +140,7 @@
   "showLessCommand": "Show less",
   "showMoreCommand": "Show more",
   "commandCut": "Only the start of this request was sent. Its step in the conversation may show the rest.",
+  "commandCutStep": "Only the start of this request was sent. The step running now starts the same way:",
   "loadingShort": "Loading…",
   "loadRestFailed": "Couldn't load the rest",
   "openIn": "Open in {source}",

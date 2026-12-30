@@ -18,30 +18,25 @@ String approvalCommandText(String command) {
 /// The server sends this much of a request and drops the rest without a mark.
 const approvalCommandLimit = 240;
 
-/// What to show for [command], and whether its end is still missing. A request cut at [approvalCommandLimit] is
-/// completed from [steps], the titles of the steps the conversation is running, when exactly one starts with it.
-({String text, bool cut}) wholeApprovalCommand(String command, [Iterable<String> steps = const []]) {
-  final once = approvalCommandText(command);
-  // A longer one comes from a server that keeps more.
-  if (command.length != approvalCommandLimit) return (text: once, cut: false);
-  // "x: x" cut in its second half still holds all of x, unless the runtime shortened x itself.
-  for (var i = command.indexOf(': '); i > 0; i = command.indexOf(': ', i + 1)) {
-    final head = command.substring(0, i), again = command.substring(i + 2);
-    if (again.isNotEmpty && head.startsWith(again) && !head.endsWith('…') && !head.endsWith('...')) {
-      return (text: head, cut: false);
-    }
-  }
+/// Whether the server may have cut [command]: nothing in it says so, only its length.
+bool approvalCommandCut(String command) => command.length == approvalCommandLimit;
+
+/// For a [command] that may be cut: the title among [steps], the steps the conversation is running, that goes on
+/// where it stops. Null when none or several do, or when the runtime shortened it. Nothing proves that it is the same
+/// request, so it is shown beside the request, never instead of it.
+String? approvalStep(String command, Iterable<String> steps) {
+  if (!approvalCommandCut(command)) return null;
   String flat(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
   final start = flat(command);
-  final whole = {
+  final longer = {
     for (final s in steps)
-      if (flat(s).startsWith(start)) s.trim(),
+      if (flat(s).length > start.length && flat(s).startsWith(start)) s.trim(),
   };
-  final shortened = whole.length == 1 && (whole.first.endsWith('…') || whole.first.endsWith('...'));
-  return whole.length == 1 && !shortened ? (text: whole.first, cut: false) : (text: once, cut: true);
+  if (longer.length != 1 || longer.first.endsWith('…') || longer.first.endsWith('...')) return null;
+  return longer.first;
 }
 
-/// The titles of the steps a conversation is running, for the approval cards in it (see [wholeApprovalCommand]).
+/// The titles of the steps a conversation is running, for the approval cards in it (see [approvalStep]).
 class RunningSteps extends InheritedWidget {
   const RunningSteps({super.key, required this.titles, required super.child});
   final List<String> titles;
@@ -54,11 +49,13 @@ class RunningSteps extends InheritedWidget {
 }
 
 /// The command of an approval request: its first [lines] lines, and all of it on request, so nobody has to approve
-/// what they can't read. One the server cut short says so.
+/// what they can't read. One the server cut short says so, with the running step it seems to be about.
 class ApprovalCommand extends StatefulWidget {
   const ApprovalCommand(this.command, {super.key, this.lines = 6});
   final String command;
-  final int lines;
+
+  /// Null: all of them.
+  final int? lines;
 
   @override
   State<ApprovalCommand> createState() => _ApprovalCommandState();
@@ -77,7 +74,9 @@ class _ApprovalCommandState extends State<ApprovalCommand> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
-    final (:text, :cut) = wholeApprovalCommand(widget.command, RunningSteps.of(context));
+    final text = approvalCommandText(widget.command);
+    final cut = approvalCommandCut(widget.command);
+    final step = cut ? approvalStep(widget.command, RunningSteps.of(context)) : null;
     final style = mono(context, size: 13, color: p.ink);
     return LayoutBuilder(builder: (context, box) {
       final measure = TextPainter(
@@ -95,7 +94,7 @@ class _ApprovalCommandState extends State<ApprovalCommand> {
           decoration: BoxDecoration(color: p.sunken, borderRadius: BorderRadius.circular(6)),
           child: Text(text,
               maxLines: _all ? null : widget.lines,
-              overflow: _all ? null : TextOverflow.ellipsis,
+              overflow: _all || widget.lines == null ? null : TextOverflow.ellipsis,
               style: style),
         ),
         if (long)
@@ -111,8 +110,13 @@ class _ApprovalCommandState extends State<ApprovalCommand> {
         if (cut)
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Text(l.commandCut, style: TextStyle(fontSize: 13, color: p.paused)),
+            child: Text(step == null ? l.commandCut : l.commandCutStep, style: TextStyle(fontSize: 13, color: p.paused)),
           ),
+        if (step != null) ...[
+          const SizedBox(height: 6),
+          // In full from the start: its end is why it is here.
+          ApprovalCommand(step, lines: null),
+        ],
       ]);
     });
   }
