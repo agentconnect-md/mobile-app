@@ -67,7 +67,33 @@ class Agent {
     this.chatActions,
     this.canEdit = false,
     this.lastModifiedAt,
+    this.effort,
+    this.permissionMode,
+    this.hasPermissionMode = false,
+    this.fastMode = false,
+    this.modelByDecision = false,
+    this.savedCredentials = false,
+    this.execution,
   });
+
+  /// The stored reasoning effort; null: the model's own.
+  final String? effort;
+
+  /// The stored permission mode; null: the runtime's own.
+  final String? permissionMode;
+
+  /// The server says which permission mode it has (an older one does not).
+  final bool hasPermissionMode;
+  final bool fastMode;
+
+  /// A Decision picks the model ("By decision"); [model] is only its fallback.
+  final bool modelByDecision;
+
+  /// Runs on the organization's saved provider keys, which decide what models it can use.
+  final bool savedCredentials;
+
+  /// The strategy its sessions run in (`host`, `srt`, …), which can have models of its own.
+  final String? execution;
 
   /// This member may change the agent (never an organization Viewer, nor someone it is shared with to chat only).
   /// An older server that does not say: no.
@@ -158,6 +184,13 @@ class Agent {
       computers: AgentComputers.fromJson(m['computerUse']),
       canEdit: m['canEdit'] == true,
       lastModifiedAt: asStr(m['lastModifiedAt']),
+      effort: asStr(m['reasoningEffort']),
+      permissionMode: asStr(m['permissionMode']),
+      hasPermissionMode: m.containsKey('permissionMode'),
+      fastMode: m['fastMode'] == true,
+      modelByDecision: m['modelSelection'] != null,
+      savedCredentials: m['modelProvider'] != null,
+      execution: asStr(m['execution']),
     );
   }
 }

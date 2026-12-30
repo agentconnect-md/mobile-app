@@ -564,3 +564,11 @@ no new server route.
 - The console opens its Edit dialog on `/<org>/agents/<id>?edit=placement` and drops the parameter; closing the
   dialog leaves the agent's page. A console without it ignores the parameter and shows the page. `?tab=tools` is the
   Tools tab.
+- `runtime`, `model`, `reasoningEffort`, `fastMode` and `permissionMode` are saved without checking that the daemon has
+  them, so the app offers only what `GET /orgs/{org}/daemons/{id}` reports (`runtimeProfiles`; the fleet reads leave
+  each model's efforts out). An agent's `execution` strategy can have its own model list
+  (`runtimeProfiles[].strategies`).
+- A new `runtime` without a `permissionMode` makes the server pick one: the runtime's automatic mode, else the one
+  that never asks. The app sends the mode it shows.
+- These changes restart the agent's idle runtime at once and a busy one after its turns (five minutes at most);
+  conversations pick them up on their next turn. With the daemon offline they are kept and sent when it is back.

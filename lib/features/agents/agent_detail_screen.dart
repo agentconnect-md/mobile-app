@@ -12,10 +12,11 @@ import '../../ui/icons.dart';
 import 'agent_basics_sheet.dart';
 import 'agent_console.dart';
 import 'agent_editor.dart';
+import 'agent_run_sheet.dart';
 
 /// Agent detail: description, "Chat with", status/model/runtime/daemon, its
 /// workspace, channels and recent sessions. Those who may edit the agent change
-/// its name and description here, and find the rest in the console.
+/// its name, description, model and permission mode here, and find the rest in the console.
 class AgentDetailScreen extends StatefulWidget {
   const AgentDetailScreen({super.key, required this.agent});
   final Agent agent;
@@ -29,6 +30,7 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> with WidgetsBindi
 
   /// Edits not saved yet, kept while this page is open: a sheet closes by swiping it down.
   final _basics = BasicsDraft();
+  final _run = RunDraft();
 
   /// This agent's sessions with their own worktree, shared with its workspace page.
   WorktreeList? _worktrees;
@@ -101,7 +103,8 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> with WidgetsBindi
         };
         final canChat = a.active && a.webchat;
         final wt = _worktrees?.worktrees ?? const <SessionRow>[];
-        Widget field(String k, String? v) => Padding(
+        Widget field(String k, String? v, {VoidCallback? onTap}) {
+          final row = Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               child: Row(children: [
                 Text(k, style: mono(context, size: 13, color: p.ink)),
@@ -113,8 +116,24 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> with WidgetsBindi
                       overflow: TextOverflow.ellipsis,
                       style: mono(context, size: 13, color: p.ink)),
                 ),
+                if (onTap != null) ...[
+                  const SizedBox(width: 4),
+                  Icon(AppIcons.chevronRight, size: 18, color: p.tertiary),
+                ],
               ]),
             );
+          if (onTap == null) return row;
+          return Semantics(
+            button: true,
+            child: InkWell(
+              onTap: onTap,
+              child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 44), child: Center(child: row)),
+            ),
+          );
+        }
+
+        final editRun =
+            canEdit ? () => _edit(() => showAgentRunSheet(context, _editor!, a, _run)) : null;
         return Scaffold(
           appBar: AppBar(title: Text(a.label)),
           body: ListView(padding: readablePadding(context, const EdgeInsets.fromLTRB(16, 16, 16, 24)), children: [
@@ -149,8 +168,10 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> with WidgetsBindi
             const SizedBox(height: 14),
             GroupCard(children: [
               field(l.fieldStatus, status),
-              field(l.fieldModel, a.model),
-              field(l.fieldRuntime, a.runtime),
+              field(l.fieldModel, a.modelByDecision ? l.agentByDecision : a.model, onTap: editRun),
+              field(l.fieldRuntime, runtimeName(a.runtime), onTap: editRun),
+              if (a.hasPermissionMode)
+                field(l.agentPermissionMode, permissionModeName(l, a.runtime, a.permissionMode), onTap: editRun),
               field(l.fieldDaemon, a.daemonName),
             ]),
             const SizedBox(height: 14),
