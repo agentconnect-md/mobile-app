@@ -13,6 +13,7 @@ import '../artifacts/web_host.dart';
 import '../artifacts/web_host_native.dart';
 import '../desktop/attention.dart';
 import '../desktop/presence.dart';
+import '../draft_store.dart';
 import '../last_read_store.dart';
 import '../org_data.dart';
 import '../push/fallback.dart';
@@ -247,6 +248,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> init() async {
     WidgetsBinding.instance.addObserver(this);
+    unawaited(DraftStore.instance.load());
     // A background check may be refreshing tokens right now: never beside it.
     // The native side stops it and answers once its engine is gone (within
     // about 20 s); the timeout is only a guard against a bridge that never answers.
@@ -1040,6 +1042,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       owner: ArtifactRevisionCache.ownerOf(apiBase: a.apiBase, orgId: a.orgId, userId: a.userId),
       last: accounts.isEmpty,
     );
+    // So does the text it never sent.
+    await DraftStore.instance.forget(DraftStore.ownerOf(a));
     unawaited(_pushStateToNative());
     await pollLedgers.remove(a.id);
     unawaited(updateFallback());

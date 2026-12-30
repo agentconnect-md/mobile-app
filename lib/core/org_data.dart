@@ -125,22 +125,24 @@ class OrgData extends ChangeNotifier {
     await Future.wait([_agents(), _machines(), _recent(), _myChats(), _home(), _lastSessions(), refreshSchedules()]);
   }
 
-  final Map<(String, String?), List<RuntimeModel>> _models = {};
+  final Map<(String, String?), RuntimeOffer> _offers = {};
   final Map<(String, String?), Future<void>> _modelReads = {};
 
-  /// The models [a]'s runtime offers on its daemon, once [loadModels] read them; empty before.
-  List<RuntimeModel> modelsOf(Agent? a) =>
-      a?.daemonId == null ? const [] : _models[(a!.daemonId!, a.runtime)] ?? const [];
+  /// What [a]'s runtime offers on its daemon, once [loadModels] read it; nothing before.
+  RuntimeOffer offerOf(Agent? a) =>
+      a?.daemonId == null ? RuntimeOffer.none : _offers[(a!.daemonId!, a.runtime)] ?? RuntimeOffer.none;
 
-  /// Reads what [modelsOf] answers. Once it is read it stays; a read that fails is tried again on the next call.
+  List<RuntimeModel> modelsOf(Agent? a) => offerOf(a).models;
+
+  /// Reads what [offerOf] answers. Once it is read it stays; a read that fails is tried again on the next call.
   Future<void> loadModels(Agent? a) async {
     final daemon = a?.daemonId;
     if (daemon == null || daemon.isEmpty) return;
     final key = (daemon, a!.runtime);
-    if (_models[key]?.isNotEmpty ?? false) return;
+    if (_offers[key]?.models.isNotEmpty ?? false) return;
     await (_modelReads[key] ??= () async {
       try {
-        _models[key] = await client.runtimeModels(orgId, daemon, a.runtime);
+        _offers[key] = await client.runtimeOffer(orgId, daemon, a.runtime);
         _notify();
       } catch (_) {
         // Offline, gone or not readable: a model then shows by its id.

@@ -99,6 +99,13 @@ Future<void> openNewChat(BuildContext context, Agent a, {String? firstMessage}) 
   push(context, NewChatScreen(agent: a, firstMessage: firstMessage, conversationId: conversationId));
 }
 
+/// A coordinator's conversation after `/new`: a fresh page, whose next message begins the new session.
+void openRotatedConversation(BuildContext context, Agent a, String conversationId) {
+  final desktop = desktopNav;
+  if (desktop != null) return desktop.showNewChat(a, conversationId: conversationId);
+  push(context, NewChatScreen(agent: a, conversationId: conversationId));
+}
+
 /// A new conversation with several agents ([roster], primary first), never through the coordinator; one agent is [openNewChat].
 void openNewRoom(BuildContext context, List<Agent> roster, {String? firstMessage}) {
   if (roster.length < 2) {

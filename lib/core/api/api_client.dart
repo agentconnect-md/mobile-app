@@ -722,16 +722,16 @@ class ApiClient {
         query: {'sessionId': sessionId}, body: {'message': message}));
   }
 
-  /// Models a runtime on a daemon advertises (from the daemon's runtime profiles).
-  Future<List<RuntimeModel>> runtimeModels(String org, String daemonId, String? runtime) async {
+  /// What a runtime on a daemon offers (from the daemon's runtime profiles).
+  Future<RuntimeOffer> runtimeOffer(String org, String daemonId, String? runtime) async {
     final j = asMap(await request('GET', '/orgs/$org/daemons/$daemonId'));
     for (final p in asList(j['runtimeProfiles'])) {
       final m = asMap(p);
       if (runtime == null || asStr(m['runtime']) == runtime || asStr(m['aliasOf']) == runtime) {
-        return RuntimeModel.listFromProfile(m);
+        return RuntimeOffer.fromProfile(m);
       }
     }
-    return const [];
+    return RuntimeOffer.none;
   }
 
   /// One session (`GET /orgs/{org}/sessions/{id}`) and who can see it

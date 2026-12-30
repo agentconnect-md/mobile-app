@@ -118,9 +118,19 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   can't read (or another org's) shows a not-found state.
 - **Composer helpers**: the runtime's predicted next prompt (`prompt_suggestion`) shows as a chip above an empty box;
   tapping it fills an editable draft (never sent by itself), and sending or an empty prediction clears it. A leading
-  `/` or `!` opens a list: console commands first (`stop` while a turn runs; `model`, `effort`, `permission`, `fast`
-  when the run chips would allow them; aliases `cancel`, `models`, `permissions`/`perm`), then the agent's skills
+  `/` or `!` opens a list: console commands first (`stop` while a turn runs; `new`; `model`, `effort`, `permission`,
+  `fast`; aliases `cancel`, `clear`/`reset`, `models`, `permissions`/`perm`), then the agent's skills
   (`GET /agents/{id}/commands`, `/` only). Commands run as console actions; their text never reaches the agent.
+  The settings are offered from the first moment: until the session reports its own, the choices are what the agent's
+  runtime offers on its daemon. An agent whose `chatActions` keeps settings out of chat has none of them. `/new` starts
+  a one-agent web chat over with a fresh context (a coordinator's goes on in a new session, on a fresh page) and says
+  what it did; it is offered once the chat has begun and only where the daemon and the relay take it.
+- **Unsent text** stays in the box it was typed in (`lib/core/draft_store.dart`): saved on the device by server,
+  organization, member and conversation (a thread has its own, a new chat one per agent), put back when the
+  conversation opens again, forgotten when it is sent or cleared, and all of an account's when it signs out. Picked
+  images and files stay only while the app runs, as in the web console while its tab is open: their uploads expire.
+- **Copying**: a button under each finished answer copies all the agent said in that turn, as Markdown. Selected text
+  keeps its line breaks, list items and table cells (`lib/features/chat/copy_selection.dart`).
 - **Sending while the agent runs**: a message sent mid-turn is queued and goes out when the turn ends, one per
   turn, in order. Queued messages show above the box (attachments wait with them), each with "Cancel queued
   message"; they live in memory only and are dropped, with a note above the box, if the connection is lost or the

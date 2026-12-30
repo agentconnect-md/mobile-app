@@ -200,8 +200,15 @@ All with existing endpoints / frames:
   `status` as a string and dropped it. Before any snapshot the app shows the session row's values; models fall back
   to `GET /daemons/{id}` `runtimeProfiles[].models` for the agent's runtime, named by its `modelCatalog.models[].name`
   (a session reports a concrete id such as `claude-sonnet-5-6` for the offered `sonnet`; `runtimeModelFor` matches them as
-  the console's `catalogModelFor` does); efforts and permission presets are only
-  offered when the session reports them (nothing invented). The relay stamps the caller's role; non-editors may be refused.
+  the console's `catalogModelFor` does). Efforts, the default effort and fast mode then come from that catalog model
+  (`efforts[]`, `defaultEffort`, `fastMode`), permission presets from `modelCatalog.permissionModes[]`; what neither
+  says is not offered. A list the session reports counts even when empty. `Agent.chatActions` (`talk` / `approve` /
+  `settings`) gates the settings commands as in the console; absent, the server decides. The relay stamps the caller's
+  role; non-editors may be refused.
+- **Starting over** (`/new`): `{type:'new_session'}` on the web chat socket, answered
+  `{type:'new_session', ack:{accepted, reason}}` with `rotated` (a coordinator went on in a new session), `cleared` or
+  `empty`, else `busy` or a refusal in words; no answer within 15 s counts as failed. Needs `webchat-new-session-v1`
+  from the agent's daemon, and from the relay where `ready.features` lists any.
 - **Workspace**: `GET /agents/{id}/workspace/files?sessionId=&path=`, `.../workspace/file?path=` (content/encoding/
   truncated), `.../workspace/gitstatus` (branch, tracking, files[path,index,workingDir,additions,deletions]),
   `POST .../workspace/gitstage {paths}` + `POST .../workspace/gitcommit {message}` (edit access; `ok:false` + reason
