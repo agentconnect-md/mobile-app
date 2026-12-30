@@ -199,7 +199,15 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   `elicitation_choice` (`null` dismisses or declines); the daemon settles the card with `elicitation_resolved`
   (answered with the chosen label, dismissed, cancelled, completed), so a refused answer leaves it open, and a card
   still open when its turn ends reads Cancelled. What is picked and typed lives only in the card's widget state.
-  A saved `elicit` row is the same card, read-only, with how it ended.
+  A saved `elicit` row is the same card. While it has no outcome and its session is running (or the app can't tell),
+  it takes an answer too: the answer goes over the conversation's connection, opened for it if needed. A task's
+  question is answered on its coordinator's conversation, then, if it stays open, on the task's own continuation,
+  where a turn started by a reply in the thread asks. The daemon ignores an answer sent to the wrong conversation
+  without a word, so after sending the app reads the transcript again: an outcome there settles the card, also when
+  the answer came from the console or another device, and a question still open after a few seconds is offered again
+  with a note that the agent hasn't taken the answer. A card that takes no answer (settled other than by an answer,
+  its session no longer running, asked in Slack or another chat app, or no write access) keeps its questions and
+  options to read, with its state in words.
 - **MCP write approval** (chats the person owns): a change an agent asks AgentConnect's own MCP tools to make
   waits for the conversation's owner. The chat lists what is pending
   (`GET /agents/{id}/webchat/{conversationId}/mcp-operations`, asked again every 3 s and when a turn ends) with
@@ -307,7 +315,11 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   Add people accepts organization members and chat identities (`platform:workspace:user`). Existing agent editors
   can change roles or be removed. Organization and conversation are General access choices. Going public,
   transferring ownership and removing yourself ask for confirmation. Other changes apply immediately.
-  Editing requires write access and `permissions.share`. Losing access closes the panel and viewer.
+  Editing requires write access and `permissions.share`. Losing access closes the panel and viewer. Where whoever runs
+  the deployment closed public links, for this artifact or for all, the panel says so and that the other choices work.
+  An organization **Viewer** is read-only on artifacts, their own included (artifacts.md D57): the CP's `permissions`
+  say so, the panel gives the role as the reason, and no Fork is offered, also on an older revision. Open session stays,
+  since an agent may still revise in the conversation. The role comes from `GET /orgs` (`AppState.orgViewer`).
 - **Sharing artifacts**. Copy link and the system share sheet always open the latest revision, even from history.
   Anyone with the link uses the current public link or the granting folder's link to this item. Other tiers use
   the signed-in console page. An unavailable public address disables both actions. Older servers without
@@ -324,7 +336,11 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   the web view: "User-generated content · <organization>". It has no revision menu, Share, Fork or Edit. Files are
   signed through `/artifact-shares/file` (pinned to the revision read; a latest link that moved on reads the link
   again). Pages and Office files that use the web view share its bridge, whose `sign` answers only that revision's
-  manifest paths. Code: `lib/core/artifacts/share_open.dart`, `lib/features/artifacts/shared_artifact_viewer.dart`.
+  manifest paths. Before Download saves a program, installer, script, disk image, shortcut, Office file with macros or
+  archive, the viewer names each file (five at most) and its type, says which organization it comes from, and asks,
+  as the console's share page does (`lib/core/artifacts/risky_download.dart`, by file name alone; the scripts of a
+  multi-file page are not named). A member's own viewer, card and list don't ask, as in the console. Code:
+  `lib/core/artifacts/share_open.dart`, `lib/features/artifacts/shared_artifact_viewer.dart`.
   Public folder links (`/share/folders/<token>`) from a known HTTPS console open in the browser, including links to
   a child artifact (`?artifact=<id>`) or a nested folder (`?folder=<id>`).
 - **Artifacts page** (`mobile-artifacts.md` §5.1, §5.2; artifacts.md §11.5; `GET /artifacts`): every artifact the

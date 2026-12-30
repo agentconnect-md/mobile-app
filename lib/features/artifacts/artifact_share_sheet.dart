@@ -6,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/artifact_shares.dart';
+import '../../core/api/artifact_sharing.dart' show artifactPublicBlocked, artifactPublicDisabled;
 import '../../core/api/artifacts.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/console_links.dart';
@@ -121,8 +122,11 @@ class _ArtifactShareSheetState extends State<ArtifactShareSheet> {
   String _refusal(AppLocalizations l, Object e) {
     if (e is NetworkException) return l.errNetwork;
     if (e is ApiException) {
+      if (e.organizationViewer) return l.artifactOrgViewer;
       if (e.readOnlyGrant) return l.readOnlyGrant;
       if (e.code == artifactShareForbidden) return l.shareForbidden;
+      if (e.code == artifactPublicBlocked) return l.sharePanelErrPublicBlocked;
+      if (e.code == artifactPublicDisabled) return l.sharePanelErrPublicDisabled;
       if (e.code == artifactRevisionNotReady) return l.shareNotReady;
       if (e.code == artifactShareLegacy) return l.shareLegacyReset;
       if (e.status == 404) return l.shareGone;

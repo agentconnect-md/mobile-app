@@ -19,12 +19,22 @@ import '../../ui/adaptive.dart';
 /// isolated worktree when it has one; the agent's checkout otherwise). No
 /// session: the agent's own checkout.
 class WorkspaceRef {
-  const WorkspaceRef({required this.agentId, required this.agentName, this.sessionId, this.agent, this.title, this.root});
+  const WorkspaceRef(
+      {required this.agentId,
+      required this.agentName,
+      this.sessionId,
+      this.agent,
+      this.title,
+      this.root,
+      this.conversationId});
   final String agentId;
   final String agentName;
   final String? sessionId;
   final Agent? agent;
   final String? title;
+
+  /// The session's conversation with the agent, where its tasks' questions wait.
+  final String? conversationId;
 
   /// A session files area (`outputs`, `uploads`) instead of the workspace
   /// checkout. Read for [sessionId] only, never the agent's own checkout.
@@ -32,7 +42,14 @@ class WorkspaceRef {
 
   /// The same session's files area [root].
   WorkspaceRef inArea(String root) =>
-      WorkspaceRef(agentId: agentId, agentName: agentName, sessionId: sessionId, agent: agent, title: title, root: root);
+      WorkspaceRef(
+          agentId: agentId,
+          agentName: agentName,
+          sessionId: sessionId,
+          agent: agent,
+          title: title,
+          root: root,
+          conversationId: conversationId);
 }
 
 String workspaceError(AppLocalizations l, Object e) {

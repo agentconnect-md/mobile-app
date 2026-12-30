@@ -165,11 +165,12 @@ class TaskCard extends StatelessWidget {
 /// Opens a task's own thread as a sheet (on the Mac, in the side panel
 /// beside the conversation): its messages and a box whose replies go to that
 /// task only.
-Future<void> openTaskThread(BuildContext context, AgentTask task, {required Agent? agent, required String agentId, required String agentName}) {
+Future<void> openTaskThread(BuildContext context, AgentTask task, {required Agent? agent, required String agentId, required String agentName, String? conversationId}) {
   final app = AppScope.read(context);
   final panel = SessionPanelScope.maybeOf(context);
   if (panel != null) {
-    panel.showThread(Material(child: TaskThread(task: task, agent: agent, agentId: agentId, agentName: agentName)), app);
+    panel.showThread(Material(child: TaskThread(
+            task: task, agent: agent, agentId: agentId, agentName: agentName, conversationId: conversationId)), app);
     return Future.value();
   }
   return showAppSheet<void>(
@@ -182,18 +183,22 @@ Future<void> openTaskThread(BuildContext context, AgentTask task, {required Agen
       state: app,
       child: SizedBox(
         height: MediaQuery.sizeOf(context).height * 0.86,
-        child: TaskThread(task: task, agent: agent, agentId: agentId, agentName: agentName),
+        child: TaskThread(
+            task: task, agent: agent, agentId: agentId, agentName: agentName, conversationId: conversationId),
       ),
     ),
   );
 }
 
 class TaskThread extends StatefulWidget {
-  const TaskThread({super.key, required this.task, required this.agent, required this.agentId, required this.agentName});
+  const TaskThread({super.key, required this.task, required this.agent, required this.agentId, required this.agentName, this.conversationId});
   final AgentTask task;
   final Agent? agent;
   final String agentId;
   final String agentName;
+
+  /// The coordinator's web conversation, when the opener knows it.
+  final String? conversationId;
   @override
   State<TaskThread> createState() => _TaskThreadState();
 }
@@ -222,28 +227,30 @@ class _TaskThreadState extends State<TaskThread> {
     super.dispose();
   }
 
-  Future<void> _load({bool silent = false}) async {
+  Future<bool> _load({bool silent = false}) async {
     final id = widget.task.sessionId;
     if (id == null) {
       setState(() => _loading = false);
-      return;
+      return false;
     }
     final app = AppScope.read(context);
     try {
       final page = await app.client.messages(app.current!.orgId, id);
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         _items = buildTranscript(page.messages, {widget.agentId});
         _loading = false;
         _error = null;
       });
+      return true;
     } catch (e) {
-      if (!mounted || (silent && _items.isNotEmpty)) return;
+      if (!mounted || (silent && _items.isNotEmpty)) return false;
       setState(() {
         _loading = false;
         _error = e;
       });
     }
+    return false;
   }
 
   @override
@@ -270,6 +277,7 @@ class _TaskThreadState extends State<TaskThread> {
         agentId: widget.agentId,
         agentName: widget.agentName,
         sessionId: t.sessionId,
+        taskConversationId: widget.conversationId,
         anyThread: true,
         hideTaskPosts: true,
         hint: l.replyInTask,
@@ -278,6 +286,7 @@ class _TaskThreadState extends State<TaskThread> {
         attachPolicy: AttachPolicy.imagesAndFiles,
         header: entriesFromTranscript(_items.where((i) => i.taskReply == null).toList()),
         onTurnDone: () => _load(silent: true),
+        onReload: () => _load(silent: true),
       );
     }
     // The Mac (the side panel): the conversation header's one row.
