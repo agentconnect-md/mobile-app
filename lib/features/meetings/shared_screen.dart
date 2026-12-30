@@ -289,7 +289,12 @@ class _EnlargedScreenState extends State<_EnlargedScreen> {
                         child: Padding(
                           padding: const EdgeInsets.all(32),
                           child: Text(
-                            _screens.file == null ? l.screenNoneNow : _whyNot(l, _screens.state),
+                            // The recording may be deleted meanwhile.
+                            _screens.player.part == null
+                                ? l.recordingNone
+                                : _screens.file == null
+                                    ? l.screenNoneNow
+                                    : _whyNot(l, _screens.state),
                             textAlign: TextAlign.center,
                             style: const TextStyle(fontSize: 14, color: Color(0xFFFFFFFF)),
                           ),
@@ -341,7 +346,9 @@ class _EnlargedScreenState extends State<_EnlargedScreen> {
                               maxWidth: 760, maxHeight: math.max(100, MediaQuery.sizeOf(context).height * 0.4)),
                           child: SingleChildScrollView(
                             primary: false,
-                            child: RecordingControls(player: _screens.player, screens: _screens),
+                            child: _screens.player.part == null
+                                ? null
+                                : RecordingControls(player: _screens.player, screens: _screens),
                           ),
                         ),
                       ),

@@ -23,8 +23,8 @@ const screenPageHtml = '''
 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}video{display:block;width:100%;height:100%;object-fit:contain}</style>
 </head><body><video muted playsinline preload="auto" disablepictureinpicture disableremoteplayback></video><script>
 const v = document.querySelector('video');
-let at = 0, since = 0, runs = false, speed = 1, whole = false, waits = false, said = '', stopped = 0;
-const say = (s) => { if (s === said) return; said = s; Screen.postMessage(s); };
+let at = 0, since = 0, runs = false, speed = 1, whole = false, waits = false, said = '', stopped = 0, turn = 0;
+const say = (s) => { if (s === said) return; said = s; Screen.postMessage(turn + ':' + s); };
 // A stop too short to notice isn't told.
 const tell = () => {
   if (!v.src || v.error) return;
@@ -52,13 +52,14 @@ function step() {
   }
   tell();
 }
-function open_(url, all) { whole = all; said = ''; waits = false; v.src = url; v.load(); tell(); }
+function open_(n, url, all) { turn = n; whole = all; said = ''; stopped = 0; waits = false; v.src = url; v.load(); tell(); }
+function shut(n) { turn = n; said = ''; v.removeAttribute('src'); v.load(); }
 function follow(t, on, rate) { at = t; since = performance.now(); runs = on; speed = rate; step(); }
 const plays = (type) => v.canPlayType(type) ? 1 : 0;
 for (const e of ['loadedmetadata', 'loadeddata', 'seeked', 'progress']) v.addEventListener(e, step);
 for (const e of ['seeking', 'waiting', 'canplay', 'playing']) v.addEventListener(e, tell);
 v.addEventListener('error', () => { if (v.src) say('failed'); });
-document.addEventListener('click', () => Screen.postMessage('tapped'));
+document.addEventListener('click', () => Screen.postMessage(turn + ':tapped'));
 setInterval(step, 200);
 </script></body></html>
 ''';
@@ -74,6 +75,9 @@ class WebScreenPage implements ScreenPage {
   late final Future<void> _ready;
   final _loaded = Completer<void>();
   bool _disposed = false;
+
+  /// Counts the files opened.
+  int _turn = 0;
 
   final _web = WebViewController.fromPlatformCreationParams(
     WebViewPlatform.instance is WebKitWebViewPlatform
@@ -104,7 +108,7 @@ class WebScreenPage implements ScreenPage {
         if (!_loaded.isCompleted) _loaded.complete();
       },
       onWebResourceError: (e) {
-        if (e.errorType == WebResourceErrorType.webContentProcessTerminated) _heard('failed');
+        if (e.errorType == WebResourceErrorType.webContentProcessTerminated) _heard('$_turn:failed');
       },
     ));
     await _web.loadHtmlString(screenPageHtml);
@@ -113,7 +117,10 @@ class WebScreenPage implements ScreenPage {
 
   void _heard(String message) {
     if (_disposed) return;
-    final e = ScreenEvent.values.asNameMap()[message];
+    // What was still under way about the file before is no longer about this one.
+    final [turn, name] = message.split(':');
+    if (turn != '$_turn') return;
+    final e = ScreenEvent.values.asNameMap()[name];
     if (e != null) _onEvent(e);
   }
 
@@ -129,7 +136,10 @@ class WebScreenPage implements ScreenPage {
   }
 
   @override
-  Future<void> open(Uri url) => _run('open_(${jsonEncode('$url')}, ${!isAndroid})');
+  Future<void> open(Uri url) => _run('open_(${++_turn}, ${jsonEncode('$url')}, ${!isAndroid})');
+
+  @override
+  Future<void> clear() => _run('shut(${++_turn})');
 
   @override
   Future<void> follow(Duration at, {required bool playing, required double speed}) =>

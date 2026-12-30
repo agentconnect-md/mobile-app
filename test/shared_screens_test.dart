@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:agentconnect/core/api/api_client.dart';
 import 'package:agentconnect/core/artifacts/cache.dart';
 import 'package:agentconnect/core/artifacts/files.dart';
 import 'package:agentconnect/core/meetings/player.dart';
@@ -52,6 +54,8 @@ class FakePage implements ScreenPage {
   Future<void> follow(Duration at, {required bool playing, required double speed}) async =>
       log.add('${playing ? 'play' : 'rest'} ${at.inMilliseconds} $speed');
   @override
+  Future<void> clear() async => log.add('clear');
+  @override
   Widget view() => const Text('PICTURE');
   @override
   void dispose() => disposed = true;
@@ -63,11 +67,13 @@ class Codecs extends FakeSignedFetch {
   String codec;
   String? refuse;
   int asked = 0;
+  Completer<void>? hold;
 
   @override
   Future<({Uint8List bytes, bool truncated})> head(Uri url, int max) async {
     if (!url.pathSegments.last.startsWith('s')) return super.head(url, max);
     asked++;
+    await hold?.future;
     if (url.query == refuse) throw SignedFetchException(403);
     return (bytes: utf8.encode('\u0001$codec\u0002'), truncated: true);
   }
@@ -270,6 +276,24 @@ void main() {
     await tester.tap(find.text('Dana’s screen'));
     await settle(tester);
     expect(find.text('Dana’s screen · 24 MB'), findsOneWidget);
+
+    // Kim's picture is gone as soon as Dana's is asked for, and isn't told Dana's time.
+    await tester.tap(find.text('Show'));
+    await settle(tester);
+    pages.single.tell(ScreenEvent.shown);
+    pages.single.log.clear();
+    codecs.hold = Completer();
+    await tester.tap(find.text('Dana’s screen · 24 MB'));
+    await settle(tester);
+    await tester.tap(find.text('Kim’s screen'));
+    await settle(tester);
+    tester.widget<Slider>(find.byType(Slider)).onChangeEnd!(20000);
+    await settle(tester);
+    expect(find.text('Loading…'), findsOneWidget);
+    expect(pages.single.log, ['clear']);
+    codecs.hold!.complete();
+    await settle(tester);
+    expect(pages.single.log, ['clear', 'open s1-2-0 sig=a', 'rest 20000 1.0']);
     await close(tester);
   });
 
@@ -404,6 +428,24 @@ void main() {
     await tester.pump();
     expect(find.text('THE NOTES'), findsOneWidget);
     expect(picture, findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('a recording deleted while its picture is enlarged says so, with a way out', (tester) async {
+    await open(tester);
+    await tester.tap(find.text('Show'));
+    await settle(tester);
+    await tester.tap(find.byTooltip('Enlarge'));
+    await settle(tester);
+    api.recording = ApiException(410);
+    pages.single.tell(ScreenEvent.failed);
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.text('No recording available. It was deleted or wasn’t recorded.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('THE NOTES'), findsOneWidget);
     await close(tester);
   });
 

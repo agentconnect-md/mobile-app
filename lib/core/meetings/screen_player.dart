@@ -17,6 +17,9 @@ abstract class ScreenPage {
   Future<bool> canPlay(String type);
   Future<void> open(Uri url);
 
+  /// Takes the picture away until the next [open].
+  Future<void> clear();
+
   /// Where the sound is, in the video's own time. The page keeps the picture with it until told anew.
   Future<void> follow(Duration at, {required bool playing, required double speed});
   Widget view();
@@ -102,6 +105,9 @@ class ScreenPlayer extends ChangeNotifier {
 
   /// The file in the page, or on its way there.
   String? _file;
+
+  /// The file in the page.
+  String? _loaded;
   int _asked = 0;
   bool _renewed = false;
   PictureState _state = PictureState.loading;
@@ -206,7 +212,7 @@ class ScreenPlayer extends ChangeNotifier {
 
   void _tell() {
     final f = file;
-    if (f == null || f.key != _file) return;
+    if (f == null || f.key != _loaded) return;
     unawaited(_page
         ?.follow(Duration(milliseconds: _now - f.startMs), playing: player.playing && _seen, speed: player.speed)
         .catchError((_) {}));
@@ -220,6 +226,11 @@ class ScreenPlayer extends ChangeNotifier {
     _stale = false;
     if (!again) _renewed = false;
     _state = PictureState.loading;
+    if (_loaded != f.key) {
+      // Another's picture isn't shown under this one's name.
+      _loaded = null;
+      unawaited(_page?.clear().catchError((_) {}));
+    }
     try {
       var from = f;
       if (again || (f.expiresAt?.isBefore(DateTime.now().add(const Duration(minutes: 1))) ?? false)) from = await _renew(f);
@@ -244,6 +255,7 @@ class ScreenPlayer extends ChangeNotifier {
         _set(PictureState.unplayable);
         return;
       }
+      _loaded = f.key;
       await (_page ??= newPage(_onEvent)).open(from.url);
       if (left()) return;
       _tell();
@@ -316,6 +328,7 @@ class ScreenPlayer extends ChangeNotifier {
     _renewal?.cancel();
     _page?.dispose();
     _page = null;
+    _loaded = null;
   }
 
   void _close() {
