@@ -78,6 +78,13 @@ void main() {
       expect(SessionRow.fromJson({'sessionId': 's', 'unread': 'yes'}).unread, isFalse);
     });
 
+    test('meeting is read from the row, absent means no, and a rename keeps it', () {
+      final meeting = SessionRow.fromJson({'sessionId': 's', 'meeting': true});
+      expect(meeting.meeting, isTrue);
+      expect(meeting.withTitle('Weekly sync').meeting, isTrue);
+      expect(row('s').meeting, isFalse);
+    });
+
     test('only Home asks for named shares and retains triggeredBy for older servers', () {
       const own = {
         'kind': ['conversation'], 'tasks': 'exclude', 'dreams': 'exclude', 'platform': 'webchat', 'triggeredBy': 'u1',
@@ -311,6 +318,30 @@ void main() {
       expect(state.conversations!.where((c) => c.mine).map((c) => c.sessionId), ['m1', 'm2', 'm3']);
       org.dispose();
       reads.dispose();
+    });
+
+    test('OrgData leaves meetings out of My chats and the count; the chat that asked for one stays', () async {
+      Map<String, Object?> s(String id, {bool meeting = false}) =>
+          {'sessionId': id, 'agentId': 'a', 'platform': 'webchat', 'unread': true, if (meeting) 'meeting': true};
+      final api = _Api((method, path, query) {
+        if (path != '/orgs/org/sessions') return null;
+        return {
+          'conversations': [
+            {'key': 'asking', 'platform': 'webchat', 'title': 'Join my meeting', 'sessions': [s('asking')]},
+            {'key': 'meet', 'platform': 'webchat', 'sessions': [s('meet', meeting: true)]},
+            // One meeting session is enough, whichever it is.
+            {'key': 'group', 'platform': 'webchat', 'sessions': [s('g1'), s('g2', meeting: true)]},
+          ],
+        };
+      });
+      final org = OrgData(api, 'org', null, userId: 'me');
+      await org.refresh();
+      expect(org.myChats!.map((c) => c.key), ['asking']);
+      expect(org.unreadMyChats, 1);
+      // The organization's recent list keeps them, but they are not the member's to count.
+      expect(org.recent!.map((c) => c.key), ['asking', 'meet', 'group']);
+      expect(AttentionState.of(org, null).badge, 1);
+      org.dispose();
     });
 
     test('replied in a chat of mine: announced; read on the web: taken back', () {

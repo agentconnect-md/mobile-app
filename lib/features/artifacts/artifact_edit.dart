@@ -16,9 +16,13 @@ import 'artifact_open.dart';
 // Open session and Fork (artifacts.md §11.7, D49; mobile-artifacts.md §3, §5.1): the viewer's More and the Artifacts
 // page's row menu. A share-link viewer never offers either (P13), and a view-only sign-in neither (mobile-artifacts.md §6).
 
-/// The button [a] gets at [shown] for the open account: none without write access.
-ArtifactEditButton artifactEditButtonFor(AppState app, Artifact a, int shown) =>
-    app.canWrite ? artifactEditButton(a.edit, a.latestRevision, shown, roles: a.sharing != null) : const ArtifactEditNone();
+/// The button [a] gets at [shown] for the open account: none without write access, and no Fork for an organization
+/// Viewer, who may make no artifact (the CP's verdict is about the latest revision, so an older one needs this too).
+ArtifactEditButton artifactEditButtonFor(AppState app, Artifact a, int shown) {
+  if (!app.canWrite) return const ArtifactEditNone();
+  final button = artifactEditButton(a.edit, a.latestRevision, shown, roles: a.sharing != null);
+  return button is ArtifactEditFork && app.orgViewer ? const ArtifactEditNone() : button;
+}
 
 /// The menu entry for [b], or null where neither button shows.
 MenuAction<T>? artifactEditMenuAction<T>(AppLocalizations l, ArtifactEditButton b, T value) => switch (b) {
@@ -277,6 +281,7 @@ class _ArtifactForkSheetState extends State<ArtifactForkSheet> {
         ForkRefusalMessage.conflict => l.shareFailed,
         ForkRefusalMessage.notEnabled => l.forkErrorNotEnabled,
         ForkRefusalMessage.readOnly => l.readOnlyGrant,
+        ForkRefusalMessage.orgViewer => l.artifactOrgViewer,
         ForkRefusalMessage.copyFailed => l.forkErrorCopyFailed,
         ForkRefusalMessage.failed => l.forkErrorFailed,
       };
