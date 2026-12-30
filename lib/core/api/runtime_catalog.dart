@@ -40,6 +40,23 @@ class ModelCapability {
       );
 }
 
+/// What one daemon reports about itself (`GET /daemons/{id}`).
+class DaemonReport {
+  const DaemonReport({this.profiles = const [], this.mcpServers = const {}});
+  final List<RuntimeProfile> profiles;
+
+  /// The MCP servers configured on the daemon itself, by name, with their transport.
+  final Map<String, String> mcpServers;
+
+  factory DaemonReport.fromJson(dynamic j) => DaemonReport(
+        profiles: RuntimeProfile.listFromJson(asMap(j)['runtimeProfiles']),
+        mcpServers: {
+          for (final s in asList(asMap(j)['mcpServers']).map(asMap))
+            if (asStr(s['name']) != null) asStr(s['name'])!: asStr(s['transport']) ?? 'stdio',
+        },
+      );
+}
+
 /// One runtime a daemon has (`RuntimeProfileDto`).
 class RuntimeProfile {
   const RuntimeProfile({
@@ -53,8 +70,13 @@ class RuntimeProfile {
     this.loginRequired = false,
     this.missing = false,
     this.strategies = const {},
+    this.mcpTransports,
+    this.modelsCached = false,
   });
   final String runtime;
+
+  /// [models] is from before the daemon's last start and not confirmed since, so a model missing from it may exist.
+  final bool modelsCached;
 
   /// An older id of another runtime in the list.
   final String? aliasOf;
@@ -70,6 +92,12 @@ class RuntimeProfile {
   /// Not installed where the agent would start it.
   final bool missing;
 
+  /// The MCP transports it takes besides `stdio`, which every runtime does; null when not known.
+  final Set<String>? mcpTransports;
+
+  /// Whether it can use an MCP server of this transport; yes while that is not known.
+  bool takesMcp(String transport) => transport == 'stdio' || (mcpTransports?.contains(transport) ?? true);
+
   /// Per execution strategy: whether the runtime can start there, and with which models.
   final Map<String, (bool, List<String>)> strategies;
 
@@ -78,6 +106,7 @@ class RuntimeProfile {
 
   factory RuntimeProfile.fromJson(Map<String, dynamic> m) {
     final catalog = asMap(m['modelCatalog']);
+    final mcp = m['mcpCapabilities'];
     return RuntimeProfile(
       runtime: asStr(m['runtime']) ?? '',
       aliasOf: asStr(m['aliasOf']),
@@ -88,6 +117,8 @@ class RuntimeProfile {
       defaultPermissionMode: asStr(catalog['defaultPermissionMode']),
       loginRequired: m['authRequired'] == true,
       missing: asStr(m['unavailableReason']) != null,
+      modelsCached: m['modelsSource'] == 'cached',
+      mcpTransports: mcp is! Map ? null : {if (mcp['http'] == true) 'http', if (mcp['sse'] == true) 'sse'},
       strategies: {
         for (final e in asMap(m['strategies']).entries)
           e.key: (asMap(e.value)['available'] == true, asList(asMap(e.value)['models']).whereType<String>().toList()),
@@ -110,6 +141,8 @@ class RuntimeProfile {
       loginRequired: loginRequired,
       missing: !entry.$1,
       strategies: strategies,
+      mcpTransports: mcpTransports,
+      modelsCached: modelsCached,
     );
   }
 

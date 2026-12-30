@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/models.dart';
 import '../../core/api/runtime_catalog.dart';
-import '../../core/coordinator.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/theme.dart';
@@ -93,12 +92,9 @@ class _AgentRunSheetState extends State<AgentRunSheet> {
   }
 
   Future<void> _readProfiles() async {
-    final machines = widget.editor.data?.machines;
-    final source = machines == null ? null : capabilitySource(_base, machines);
-    final id = source?.id ?? _base.daemonId;
-    _cloud = source?.cloud ?? false;
+    _cloud = widget.editor.sourceOf(_base)?.cloud ?? false;
     try {
-      final all = id == null ? const <RuntimeProfile>[] : await widget.editor.client.runtimeProfiles(widget.editor.orgId, id);
+      final all = (await widget.editor.report(_base)).profiles;
       if (!mounted) return;
       setState(() {
         _profiles = [for (final p in all) _cloud ? p : p.under(_base.execution)];

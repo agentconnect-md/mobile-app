@@ -9,6 +9,8 @@ import '../auth/oauth_session.dart';
 export '../auth/http_fetch.dart' show NetworkException;
 import '../push/push.dart';
 import '../webchat/attachments.dart';
+import 'agent_mcp.dart';
+import 'agent_move.dart';
 import 'approvals.dart';
 import 'artifact_folders.dart';
 import 'artifact_shares.dart';
@@ -164,6 +166,16 @@ class ApiClient {
     }
   }
 
+  /// [request] for work the server finishes before it answers.
+  Future<dynamic> requestSlow(String method, String path, {Object? body}) async {
+    final bytes = await _send(method, path, body: body, answerWithin: const Duration(minutes: 3));
+    try {
+      return jsonDecode(utf8.decode(bytes));
+    } on FormatException {
+      throw BadResponseException();
+    }
+  }
+
   /// A raw response body (file downloads); errors as [request].
   Future<Uint8List> requestBytes(String path, {ApiQuery? query}) =>
       _send('GET', path, query: query, accept: '*/*', timeout: const Duration(seconds: 90));
@@ -175,6 +187,7 @@ class ApiClient {
     Object? body,
     String accept = 'application/json',
     Duration timeout = const Duration(seconds: 30),
+    Duration answerWithin = const Duration(seconds: 30),
   }) async {
     var retried = false;
     while (true) {
@@ -187,7 +200,7 @@ class ApiClient {
           req.headers.contentType = ContentType.json;
           req.add(utf8.encode(jsonEncode(body)));
         }
-        final res = await req.close().timeout(const Duration(seconds: 30));
+        final res = await req.close().timeout(answerWithin);
         final builder = BytesBuilder(copy: false);
         await res.forEach(builder.add).timeout(timeout);
         final bytes = builder.takeBytes();
@@ -756,9 +769,53 @@ class ApiClient {
         query: {'sessionId': sessionId}, body: {'message': message}));
   }
 
-  /// The runtimes a daemon reports, with each model's efforts (only the read of one daemon carries those).
-  Future<List<RuntimeProfile>> runtimeProfiles(String org, String daemonId) async =>
-      RuntimeProfile.listFromJson(asMap(await request('GET', '/orgs/$org/daemons/$daemonId'))['runtimeProfiles']);
+  /// What a daemon reports: its runtimes with each model's efforts (only the read of one daemon carries those), and
+  /// its own MCP servers.
+  Future<DaemonReport> daemonReport(String org, String daemonId) async =>
+      DaemonReport.fromJson(await request('GET', '/orgs/$org/daemons/$daemonId'));
+
+  /// Every daemon this member sees, with what decides whether an agent can move there.
+  Future<List<DaemonFacts>> daemonFacts(String org) async {
+    final (rows, features) = await (
+      request('GET', '/orgs/$org/daemons'),
+      daemonFeatures(org).then<Map<String, Set<String>>?>((f) => f, onError: (_) => null),
+    ).wait;
+    return DaemonFacts.listFromJson(rows, features);
+  }
+
+  /// The organization's groups of daemons; none from a server that has no groups.
+  Future<List<DaemonGroup>> daemonGroups(String org) async =>
+      await _unless404(() async => DaemonGroup.listFromJson(await request('GET', '/orgs/$org/member-sets'))) ?? const [];
+
+  /// Moves an agent; the answer comes once the new daemon runs it, which can take minutes. No answer
+  /// ([NetworkException]) does not mean it stayed: read the agent, and never send the move again for that.
+  Future<Agent> moveAgent(String org, String id, MoveTarget to) async =>
+      Agent.fromJson(await requestSlow('PUT', '/orgs/$org/agents/$id/daemon', body: to.body));
+
+  /// The organization's MCP servers this member can see.
+  Future<List<McpProvider>> mcpProviders(String org) async =>
+      McpProvider.listFromJson(await request('GET', '/orgs/$org/mcp-providers'));
+
+  /// The tools an MCP server listed when it was last asked; null from a server that keeps no such list.
+  Future<McpToolCatalog?> mcpTools(String org, String providerId) =>
+      _unless404(() async => McpToolCatalog.fromJson(await request('GET', '/orgs/$org/mcp-providers/$providerId/tools')));
+
+  /// The agent's restrictions by MCP server id; a server without one has full access. Null from a server without
+  /// restrictions. Saving one takes a console sign-in, so the app only reads them.
+  Future<Map<String, McpToolPolicy>?> mcpToolPolicies(String org, String agentId) => _unless404(() async => {
+        for (final p in asList(asMap(await request('GET', '/orgs/$org/agents/$agentId/mcp-tool-policies'))['policies'])
+            .map(McpToolPolicy.fromJson))
+          p.providerId: p,
+      });
+
+  Future<T?> _unless404<T>(Future<T> Function() read) async {
+    try {
+      return await read();
+    } on ApiException catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
 
   /// What a runtime on a daemon offers (from the daemon's runtime profiles).
   Future<RuntimeOffer> runtimeOffer(String org, String daemonId, String? runtime) async {

@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
+import '../../core/api/runtime_catalog.dart';
+import '../../core/coordinator.dart';
 import '../../core/org_data.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/errors.dart';
@@ -18,7 +20,15 @@ class AgentEditor extends ChangeNotifier {
   /// The agent as last read or saved here; null until then.
   Agent? latest;
 
-  Future<Agent> read() async => _put(await client.agent(orgId, agentId));
+  /// Counts the answers to saves and moves.
+  int _writes = 0;
+
+  /// Reads the agent. A save or move answered meanwhile is newer than what this read may hold, so it stays.
+  Future<Agent> read() async {
+    final writes = _writes;
+    final a = await client.agent(orgId, agentId);
+    return writes == _writes ? _take(a) : latest!;
+  }
 
   /// [read] for the page: a failure keeps what is shown.
   Future<void> refresh() async {
@@ -29,9 +39,27 @@ class AgentEditor extends ChangeNotifier {
 
   /// Saves the [changes] made to [base]; see [ApiClient.updateAgent] for a change made meanwhile.
   Future<Agent> save(Agent base, Map<String, Object?> changes) async =>
-      _put(await client.updateAgent(orgId, agentId, changes, base: base.lastModifiedAt));
+      put(await client.updateAgent(orgId, agentId, changes, base: base.lastModifiedAt));
 
-  Agent _put(Agent a) {
+  /// The daemon that answers for [a]: its own, or an online one of its group or of Cloud. Null when none is visible.
+  Machine? sourceOf(Agent a) {
+    final machines = data?.machines;
+    return machines == null ? null : capabilitySource(a, machines);
+  }
+
+  /// What [a] can choose from where it runs; empty when it runs nowhere.
+  Future<DaemonReport> report(Agent a) async {
+    final id = sourceOf(a)?.id ?? a.daemonId;
+    return id == null ? const DaemonReport() : await client.daemonReport(orgId, id);
+  }
+
+  /// Takes the agent as a save or a move answered it.
+  Agent put(Agent a) {
+    _writes++;
+    return _take(a);
+  }
+
+  Agent _take(Agent a) {
     latest = a;
     data?.putAgent(a);
     if (!_disposed) notifyListeners();
@@ -51,6 +79,7 @@ bool isAgentConflict(Object e) => e is ApiException && e.status == 409;
 /// Why a change to an agent was not saved. The person's edits are still in the sheet.
 String agentEditError(AppLocalizations l, Object e) {
   if (e is ApiException) {
+    if (e.status == 403 && (e.message?.contains('MCP provider') ?? false)) return l.mcpErrNoAccess;
     // Viewers get a 403 that also says "read-only", but signing in again would not help them.
     if (e.status == 403) {
       return e.readOnlyGrant && !(e.message?.contains('viewers') ?? false) ? l.readOnlyGrant : l.agentErrNoEdit;

@@ -55,6 +55,17 @@ void main() {
       expect(saved.label, 'Ship it');
     });
 
+    test('a read that began before a save does not bring the older agent back', () async {
+      final api = FakeAgentApi();
+      final editor = AgentEditor(api, 'org', 'a1');
+      final late = api.readGate = Completer<void>();
+      final read = editor.read();
+      await editor.save(agentOf(api), {'displayName': 'Ship it'});
+      late.complete();
+      expect((await read).label, 'Ship it');
+      expect(editor.latest!.label, 'Ship it');
+    });
+
     test('a change made meanwhile is refused and not retried', () async {
       final api = FakeAgentApi()..change({'description': 'Theirs'});
       await expectLater(api.updateAgent('org', 'a1', {'displayName': 'Mine'}, base: base),

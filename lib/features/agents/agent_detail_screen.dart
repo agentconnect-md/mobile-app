@@ -13,11 +13,13 @@ import '../../ui/icons.dart';
 import 'agent_basics_sheet.dart';
 import 'agent_console.dart';
 import 'agent_editor.dart';
+import 'agent_mcp_screen.dart';
+import 'agent_move_sheet.dart';
 import 'agent_run_sheet.dart';
 
 /// Agent detail: description, "Chat with", status/model/runtime/daemon, its
 /// workspace, channels and recent sessions. Those who may edit the agent change
-/// its name, description, model and permission mode here, and find the rest in the console.
+/// its name, description, model, permission mode and MCP servers here, and find the rest in the console.
 class AgentDetailScreen extends StatefulWidget {
   const AgentDetailScreen({super.key, required this.agent});
   final Agent agent;
@@ -32,6 +34,7 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> with WidgetsBindi
   /// Edits not saved yet, kept while this page is open: a sheet closes by swiping it down.
   final _basics = BasicsDraft();
   final _run = RunDraft();
+  AgentMove? _move;
 
   /// This agent's sessions with their own worktree, shared with its workspace page.
   WorktreeList? _worktrees;
@@ -70,6 +73,7 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> with WidgetsBindi
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _editor?.removeListener(_changed);
+    _move?.dispose();
     _editor?.dispose();
     _worktrees?.removeListener(_changed);
     _worktrees?.dispose();
@@ -77,9 +81,9 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> with WidgetsBindi
   }
 
   /// Shows an editing sheet and says so when it saved.
-  Future<void> _edit(Future<bool?> Function() sheet) async {
+  Future<void> _edit(Future<bool?> Function() sheet, {String? done}) async {
     final messenger = ScaffoldMessenger.of(context);
-    final saved = AppLocalizations.of(context).agentEditSaved;
+    final saved = done ?? AppLocalizations.of(context).agentEditSaved;
     if (await sheet() == true && mounted) messenger.showSnackBar(SnackBar(content: Text(saved)));
   }
 
@@ -174,7 +178,14 @@ class _AgentDetailScreenState extends State<AgentDetailScreen> with WidgetsBindi
               field(l.fieldRuntime, runtimeName(a.runtime), onTap: editRun),
               if (a.hasPermissionMode)
                 field(l.agentPermissionMode, permissionModeName(l, a.runtime, a.permissionMode), onTap: editRun),
-              field(l.fieldDaemon, a.daemonName),
+              field(l.fieldDaemon, a.daemonName,
+                  onTap: canEdit && a.placed
+                      ? () => _edit(() => showAgentMoveSheet(context, _move ??= AgentMove(_editor!), a),
+                          done: l.moveDone)
+                      : null),
+              if (canEdit && a.mcpServers != null)
+                field(l.mcpTitle, '${a.mcpServers!.length}',
+                    onTap: () => push(context, AgentMcpScreen(editor: _editor!, agent: a))),
             ]),
             const SizedBox(height: 14),
             AppCard(
