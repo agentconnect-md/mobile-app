@@ -65,6 +65,9 @@ class DraftStore {
   /// The unsent text of [box]; null when there is none (or before [load] is done).
   String? read(String owner, String box) => _map?[owner]?[box];
 
+  /// Something unsent waits in [box].
+  bool has(String owner, String box) => read(owner, box) != null || _trays.containsKey((owner, box));
+
   /// Keeps [text] for [box], or forgets the box when the text is blank.
   void write(String owner, String box, String text) {
     final map = _map;

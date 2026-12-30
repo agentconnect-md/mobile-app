@@ -39,6 +39,9 @@ const _base = 'https://api.example.test/v1';
 class _Api extends ApiClient {
   _Api() : super(_base, _Tokens());
   @override
+  Future<WebchatGrant> newChatGrant(String org, String agentId) async =>
+      const WebchatGrant(credential: 't', relayUrl: 'https://relay.example.test', conversationId: 'fresh');
+  @override
   Future<List<RuntimeCommand>> runtimeCommands(String org, String agentId) async => const [];
   @override
   Future<FileTransferConfig?> fileTransfer() async => null;
@@ -104,10 +107,12 @@ ChatView _view({
   String? thread,
   List<Entry> header = const [],
   String? draft,
+  String? first,
+  List<String> roster = const [],
   Agent? agent,
 }) =>
     ChatView(
-      key: ValueKey((sessionId, conversationId, thread)),
+      key: ValueKey((sessionId, conversationId, thread, first, draft, roster.length)),
       agent: agent ?? _agent(),
       agentId: 'a',
       agentName: 'Alpha',
@@ -115,13 +120,14 @@ ChatView _view({
       conversationId: conversationId,
       thread: thread,
       draft: draft,
+      firstMessage: first,
+      roster: roster,
       header: header,
       attachPolicy: AttachPolicy.imagesAndFiles,
       runDefaults: RunDefaults(model: 'opus', agent: agent ?? _agent()),
     );
 
-Future<void> _open(WidgetTester tester, AppState app, Widget view) async {
-  await tester.pumpWidget(AppScope(
+Widget _page(AppState app, Widget view) => AppScope(
     state: app,
     child: MaterialApp(
       theme: buildTheme(Brightness.light),
@@ -129,7 +135,10 @@ Future<void> _open(WidgetTester tester, AppState app, Widget view) async {
       supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(body: view),
     ),
-  ));
+  );
+
+Future<void> _open(WidgetTester tester, AppState app, Widget view) async {
+  await tester.pumpWidget(_page(app, view));
   await tester.pumpAndSettle();
 }
 
@@ -212,6 +221,67 @@ void main() {
       await _close(tester);
       await _open(tester, app, _view());
       expect(_box(tester), 'kept', reason: 'text nobody typed replaces nothing');
+      await _close(tester);
+    });
+
+    testWidgets('typed for one agent does not come up in a new room with more', (tester) async {
+      final app = _App();
+      ChatView fresh([List<String> roster = const []]) => _view(sessionId: null, conversationId: null, roster: roster);
+      await _open(tester, app, fresh());
+      await tester.enterText(find.byType(TextField), 'for Alpha only');
+      await _open(tester, app, fresh(['a', 'b']));
+      expect(_box(tester), isEmpty);
+      await tester.enterText(find.byType(TextField), 'for both');
+      await _open(tester, app, fresh(['b', 'a', 'c']));
+      expect(_box(tester), isEmpty);
+      await _open(tester, app, fresh(['a']));
+      expect(_box(tester), 'for Alpha only');
+      await _open(tester, app, fresh(['b', 'a']));
+      expect(_box(tester), 'for both');
+      await _close(tester);
+    });
+
+    testWidgets('a chat started from Home leaves what was typed for a new one', (tester) async {
+      final app = _App();
+      addTearDown(() => ChatController.debugSocket = null);
+      ChatController.debugSocket = (chat, _) {
+        chat.debugConnect((_) {});
+        chat.debugFrame(jsonEncode({'type': 'ready', 'conversationId': 'fresh', 'participants': <Object?>[]}));
+      };
+      await _open(tester, app, _view(sessionId: null, conversationId: null));
+      await tester.enterText(find.byType(TextField), 'later');
+      await tester.pumpWidget(const SizedBox());
+      await _open(tester, app, _view(sessionId: null, conversationId: null, draft: 'Edit this artifact'));
+      expect(_box(tester), 'Edit this artifact');
+      await tester.enterText(find.byType(TextField), 'Edit this artifact, please');
+      await _close(tester);
+
+      await tester.pumpWidget(_page(app, _view(sessionId: null, conversationId: null, first: 'Hello')));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Hello'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'and then');
+      await tester.pump();
+      await _close(tester);
+      await _open(tester, app, _view(sessionId: null, conversationId: null));
+      expect(_box(tester), 'later');
+      await _open(tester, app, _view(sessionId: null, conversationId: 'fresh'));
+      expect(_box(tester), 'and then');
+      await _close(tester);
+    });
+
+    testWidgets('a new chat that never got through leaves its text for the next one', (tester) async {
+      final app = _App();
+      await _open(tester, app, _view(sessionId: null, conversationId: null, draft: 'Edit this artifact'));
+      await _close(tester);
+      await _open(tester, app, _view(sessionId: null, conversationId: null));
+      expect(_box(tester), isEmpty, reason: 'nobody typed it');
+      await _open(tester, app, _view(sessionId: null, conversationId: null, draft: 'Edit this artifact'));
+      await tester.enterText(find.byType(TextField), 'Edit it like this');
+      await _close(tester);
+      await _open(tester, app, _view(sessionId: null, conversationId: null));
+      expect(_box(tester), 'Edit it like this');
       await _close(tester);
     });
 

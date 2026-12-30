@@ -272,21 +272,29 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   // The box's unsent text and attachments ([DraftStore]): who is signed in, and the box they are kept under.
   AppState? _app;
   String? _owner;
-  late String _box = _boxNow();
+  late String? _box = _boxNow();
   String? _keptText;
 
-  /// Its conversation, once it has one; else its session, else the agent a new chat is with. A thread has its own.
-  String _boxNow() {
+  /// Its conversation, once it has one; else its session, else the agents a new chat is with: what was meant for one
+  /// agent never comes up in a room with more. A thread has its own. Null: a new chat that opened with a message or
+  /// text of its own (from Home, an artifact), which leaves what was typed for a new chat before alone.
+  String? _boxNow() {
     if (widget.draftKey case final key?) return key;
     final conversation = widget.conversationId ?? ((_chat?.items.isNotEmpty ?? false) ? _chat?.conversationId : null);
     final session = widget.sessionId;
+    if ((conversation == null || conversation.isEmpty) && session == null && _prefilled) return null;
     final base = conversation != null && conversation.isNotEmpty
         ? 'c:$conversation'
         : session != null
             ? 's:$session'
-            : 'n:${widget.agentId}';
+            : _newBox;
     return widget.thread == null || widget.anyThread ? base : '$base/t:${widget.thread}';
   }
+
+  bool get _prefilled => widget.firstMessage != null || (widget.draft ?? '').trim().isNotEmpty;
+
+  /// A new chat's box, whichever agent was picked first.
+  String get _newBox => 'n:${({widget.agentId, ...widget.roster}.toList()..sort()).join(',')}';
 
   /// Its account is still signed in: signing out forgot its drafts.
   bool get _keeps => _owner != null && (_app?.accounts.any((a) => DraftStore.ownerOf(a) == _owner) ?? false);
@@ -302,7 +310,8 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     if (_text.text.isNotEmpty || widget.firstMessage != null) return;
     final store = DraftStore.instance;
     void restore() {
-      final kept = store.read(_owner!, _box);
+      final box = _box;
+      final kept = box == null ? null : store.read(_owner!, box);
       if (kept == null || _text.text.isNotEmpty) return;
       _keptText = kept;
       _setDraft(kept);
@@ -316,7 +325,8 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
 
   void _keepText() {
     _keptText = _text.text;
-    if (_keeps) DraftStore.instance.write(_owner!, _box, _text.text);
+    final box = _box;
+    if (_keeps && box != null) DraftStore.instance.write(_owner!, box, _text.text);
   }
 
   /// A chat that got its conversation keeps its draft there from now on.
@@ -326,19 +336,27 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final before = _box;
     _box = now;
     if (!_keeps) return;
-    DraftStore.instance.write(_owner!, before, '');
-    if (_text.text.isNotEmpty) DraftStore.instance.write(_owner!, now, _text.text);
+    if (before != null) DraftStore.instance.write(_owner!, before, '');
+    if (now != null && _text.text.isNotEmpty) DraftStore.instance.write(_owner!, now, _text.text);
   }
 
   void _onTray() {
     if (mounted) setState(() {});
   }
 
-  void _closeTray() {
+  /// The page closes: its attachments stay with its text. A new chat that never got its conversation leaves both for the
+  /// next one with these agents, unless something waits there already.
+  void _closeBox() {
     final tray = _tray;
+    tray?.removeListener(_onTray);
+    final store = DraftStore.instance;
+    var box = _box;
+    if (box == null && _keeps && !store.has(_owner!, _newBox)) {
+      box = _newBox;
+      if (_text.text != widget.draft) store.write(_owner!, box, _text.text);
+    }
     if (tray == null) return;
-    tray.removeListener(_onTray);
-    _keeps ? DraftStore.instance.stash(_owner!, _box, tray) : tray.dispose();
+    _keeps && box != null ? store.stash(_owner!, box, tray) : tray.dispose();
   }
 
   void _onDraftChanged() {
@@ -574,7 +592,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     _quiet?.cancel();
     _chat?.removeListener(_onChat);
     _chat?.dispose();
-    _closeTray();
+    _closeBox();
     DraftStore.instance.flushPending();
     _text.removeListener(_onDraftChanged);
     widget.rosterEdit?.removeListener(_onRosterEdit);
@@ -1051,7 +1069,9 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
       );
       // What was picked here before, while the app runs.
       if (_owner case final owner?) {
-        if (DraftStore.instance.unstash(owner, _box) case final kept?) tray.adopt(kept);
+        final box = _box;
+        final kept = box == null ? null : DraftStore.instance.unstash(owner, box);
+        if (kept != null) tray.adopt(kept);
       }
       tray.addListener(_onTray);
     });
