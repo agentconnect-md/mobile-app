@@ -64,7 +64,7 @@ class LoadProblemView extends StatelessWidget {
     }
     final (IconData glyph, String title, String? body) = switch (problem) {
       LoadFailure.unreachable => (AppIcons.cloudOff, l.artifactUnreachableTitle, l.artifactUnreachableBody),
-      LoadFailure.server => (AppIcons.cloudOff, l.artifactServerErrorTitle, l.artifactServerErrorBody),
+      LoadFailure.server => (AppIcons.errorOutline, l.artifactServerErrorTitle, l.artifactServerErrorBody),
       LoadFailure.gone => (AppIcons.visibilityOffOutlined, l.artifactUnavailableTitle, l.artifactUnavailableBody),
       LoadFailure.denied => (AppIcons.lockOutline, l.artifactDeniedTitle, null),
       LoadFailure.refused => (AppIcons.block, l.artifactRefusedTitle, l.artifactRefusedBody),
