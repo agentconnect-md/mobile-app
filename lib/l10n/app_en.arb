@@ -694,6 +694,7 @@
   "filterByChannel": "Filter by channel",
   "filterByTrigger": "Filter by trigger",
   "allAgents": "All agents",
+  "recentAgents": "Recent",
   "allIntegrations": "All integrations",
   "allChannels": "All channels",
   "allTriggers": "All triggers",

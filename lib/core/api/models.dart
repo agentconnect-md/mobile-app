@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../ui/agent_glyphs.dart';
 import '../webchat/attachments.dart';
 import 'computers.dart';
 
@@ -39,6 +40,22 @@ class Org {
       slug: asStr(m['slug']),
     );
   }
+}
+
+final _iconColor = RegExp(r'^#[0-9a-fA-F]{6}$');
+
+/// What an agent looks like: the glyph and color chosen for it (`icon`), drawn as the web console draws it, else the
+/// address the server gives (an uploaded picture, or its own drawing), else null: the runtime's mark.
+String? agentIconOf(Map<String, dynamic> m) {
+  final icon = asMap(m['icon']);
+  final glyph = asStr(icon['glyph']);
+  if (icon['kind'] == 'glyph' && glyph != null) {
+    // AgentConnect's own agents: the brand mark, which has no plate.
+    if (glyph == 'agentconnect') return 'glyph:$glyph:';
+    final color = asStr(icon['color']) ?? '';
+    if (agentGlyphs.containsKey(glyph) && _iconColor.hasMatch(color)) return 'glyph:$glyph:$color';
+  }
+  return asStr(m['iconUrl']);
 }
 
 class Agent {
@@ -104,6 +121,8 @@ class Agent {
   final String? memoryProvider;
   final String? daemonId;
   final String? daemonName;
+
+  /// Its picture: an address, or `glyph:<name>:<#rrggbb>` for an icon the app draws itself ([agentIconOf]).
   final String? iconUrl;
   final bool builtin;
   final bool paused;
@@ -138,7 +157,7 @@ class Agent {
       placementKind: asStr(m['placementKind']),
       setId: asStr(m['setId']),
       daemonName: asStr(m['daemonName']),
-      iconUrl: asStr(m['iconUrl']),
+      iconUrl: agentIconOf(m),
       builtin: m['builtin'] == true,
       paused: m['pause'] == true,
       placementReady: m['placementReady'] != false,

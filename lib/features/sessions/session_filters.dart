@@ -335,38 +335,49 @@ class SessionFilterBar extends StatelessWidget {
           LayoutBuilder(builder: (context, box) {
             final fontSize = MediaQuery.textScalerOf(context).scale(13);
             final minWidth = 32 + 4 * fontSize;
-            final columns = box.maxWidth >= 4 * minWidth + 24 ? 4 : box.maxWidth >= 2 * minWidth + 8 ? 2 : 1;
-            return Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final f in SessionFacet.values)
-                SizedBox(
-                  width: (box.maxWidth - 8 * (columns - 1)) / columns,
-                  child: _Dropdown(
-                    label: facetName(l, f),
-                    selected: selectedOf(f),
-                    onTap: () => showFacetSheet(context, ctl, f, who),
+            Widget dropdown(SessionFacet f) => _Dropdown(
+                  label: facetName(l, f),
+                  selected: selectedOf(f),
+                  onTap: () => showFacetSheet(context, ctl, f, who),
+                );
+            // One line, so the list keeps the room: side by side where they fit, else it scrolls sideways.
+            if (box.maxWidth >= 4 * minWidth + 24) {
+              return Row(spacing: 8, children: [
+                for (final f in SessionFacet.values) Expanded(child: dropdown(f)),
+              ]);
+            }
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(spacing: 8, children: [
+                for (final f in SessionFacet.values)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: box.maxWidth * 0.8),
+                    child: IntrinsicWidth(child: dropdown(f)),
                   ),
-                ),
-            ]);
+              ]),
+            );
           }),
-          const SizedBox(height: 8),
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            children: [
-              Text(l.filterSessionType, style: TextStyle(fontSize: 13, color: p.secondary)),
+          // The kinds, then how many there are: one line where both fit.
+          Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
+            Semantics(
+              container: true,
+              explicitChildNodes: true,
+              label: l.filterSessionType,
+              child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, children: [
               for (final (kind, label) in [
                 (SessionKind.conversation, l.conversationsTitle),
                 (SessionKind.task, l.tabTasks),
                 (SessionKind.dream, l.filterSessionDreams),
               ])
                 _KindOption(ctl: ctl, kind: kind, label: label),
-            ],
-          ),
-          ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 44),
-            child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              if (ctl.total != null) Text(l.sessionCount(ctl.total!), style: mono(context, size: 12))
-              else const SizedBox.shrink(),
+              ]),
+            ),
+            Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, children: [
+              if (ctl.total != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(l.sessionCount(ctl.total!), style: mono(context, size: 12)),
+                ),
               if (ctl.filters.active)
                 InkWell(
                   borderRadius: BorderRadius.circular(6),
@@ -380,7 +391,7 @@ class SessionFilterBar extends StatelessWidget {
                   ),
                 ),
             ]),
-          ),
+          ]),
         ]);
       },
     );

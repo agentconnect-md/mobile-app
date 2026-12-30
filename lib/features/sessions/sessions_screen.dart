@@ -174,7 +174,6 @@ class _SessionsScreenState extends State<SessionsScreen> {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final p = context.pal;
     final app = AppScope.of(context);
     final previews = app.previews;
     final filters = _filters;
@@ -241,7 +240,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             // The Mac: a readable width when the list has the whole column.
-            padding: readablePadding(context, const EdgeInsets.fromLTRB(16, 12, 16, 24)),
+            padding: readablePadding(context, const EdgeInsets.fromLTRB(16, 8, 16, 24)),
             children: [
               if (_filter != null) ...[
                 SessionFilterBar(
@@ -256,15 +255,8 @@ class _SessionsScreenState extends State<SessionsScreen> {
               ],
               if (_degraded)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: AppCard(
-                    leftBar: p.paused,
-                    padding: const EdgeInsets.all(12),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [
-                      for (final line in accessNoticeLines(l, _accessIssues))
-                        Text(line, style: TextStyle(color: p.paused, fontWeight: FontWeight.w500)),
-                    ]),
-                  ),
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: AccessNotice(lines: accessNoticeLines(l, _accessIssues)),
                 ),
               list,
               if (_loadingMore)

@@ -40,6 +40,9 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  /// As many as the web console's Home.
+  static const _recentShown = 6;
+
   final _ask = TextEditingController();
   String? _agentId;
 
@@ -250,7 +253,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
       body: ListenableBuilder(
-        listenable: Listenable.merge([data, approvals, app.reads]),
+        listenable: Listenable.merge([data, approvals, app.reads, app.previews]),
         builder: (context, _) {
           final agents = chatAgents(data?.agents);
           final agent = _agent(agents);
@@ -266,7 +269,7 @@ class _HomeScreenState extends State<HomeScreen> {
           final source = page?.conversations;
           final sourceError = data?.homeError;
           final unread = data?.homeUnread ?? (Conversation c) => false;
-          final recent = unreadFirst(source ?? const <Conversation>[], unread).take(3).toList();
+          final recent = unreadFirst(source ?? const <Conversation>[], unread).take(_recentShown).toList();
           final offline = data?.offlineMachines ?? const <Machine>[];
           return RefreshIndicator.adaptive(
             onRefresh: _refresh,
@@ -353,7 +356,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   GroupCard(children: [
                     for (final c in recent)
                       SessionTile(
-                          conversation: c, unread: unread(c), onTap: () => openConversation(context, c)),
+                          conversation: c, previewInline: true, unread: unread(c), onTap: () => openConversation(context, c)),
                   ]),
                 if (page?.degraded == true)
                   for (final line in accessNoticeLines(l, page!.accessIssues))

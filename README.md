@@ -14,7 +14,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   `mine=true`) plus those shared with them by name, up to the newest 50 across both.
   All shows the newest 30 visible conversations. Both leave out tasks and memory dreams. The
   choice is kept on the device (`shared_preferences`). Either way unread conversations come first within what was
-  loaded, with a dot (see **Read and unread**). Phones also show **Recent artifacts** (the three last updated, and
+  loaded, with a dot (see **Read and unread**). Six show, each with the start of its last reply. Phones also show **Recent artifacts** (the three last updated, and
   All for the Artifacts page) where the deployment offers artifacts and there are any; the Mac has Artifacts in its
   sidebar instead.
 - **Approvals** (shield in the header, "All" on Home): Pending · N / Decided. Cards show agent, age, a "Join"
@@ -31,7 +31,9 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
 - **Agents**: list (status dot, model · daemon, new-chat button) → detail (description, Chat with,
   Status / Model / Runtime / Daemon, Channels, Recent sessions). Configuration stays in the desktop console.
 - **Sessions**: filter by agent, integration, channel, trigger and type. Type starts with Conversations.
-  Choose any combination of Conversations, Tasks and Dreams. Clear all restores the default.
+  Choose any combination of Conversations, Tasks and Dreams. Clear all restores the default. The filters keep to one
+  line (it scrolls sideways on a narrow phone or with large text), and the notice about hidden conversations folds to one
+  line that a tap opens (`AccessNotice`), so the list gets the screen.
   A conversation held in the console or the app is named **Chat** (platform `webchat` on the wire), as in the console.
   The list shows the last reply and offers a new chat action. Unread conversations carry a dot and
   keep their place. The Sessions tab counts unread chats the member started.
@@ -160,6 +162,9 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   focused on it. A chat thread several agents answered in (Slack and other chat apps) still reads
   one member at a time; a "To <agent> ▾" chip above the box says which member's session a message continues and
   picks another (not while a turn runs).
+- **Choosing an agent** (Home's ask box, New chat, Add an agent): a search field, then the four agents of the person's
+  latest chats, then the rest by name. An agent looks as in the console: the glyph and color picked for it (`Agent.icon`,
+  drawn from `lib/ui/agent_glyphs.dart`), its uploaded picture, or its runtime's mark.
 - **Starting a conversation with several agents**: Home's ask box has a "+" beside the agent choice, and the New
   chat picker (Sessions, the Mac's ⌘N) a "+" on each row: the agents gather as chips (the first is the primary,
   unmarked; a chip is removed by tapping it; up to 8). Agents that can't join are dimmed with the reason (offline,
