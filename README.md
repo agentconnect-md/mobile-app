@@ -135,7 +135,9 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   what it did; it is offered once the chat has begun and only where the daemon and the relay take it.
 - **Unsent text** stays in the box it was typed in (`lib/core/draft_store.dart`): saved on the device by server,
   organization, member and conversation (a thread has its own, a new chat one per set of agents; one opened with
-  a message or text of its own leaves that alone), put back when the conversation opens again, forgotten when it is sent or cleared, and all of an account's when it signs out. Picked
+  a message or text of its own leaves that alone), put back when the conversation opens again, forgotten when it is
+  sent or cleared, and all of an account's when it signs out. Changing a new chat's agents takes the text along, or,
+  when the new set has its own waiting, brings that up; text being written stays when agents are only added. Picked
   images and files stay only while the app runs, as in the web console while its tab is open: their uploads expire.
 - **Copying**: a button under each finished answer copies all the agent said in that turn, as Markdown. Selected text
   keeps its line breaks, list items and table cells (`lib/features/chat/copy_selection.dart`).
