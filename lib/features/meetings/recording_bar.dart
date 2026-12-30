@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 
 import '../../core/meetings/player.dart';
 import '../../core/meetings/recording.dart';
+import '../../core/meetings/screen_player.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/icons.dart';
 import '../../ui/platform.dart';
 import '../../ui/theme.dart';
+import 'shared_screen.dart';
 
 /// `4:05`, or `1:04:05` from an hour on.
 String playTime(Duration d) {
@@ -20,14 +22,15 @@ String playTime(Duration d) {
 }
 
 /// A meeting's recording at the bottom of its page: play and pause, where it is, which part and how fast; or why there
-/// is nothing to play. Nothing at all where it isn't this person's to hear.
+/// is nothing to play. Nothing at all where it isn't this person's to hear. What was shared on screen shows above it.
 class RecordingBar extends StatelessWidget {
-  const RecordingBar({super.key, required this.player});
+  const RecordingBar({super.key, required this.player, required this.screens});
   final MeetingPlayer player;
+  final ScreenPlayer screens;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: player,
+        listenable: Listenable.merge([player, screens]),
         builder: (context, _) {
           final body = _body(context);
           if (body == null) return const SizedBox.shrink();
@@ -36,14 +39,16 @@ class RecordingBar extends StatelessWidget {
             decoration: BoxDecoration(color: p.surface, border: Border(top: BorderSide(color: p.hairline))),
             child: SafeArea(
               top: false,
-              child: Center(
-                heightFactor: 1,
-                child: ConstrainedBox(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                // As wide as the page, whatever is in it.
+                const SizedBox(width: double.infinity),
+                SharedScreenPicture(screens: screens),
+                ConstrainedBox(
                   // At the largest text sizes it scrolls instead of taking the page.
                   constraints: BoxConstraints(maxWidth: 760, maxHeight: MediaQuery.sizeOf(context).height * 0.4),
                   child: SingleChildScrollView(primary: false, child: body),
                 ),
-              ),
+              ]),
             ),
           );
         },
@@ -64,11 +69,21 @@ class RecordingBar extends StatelessWidget {
       case RecordingState.ready:
     }
     if (r!.transcribedOnly) return _Line(l.recordingTranscribedOnly);
-    if (r.parts.isEmpty) return _Line(r.preparing ? l.recordingPreparing : l.recordingNone);
+    if (r.parts.isEmpty) {
+      if (r.preparing || r.screens.isEmpty) return _Line(r.preparing ? l.recordingPreparing : l.recordingNone);
+      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _Line(l.screenNoSound),
+        WatchInBrowser(meetingId: player.meetingId),
+      ]);
+    }
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _Controls(player: player),
+      SharedScreenLine(screens: screens),
+      RecordingControls(player: player, screens: screens),
+      // Below, so that a long text doesn't push Play out of sight.
+      SharedScreenProblem(screens: screens),
       if (r.silent) _Line(l.recordingNoAudio),
       if (r.partial) _Line(l.recordingPartial),
+      if (r.screensPartial) _Line(l.screenPartial),
     ]);
   }
 }
@@ -113,15 +128,19 @@ class _Problem extends StatelessWidget {
       );
 }
 
-class _Controls extends StatefulWidget {
-  const _Controls({required this.player});
+/// The time bar with play and pause, the part and the speed.
+class RecordingControls extends StatefulWidget {
+  const RecordingControls({super.key, required this.player, required this.screens});
   final MeetingPlayer player;
 
+  /// Marked on the time bar.
+  final ScreenPlayer screens;
+
   @override
-  State<_Controls> createState() => _ControlsState();
+  State<RecordingControls> createState() => _RecordingControlsState();
 }
 
-class _ControlsState extends State<_Controls> {
+class _RecordingControlsState extends State<RecordingControls> {
   Timer? _tick;
 
   /// Where the thumb is while a finger holds it.
@@ -185,10 +204,12 @@ class _ControlsState extends State<_Controls> {
     final at = (_dragged ?? _player.position.inMilliseconds.toDouble()).clamp(0.0, total);
     final now = Duration(milliseconds: at.round());
     final sounds = _player.playing || _player.loading;
+    double place(int ms) => ((ms - part.from) / total).clamp(0.0, 1.0);
     final silences = [
       for (final s in part.silences())
-        (((s.startMs - part.from) / total).clamp(0.0, 1.0), ((s.endMs - part.from) / total).clamp(0.0, 1.0)),
+        (place(s.startMs), place(s.endMs)),
     ];
+    final shared = [for (final s in widget.screens.shares) (place(s.startMs), place(s.endMs))];
     Widget small(String text, String label, VoidCallback onPressed, {bool more = false}) => TextButton(
           onPressed: onPressed,
           style: TextButton.styleFrom(minimumSize: const Size(44, 44), padding: const EdgeInsets.symmetric(horizontal: 8)),
@@ -203,11 +224,12 @@ class _ControlsState extends State<_Controls> {
         SizedBox(
           height: 32,
           child: CustomPaint(
-            foregroundPainter: _Silences(silences, p.tertiary),
+            painter: _Stretches(shared, p.border, height: 12),
+            foregroundPainter: _Stretches(silences, p.tertiary, height: 2, down: 7),
             child: SliderTheme(
               data: SliderTheme.of(context).copyWith(
                 trackHeight: 4,
-                padding: const EdgeInsets.symmetric(horizontal: _Silences.inset),
+                padding: const EdgeInsets.symmetric(horizontal: _Stretches.inset),
                 activeTrackColor: p.accent,
                 inactiveTrackColor: p.border,
                 thumbColor: p.accent,
@@ -269,11 +291,13 @@ class _ControlsState extends State<_Controls> {
   }
 }
 
-/// Gaps in the time bar where no audio was recorded.
-class _Silences extends CustomPainter {
-  _Silences(this.at, this.color);
+/// Marks on the time bar: a thick band where a screen was shared, a line below it where no audio was recorded.
+class _Stretches extends CustomPainter {
+  _Stretches(this.at, this.color, {required this.height, this.down = 0});
   final List<(double, double)> at;
   final Color color;
+  final double height;
+  final double down;
 
   /// Room at either end for the thumb.
   static const inset = 8.0;
@@ -281,15 +305,15 @@ class _Silences extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width - 2 * inset;
-    final y = size.height / 2 + 7;
+    final top = size.height / 2 + down - height / 2;
     for (final (from, to) in at) {
-      canvas.drawLine(Offset(inset + from * w, y), Offset(inset + to * w, y),
-          Paint()
-            ..color = color
-            ..strokeWidth = 2);
+      canvas.drawRRect(
+        RRect.fromLTRBR(inset + from * w, top, inset + math.max(to * w, from * w + 3), top + height, const Radius.circular(3)),
+        Paint()..color = color,
+      );
     }
   }
 
   @override
-  bool shouldRepaint(_Silences old) => old.at != at || old.color != color;
+  bool shouldRepaint(_Stretches old) => old.at != at || old.color != color;
 }
