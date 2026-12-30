@@ -226,4 +226,9 @@ void main() {
     await tester.pumpWidget(tile(false));
     expect(find.text('Meeting'), findsNothing);
   });
+
+  test('a renamed session is still a meeting’s', () {
+    final row = SessionRow.fromJson({'sessionId': 's', 'title': 'Launch review', 'platform': 'webchat', 'meeting': true});
+    expect(row.withTitle('Launch').meeting, isTrue);
+  });
 }

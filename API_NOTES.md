@@ -554,3 +554,18 @@ no new server route.
 - `POST /orgs/{org}/sessions/{id}/meetings/{meetingId}/leave` makes the notetaker leave; 409 once it is over.
 - `POST …/audio` and `POST …/screen` `{on}` → `{on}`, how the switch then stands: unchanged when the call could not be
   told. 409 out of the call.
+
+## Editing an agent (2026-12-30; from agentconnect `agents.ts`, `dto/index.ts` and `AgentDetailView.tsx` at 463da58c, not yet run live)
+- `GET /orgs/{org}/agents/{id}` carries `canEdit` (never a Viewer, nor someone the agent is shared with to chat only)
+  and `lastModifiedAt`. Settings, sharing, call policy, workspace and moves all advance `lastModifiedAt`.
+- `PATCH /orgs/{org}/agents/{id}` takes OAuth sign-ins with `mcp:write`. The body is strict (an unknown field is 400)
+  and the app sends only what changed. `displayName: null` shows the slug again; built-in agents refuse
+  `displayName` (403).
+- `expectedLastModifiedAt` (agentconnect#5217, first in v2.23.0) makes the edit conditional: 409 `AGENT_CHANGED` and
+  nothing saved when the agent changed since. An older server answers 400 with the field named in
+  `details.issues`; the app then reads the agent, compares `lastModifiedAt` itself and saves without the field.
+- Two other 409s have no code: a move in progress, and a change under way in the same moment.
+- An organization Viewer's 403 says "viewers are read-only", which also contains the words of a read-only sign-in.
+- The console opens its Edit dialog on `/<org>/agents/<id>?edit=placement` and drops the parameter; closing the
+  dialog leaves the agent's page. A console without it ignores the parameter and shows the page. `?tab=tools` is the
+  Tools tab.
