@@ -7,6 +7,7 @@ import '../../core/api/artifacts.dart';
 import '../../core/api/models.dart' show asMap;
 import '../../core/artifacts/cache.dart';
 import '../../core/artifacts/files.dart';
+import '../../core/artifacts/load_retry.dart';
 import '../../core/artifacts/revision_cache.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/webchat/chat_controller.dart' show newTurnId;
@@ -25,6 +26,7 @@ import 'artifact_access_label.dart';
 import 'artifact_body.dart';
 import 'artifact_card.dart';
 import 'artifact_edit.dart';
+import 'artifact_loading.dart';
 import 'artifact_manage.dart';
 import 'artifact_open.dart';
 import 'artifact_share_sheet.dart';
@@ -104,6 +106,18 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
   SavedArtifact? _offline;
   bool _lookingOffline = false;
 
+  /// The artifact's read and the shown revision's, each tried again by itself (artifacts.md §11.8). A saved copy that
+  /// stands in ends the trying: its notice reads online again.
+  late final LoadRetry _artifactRead = LoadRetry(() => _cache?.refresh(widget.artifactId))..addListener(_retryChanged);
+  late final LoadRetry _revisionRead = LoadRetry(() => setState(() => _read(_shown!)))..addListener(_retryChanged);
+
+  /// The failed read already acted on; the cache tells of every artifact it holds.
+  ArtifactLookup? _failedLookup;
+
+  void _retryChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -113,6 +127,8 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     if (org == null) return;
     unawaited(app.refreshOrgRole());
     _cache = ArtifactCache.of(app.client, org, widget.sessionId)..addListener(_changed);
+    // What a card's read left behind is not this one's failure.
+    _failedLookup = _cache!.known(widget.artifactId);
     final account = app.current!;
     final owner = ArtifactRevisionCache.ownerOf(apiBase: account.apiBase, orgId: account.orgId, userId: account.userId);
     _savedReady = ArtifactRevisionCache.instance().then((c) {
@@ -137,6 +153,8 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
   void dispose() {
     _cache?.removeListener(_changed);
     _files?.dispose();
+    _artifactRead.dispose();
+    _revisionRead.dispose();
     super.dispose();
   }
 
@@ -146,11 +164,23 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
   void _changed() {
     if (!mounted) return;
     final l = _lookup;
-    if (_offline == null && l.artifact == null && l.state == ArtifactLookupState.failed && l.network) {
-      unawaited(_openSaved());
+    if (l.state == ArtifactLookupState.ready) {
+      _artifactRead.succeeded();
+    } else if (l.state == ArtifactLookupState.failed && !identical(l, _failedLookup)) {
+      _failedLookup = l;
+      if (_offline == null && l.artifact == null) unawaited(_artifactFailed(l.error!));
     }
     _sync();
     setState(() {});
+  }
+
+  /// Offline, a saved copy stands in at once; without one the read is tried again.
+  Future<void> _artifactFailed(Object error) async {
+    if (error is NetworkException) {
+      await _openSaved();
+      if (!mounted || _offline != null) return;
+    }
+    _artifactRead.failed(error);
   }
 
   /// Shows the saved copy of [revision] (else the asked or shown one, else the newest saved) when there is one.
@@ -200,6 +230,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       _revision = null;
       _resolvedRevision = null;
     });
+    _artifactRead.start();
     _cache?.refresh(widget.artifactId);
     _sync();
   }
@@ -223,6 +254,11 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
   }
 
   void _show(int n) {
+    _revisionRead.start();
+    _read(n);
+  }
+
+  void _read(int n) {
     final app = AppScope.read(context);
     final org = app.current!.orgId;
     _shown = n;
@@ -238,13 +274,19 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       files.manifest(r.files);
       if (identical(_files, files)) _resolvedRevision = r;
       _keep(r);
-      if (mounted && identical(_files, files)) setState(() => _onlineRevision = n);
+      if (mounted && identical(_files, files)) {
+        _revisionRead.succeeded();
+        setState(() => _onlineRevision = n);
+      }
       return r;
     }, onError: (Object e, StackTrace st) async {
       // Offline: this revision's saved copy, when there is one.
       final s = _saved;
       final found = e is NetworkException && s != null ? await s.cache.read(s.owner, widget.artifactId, revision: n) : null;
-      if (found == null || found.revision.summary.number != n) Error.throwWithStackTrace(e, st);
+      if (found == null || found.revision.summary.number != n) {
+        if (mounted && identical(_files, files)) _revisionRead.failed(e);
+        Error.throwWithStackTrace(e, st);
+      }
       files
         ..offline = true
         ..manifest(found.revision.files);
@@ -646,14 +688,8 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     if (!offline && lookup.state == ArtifactLookupState.unavailable) {
       return StateView(icon: AppIcons.visibilityOffOutlined, title: l.artifactUnavailableTitle, body: l.artifactUnavailableBody);
     }
-    if (!offline && _lookingOffline) return const Center(child: Spinner());
-    if (!offline && lookup.artifact == null && lookup.state == ArtifactLookupState.failed) {
-      return StateView(
-        icon: AppIcons.cloudOff,
-        title: l.artifactLoadFailed,
-        actionLabel: l.tryAgain,
-        onAction: () => _cache?.refresh(widget.artifactId),
-      );
+    if (!offline && (_lookingOffline || (lookup.artifact == null && lookup.state == ArtifactLookupState.failed))) {
+      return LoadProblemView(_artifactRead);
     }
     final future = _revision;
     final files = _files;
@@ -662,19 +698,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       key: ValueKey(_shown),
       future: future,
       builder: (context, snap) {
-        final e = snap.error;
-        if (e != null) {
-          if (e is ApiException && e.status == 404) {
-            return StateView(
-                icon: AppIcons.visibilityOffOutlined, title: l.artifactUnavailableTitle, body: l.artifactUnavailableBody);
-          }
-          return StateView(
-            icon: AppIcons.cloudOff,
-            title: e is NetworkException ? errorText(l, e) : l.artifactLoadFailed,
-            actionLabel: l.tryAgain,
-            onAction: () => setState(() => _show(_shown!)),
-          );
-        }
+        if (snap.hasError) return LoadProblemView(_revisionRead);
         final rev = snap.data;
         if (rev == null) return const Center(child: Spinner());
         return ArtifactBody(

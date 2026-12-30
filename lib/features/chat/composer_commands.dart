@@ -2,11 +2,12 @@ import '../../core/api/models.dart';
 
 /// The composer's console commands: a leading `/` or `!` runs one as a
 /// console action. Command text never reaches the agent.
-enum ControlName { stop, model, effort, permission, fast }
+enum ControlName { stop, newSession, model, effort, permission, fast }
 
 /// Words that reach each command (the chat surfaces' aliases).
 const controlWords = <ControlName, List<String>>{
   ControlName.stop: ['stop', 'cancel'],
+  ControlName.newSession: ['new', 'clear', 'reset'],
   ControlName.model: ['model', 'models'],
   ControlName.effort: ['effort'],
   ControlName.permission: ['permission', 'permissions', 'perm'],

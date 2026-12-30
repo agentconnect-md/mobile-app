@@ -15,6 +15,9 @@ import 'frames.dart';
 
 enum LiveKind { user, agent, thinking, tool, notice, permission, fill, elicit, capability, unsupported }
 
+/// Relay and daemon take `new_session` (`WEBCHAT_NEW_SESSION_FEATURE`).
+const newSessionFeature = 'webchat-new-session-v1';
+
 class LiveItem {
   LiveItem(this.kind, this.text,
       {this.key,
@@ -838,6 +841,11 @@ class ChatController extends ChangeNotifier {
         // names its thread: only that thread's composer shows it.
         if (!_mine(t)) return;
         suggestion = text;
+      case NewSessionFrame(:final accepted, :final reason):
+        final done = accepted && const {'rotated', 'cleared', 'empty'}.contains(reason);
+        _newSession?.complete((ok: done, reason: reason.isEmpty ? 'unavailable' : reason));
+        _newSession = null;
+        return;
       case RefusedFrame(:final op, :final reason):
         if (op == 'fill_submit') {
           for (final i in items.reversed) {
@@ -1210,6 +1218,14 @@ class ChatController extends ChangeNotifier {
           _segments[id] = it;
           items.add(it);
         }
+      case SharedImageEvent():
+        // The same picture may also come as a post (before or after this).
+        final shown = items.any((i) => i.kind == LiveKind.agent && e.postId != null && i.key == e.postId) ||
+            (e.text.isNotEmpty && _hasText(e.text, by));
+        if (!shown) {
+          items.add(LiveItem(LiveKind.agent, e.text,
+              key: e.postId, images: [e.image], agentId: by, timeUs: clock().microsecondsSinceEpoch));
+        }
       case ThinkingEvent():
         statusLine = 'thinking';
         lane?.statusLine = 'thinking';
@@ -1551,6 +1567,32 @@ class ChatController extends ChangeNotifier {
       {'type': 'set_permission_mode', 'permissionMode': mode}, RunStatus(permissionMode: mode));
 
   void setFast(bool on) => _runChange({'type': 'set_fast', 'fastMode': on}, RunStatus(fastMode: on));
+
+  Completer<({bool ok, String reason})>? _newSession;
+
+  /// Starts the conversation over (`/new`). `ok`: a coordinator's went on in a new session (`rotated`), this one's
+  /// context was cleared (`cleared`), or there was none (`empty`). Else why not: `busy`, `unavailable`, or the
+  /// server's own words. Only where the relay and the daemon take it ([newSessionFeature]).
+  Future<({bool ok, String reason})> newSession({Duration timeout = const Duration(seconds: 15)}) {
+    const lost = (ok: false, reason: 'unavailable');
+    _newSession?.complete(lost);
+    final wait = _newSession = Completer();
+    final frame = _encode({'type': 'new_session'});
+    // Not connected yet: it goes out with the settings changed meanwhile, before any message.
+    _ready ? _write(frame) : _pendingRun.add(frame);
+    return wait.future.timeout(timeout, onTimeout: () {
+      _pendingRun.remove(frame);
+      if (identical(_newSession, wait)) _newSession = null;
+      return lost;
+    });
+  }
+
+  /// A line of this device's own in the conversation.
+  void addNotice(String text) {
+    if (_disposed) return;
+    items.add(LiveItem(LiveKind.notice, text));
+    notifyListeners();
+  }
 
   /// Drops the offered next prompt (the person sent something else).
   void clearSuggestion() {

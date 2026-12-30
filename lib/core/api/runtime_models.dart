@@ -2,22 +2,62 @@ import 'models.dart';
 
 /// A model a runtime on a daemon offers: the id it is chosen by, and the name the runtime gives it.
 class RuntimeModel {
-  const RuntimeModel(this.id, {this.name});
+  const RuntimeModel(this.id, {this.name, this.efforts, this.defaultEffort, this.fastMode});
   final String id;
   final String? name;
 
+  /// The effort levels it offers, empty when it has none; null when the daemon doesn't say.
+  final List<String>? efforts;
+  final String? defaultEffort;
+  final bool? fastMode;
+
   /// Reads one runtime profile: its `models`, named by its `modelCatalog` when the server has one.
   static List<RuntimeModel> listFromProfile(Map<String, dynamic> profile) {
-    final names = {
-      for (final m in asList(asMap(profile['modelCatalog'])['models']).map(asMap))
-        ?asStr(m['id']): asStr(m['name']),
+    final known = {
+      for (final m in asList(asMap(profile['modelCatalog'])['models']).map(asMap)) ?asStr(m['id']): m,
     };
+    RuntimeModel model(String id, String? name) {
+      final m = known[id] ?? const <String, dynamic>{};
+      return RuntimeModel(id,
+          name: asStr(m['name']) ?? name,
+          efforts: m['efforts'] is List ? _values(m['efforts']) : null,
+          defaultEffort: asStr(m['defaultEffort']),
+          fastMode: m['fastMode'] is bool ? m['fastMode'] as bool : null);
+    }
+
     return [
       for (final x in asList(profile['models']))
         if (x is String ? x : asStr(asMap(x)['id']) ?? asStr(asMap(x)['name']) case final String id when id.isNotEmpty)
-          RuntimeModel(id, name: names[id] ?? (x is String ? null : asStr(asMap(x)['name']))),
+          model(id, x is String ? null : asStr(asMap(x)['name'])),
     ];
   }
+}
+
+List<String> _values(dynamic options) => [
+      for (final o in asList(options))
+        if ((o is String ? o : asStr(asMap(o)['value'])) case final String v when v.isNotEmpty) v,
+    ];
+
+/// What a runtime on a daemon offers a conversation before its session reports anything itself.
+class RuntimeOffer {
+  const RuntimeOffer({this.models = const [], this.permissionModes = const [], this.defaultPermissionMode});
+  final List<RuntimeModel> models;
+  final List<String> permissionModes;
+  final String? defaultPermissionMode;
+
+  static const none = RuntimeOffer();
+
+  factory RuntimeOffer.fromProfile(Map<String, dynamic> profile) {
+    final catalog = asMap(profile['modelCatalog']);
+    return RuntimeOffer(
+      models: RuntimeModel.listFromProfile(profile),
+      permissionModes: _values(catalog['permissionModes']),
+      defaultPermissionMode: asStr(catalog['defaultPermissionMode']),
+    );
+  }
+
+  /// What the model a session names offers; null when it isn't one of [models].
+  RuntimeModel? model(String? reported) => reported == null ? null : runtimeModelFor(reported, models);
 }
 
 String _slug(String text) =>

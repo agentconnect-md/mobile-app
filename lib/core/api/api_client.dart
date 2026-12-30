@@ -713,10 +713,34 @@ class ApiClient {
       FileSlice.fromJson(await request('GET', '/orgs/$org/agents/$agentId/workspace/file',
           query: {'sessionId': sessionId, 'path': path, 'offset': offset > 0 ? '$offset' : null, 'root': root}));
 
-  /// A file's original bytes (images, PDFs; up to 8 MiB, 413 above).
-  Future<Uint8List> fileBytes(String org, String agentId, String path, {String? sessionId, String? root}) =>
+  /// A file's original bytes (images, PDFs; up to 8 MiB, 413 above). With [sha256], a shared file's digest, the
+  /// server refuses bytes that no longer match it (409 `WORKSPACE_FILE_CHANGED`).
+  Future<Uint8List> fileBytes(String org, String agentId, String path,
+          {String? sessionId, String? root, String? sha256}) =>
       requestBytes('/orgs/$org/agents/$agentId/workspace/file/download',
-          query: {'sessionId': sessionId, 'path': path, 'root': root});
+          query: {'sessionId': sessionId, 'path': path, 'root': root, 'sha256': sha256});
+
+  /// The copy of a file kept when an agent shared it in [sessionId], by the digest its `[shared: …]` line records: a
+  /// short-lived signed URL, or null when none was kept or the server is older.
+  Future<Uri?> sessionSharedFile(String org, String sessionId, String sha256, String name) async {
+    try {
+      final j = asMap(await request('GET', '/orgs/$org/sessions/$sessionId/shared-files/$sha256', query: {'name': name}));
+      return Uri.tryParse(asStr(j['url']) ?? '')?.takeIfHttp;
+    } on ApiException catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
+  /// Where the original of an image an agent shared stands, with a short-lived signed URL when it can be read.
+  Future<({String? status, Uri? url})> sharedImageOriginal(String org, String sessionId, String attachmentId) async {
+    final j = asMap(await request('POST', '/orgs/$org/sessions/$sessionId/shared-images/$attachmentId/original',
+        body: const <String, Object?>{}));
+    return (
+      status: asStr(asMap(j['original'])['status']),
+      url: Uri.tryParse(asStr(asMap(j['download'])['url']) ?? '')?.takeIfHttp,
+    );
+  }
 
   Future<GitStatus> gitStatus(String org, String agentId, {String? sessionId}) async =>
       GitStatus.fromJson(await request('GET', '/orgs/$org/agents/$agentId/workspace/gitstatus',
@@ -731,16 +755,16 @@ class ApiClient {
         query: {'sessionId': sessionId}, body: {'message': message}));
   }
 
-  /// Models a runtime on a daemon advertises (from the daemon's runtime profiles).
-  Future<List<RuntimeModel>> runtimeModels(String org, String daemonId, String? runtime) async {
+  /// What a runtime on a daemon offers (from the daemon's runtime profiles).
+  Future<RuntimeOffer> runtimeOffer(String org, String daemonId, String? runtime) async {
     final j = asMap(await request('GET', '/orgs/$org/daemons/$daemonId'));
     for (final p in asList(j['runtimeProfiles'])) {
       final m = asMap(p);
       if (runtime == null || asStr(m['runtime']) == runtime || asStr(m['aliasOf']) == runtime) {
-        return RuntimeModel.listFromProfile(m);
+        return RuntimeOffer.fromProfile(m);
       }
     }
-    return const [];
+    return RuntimeOffer.none;
   }
 
   /// One session (`GET /orgs/{org}/sessions/{id}`) and who can see it
@@ -1075,4 +1099,9 @@ class ApiClient {
   }
 
   void close() => _http.close(force: true);
+}
+
+extension on Uri {
+  /// This address when it is one to fetch over HTTP(S), else null.
+  Uri? get takeIfHttp => (scheme == 'https' || scheme == 'http') && host.isNotEmpty ? this : null;
 }

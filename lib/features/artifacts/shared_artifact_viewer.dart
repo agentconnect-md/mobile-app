@@ -21,6 +21,7 @@ import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import '../nav.dart';
 import 'artifact_body.dart';
+import 'artifact_loading.dart';
 import 'artifact_open.dart';
 
 /// The API base of the console at [host]: an account's there, else a server the app knows; null for a console the
@@ -76,14 +77,13 @@ class SharedArtifactViewer extends StatefulWidget {
   State<SharedArtifactViewer> createState() => _SharedArtifactViewerState();
 }
 
-class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
+class _SharedArtifactViewerState extends State<SharedArtifactViewer> with LoadRetrying {
   late final ApiClient _anonymous = ApiClient.anonymous(widget.apiBase);
   final List<ApiClient> _owned = [];
   ShareOpener? _opener;
   Future<ShareOpened>? _opened;
   ShareOpened? _result;
   ArtifactFiles? _files;
-  Future<WebHostPlan>? _plan;
 
   @override
   void didChangeDependencies() {
@@ -108,6 +108,12 @@ class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
   }
 
   void _open() {
+    loading.start();
+    read();
+  }
+
+  @override
+  void read() {
     _files?.dispose();
     _files = null;
     _result = null;
@@ -115,6 +121,11 @@ class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
       if (!mounted) return r;
       final a = r.artifact;
       final reader = r.reader;
+      if (r.problem == ShareProblem.failed) {
+        loading.failed(r.error ?? const FormatException());
+      } else {
+        loading.succeeded();
+      }
       setState(() {
         _result = r;
         if (a != null && reader != null) {
@@ -127,10 +138,6 @@ class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
             artifactId: a.artifactId,
             revision: n,
           )..manifest(a.revision.files);
-          // Only a page or an Office file asks the console for its host page.
-          if (artifactPreviewRender(a.revision.render) == ArtifactRender.web) {
-            _plan ??= webHostPlanFor(widget.link.origin, _anonymous);
-          }
         }
       });
       return r;
@@ -254,7 +261,7 @@ class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
                 revision: shared.revision,
                 files: files,
                 title: shared.title,
-                hostPlan: _plan,
+                hostPlan: () => webHostPlanFor(widget.link.origin, _anonymous),
                 onDownload: () => _download(shared),
                 onOpenInBrowser: _openInBrowser,
                 onOpenPage: () => _openInBrowser(inApp: true),
@@ -270,21 +277,22 @@ class _SharedArtifactViewerState extends State<SharedArtifactViewer> {
   }
 
   Widget _problem(AppLocalizations l, ShareProblem p) {
+    if (p == ShareProblem.failed) return LoadProblemView(loading, unknownTitle: l.sharedFailedTitle);
     final (icon, title, body) = switch (p) {
       ShareProblem.notEnabled => (AppIcons.block, l.artifactNotEnabledTitle, l.sharedNotEnabledBody),
       ShareProblem.revoked => (AppIcons.linkOff, l.sharedRevokedTitle, l.sharedRevokedBody),
       ShareProblem.notFound => (AppIcons.linkOff, l.sharedNotFoundTitle, l.sharedNotFoundBody),
       ShareProblem.membersOnly => (AppIcons.lockOutline, l.sharedMembersOnlyTitle, l.sharedMembersOnlyBody),
       ShareProblem.signIn => (AppIcons.lockOutline, l.sharedMembersOnlyTitle, l.sharedSignInBody),
-      ShareProblem.failed => (AppIcons.cloudOff, l.sharedFailedTitle, l.sharedFailedBody),
+      ShareProblem.failed => (AppIcons.cloudOff, l.sharedFailedTitle, null),
     };
     final browser = p == ShareProblem.membersOnly || p == ShareProblem.signIn;
     return StateView(
       icon: icon,
       title: title,
       body: body,
-      actionLabel: browser ? l.artifactOpenInBrowser : (p == ShareProblem.failed ? l.tryAgain : null),
-      onAction: browser ? _openInBrowser : (p == ShareProblem.failed ? () => setState(_open) : null),
+      actionLabel: browser ? l.artifactOpenInBrowser : null,
+      onAction: browser ? _openInBrowser : null,
     );
   }
 }

@@ -201,8 +201,15 @@ All with existing endpoints / frames:
   `status` as a string and dropped it. Before any snapshot the app shows the session row's values; models fall back
   to `GET /daemons/{id}` `runtimeProfiles[].models` for the agent's runtime, named by its `modelCatalog.models[].name`
   (a session reports a concrete id such as `claude-sonnet-5-6` for the offered `sonnet`; `runtimeModelFor` matches them as
-  the console's `catalogModelFor` does); efforts and permission presets are only
-  offered when the session reports them (nothing invented). The relay stamps the caller's role; non-editors may be refused.
+  the console's `catalogModelFor` does). Efforts, the default effort and fast mode then come from that catalog model
+  (`efforts[]`, `defaultEffort`, `fastMode`), permission presets from `modelCatalog.permissionModes[]`; what neither
+  says is not offered. A list the session reports counts even when empty. `Agent.chatActions` (`talk` / `approve` /
+  `settings`) gates the settings commands as in the console; absent, the server decides. The relay stamps the caller's
+  role; non-editors may be refused.
+- **Starting over** (`/new`): `{type:'new_session'}` on the web chat socket, answered
+  `{type:'new_session', ack:{accepted, reason}}` with `rotated` (a coordinator went on in a new session), `cleared` or
+  `empty`, else `busy` or a refusal in words; no answer within 15 s counts as failed. Needs `webchat-new-session-v1`
+  from the agent's daemon, and from the relay where `ready.features` lists any.
 - **Workspace**: `GET /agents/{id}/workspace/files?sessionId=&path=`, `.../workspace/file?path=` (content/encoding/
   truncated), `.../workspace/gitstatus` (branch, tracking, files[path,index,workingDir,additions,deletions]),
   `POST .../workspace/gitstage {paths}` + `POST .../workspace/gitcommit {message}` (edit access; `ok:false` + reason
@@ -211,6 +218,15 @@ All with existing endpoints / frames:
 - **File previews**: text pages with `.../workspace/file?offset=` (`nextOffset` while `truncated`; `type: dir` for a
   folder). Images and PDFs read `GET .../workspace/file/download?path=&sessionId=` — the original bytes (≤ 8 MiB,
   413 `WORKSPACE_FILE_TOO_LARGE` above, 409 on daemons without downloads). Folder listings page with `cursor`.
+- **Files an agent shares** (agentconnect #3841, #4247, #4284; read from the server source): the marker's digest is the
+  first 16 hex characters of the SHA-256, or all of it. `GET /orgs/{org}/sessions/{id}/shared-files/{digest}?name=` →
+  `{name, bytes, url, expiresAt}`, the copy kept at the share, 404 when none was kept (or on an older server); then
+  `.../workspace/file/download?sessionId=&root=&path=&sha256=` (`root` for `files:uploads/…` and `files:outputs/…`), 409
+  `WORKSPACE_FILE_CHANGED` when the bytes differ. The app checks length and digest again, so a server without `sha256`
+  can't pass a changed file off. Images carry `sharedImage` (a row) or `image` (a post, and the live `image` event):
+  `original.kind` `inline` (the preview is it), `cache` (`POST .../sessions/{id}/shared-images/{attachmentId}/original` →
+  `{original, download?: {url, expiresAt}}`) or `workspace` (the marker's file). The `image_update` frame is not read:
+  the original's state is asked for on tap.
 - **Computer** (watch only; agentconnect `docs/designs/mobile-computer-viewer.md`): the agent's `computerUse`
   (`computers[]` ids, `managed`) on `GET /agents`; `GET /computers/{id}` and `GET /computers` (an agent's pool computers:
   `ownerAgentId` + `allocation` `per-agent`, or `ephemeral` with `poolSessionId` = this session); `GET /members` for
@@ -433,6 +449,12 @@ no new server route.
   contains the "read-only" that tells a view-only sign-in apart, so ask `ApiException.organizationViewer` before
   `readOnlyGrant`. `edit.action` is `none` where a Viewer could only fork; for an artifact they may edit it stays `edit`,
   and only the role (`GET /orgs`, `role: viewer`) tells that an older revision has no Fork.
+
+## Artifact places (2026-12-30; from agentconnect #4757, #4770 and #5296, not yet run live)
+- `GET /orgs/{org}/artifacts` takes `place`: `shared` (what others shared with the caller), `mine`, and since #5296 `all`,
+  which leaves out what is inside the caller's own folders. Without it the list holds everything the caller can view,
+  also inside folders; the app keeps that as **All**. `scope=mine` still works and is what the app sends for Mine.
+- A CP that doesn't know `place` ignores it. A row of one that does has the key `folder` (null outside a folder).
 
 ## Artifact Edit with agent and Fork (2026-12-04; from agentconnect `artifacts.ts` and `dto/index.ts`, not yet run live)
 - `getArtifact`, `listArtifacts` and `listSessionArtifacts` carry `edit: {action: edit|fork|none, reason:
