@@ -169,7 +169,7 @@ class SavedQuestions {
   static bool _isOver(SessionRow s) =>
       const {'idle', 'closed'}.contains(s.status) && s.state == ActivityState.idle;
 
-  /// Web chats, and sessions that no chat app mirrors.
+  /// Chats in AgentConnect, and sessions that no chat app mirrors.
   static bool _answeredHere(SessionRow s) => const {'webchat', 'hook', 'cron', 'dream'}.contains(s.platform);
 
   /// Reads the state of session [id], at most once per [_statusEvery].
