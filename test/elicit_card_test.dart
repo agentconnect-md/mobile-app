@@ -633,6 +633,19 @@ void main() {
             await _pump(tester, [], ev);
             expect(tester.takeException(), isNull);
           }
+          for (final scale in [1.0, 2.0]) {
+            tester.platformDispatcher.textScaleFactorTestValue = scale;
+            addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+            await _pump(tester, [], _form());
+            for (final label in ['Dismiss', 'Submit answers']) {
+              expect(tester.widget<Text>(find.text(label)).overflow, isNull);
+              final text = tester.getRect(find.text(label));
+              final button = tester.getRect(find.ancestor(
+                  of: find.text(label), matching: find.byWidgetPredicate((w) => w is ButtonStyleButton)));
+              expect(button.contains(text.topLeft) && button.contains(text.bottomRight), isTrue);
+            }
+          }
+          tester.platformDispatcher.clearTextScaleFactorTestValue();
           await _pump(tester, [], _multi());
           final ios = platform == TargetPlatform.iOS;
           expect(find.byIcon(CupertinoIcons.checkmark_square_fill), ios ? findsOneWidget : findsNothing);

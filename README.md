@@ -19,7 +19,10 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   sidebar instead.
 - **Approvals** (shield in the header, "All" on Home): Pending · N / Decided. Cards show agent, age, a "Join"
   tag for join requests, the server's secret-masked request in a code box, the conversation link and the
-  server's options as given (reject, always, once). "Always allow" asks for Face ID / passcode first.
+  server's options as given (reject, always, once), side by side only while every label fits on one line, otherwise
+  one under another: a label is never cut. A request longer than six lines opens in full with **Show whole command**.
+  The server sends the first 240 characters of a request: the card then says that the end is missing and, in the
+  conversation, shows the running step that starts the same way under it. "Always allow" asks for Face ID / passcode first.
   **Waiting for you** (Pending tab, while the screen is open): what the org's assistant-mode agents wait on a
   person for, read per agent (`GET /agents/{id}/assistant/drafts`, agents this account may edit; refreshed every
   45 s and on pull). A message draft shows where it would post, the exact text, who approves and when it lapses,
@@ -39,7 +42,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   Choose any combination of Conversations, Tasks and Dreams. Clear all restores the default.
   A conversation held in the console or the app is named **Chat** (platform `webchat` on the wire), as in the console.
   The list shows the last reply and offers a new chat action. Unread conversations carry a dot and
-  keep their place. The Sessions tab counts unread chats the member started.
+  keep their place. The Sessions tab counts unread chats the member started, without meetings.
 - **Read and unread** (synced with the web console; `lib/core/read_state.dart`): session rows carry the
   Control Plane's `unread` for the signed-in member, a chat with activity (its own, or for a coordinator a task
   it owns) after they last had it open on any device. The app marks a conversation read with
@@ -67,7 +70,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   deleting stay in the desktop console. The next run is worked out on the phone (`lib/core/cron.dart`, same rules
   as the daemon's cron library, zones from the `timezone` package); the daemon decides when it really fires.
 - **Conversation**: header (agent · place · running/idle, link to the original platform, workspace button with
-  the running-task count), transcript with "Ran N commands" groups, task cards under the message that started
+  the running-task count), transcript with "Ran N commands" groups (an opened
+  step shows its input, output and content; a person's own message is Markdown like a reply), task cards under the message that started
   them ("N replies" opens the task's own thread, whose box replies to that task only), approvals waiting in it,
   and the message box with run chips (model · effort, permission). The live chat opens on the first send
   (continuing via the session's webchat token; 403/409 → read-only note).
@@ -82,7 +86,7 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
 - **Message text**: agent messages render Markdown like the console's transcript (`flutter_markdown_plus`, GitHub
   flavored: headings, lists, quotes, tables, code in `GeistMono` that scrolls sideways; a single newline breaks the
   line). Only http, https and mailto links open, in the external browser; any other link shows as its label. Over
-  100,000 characters, or if the parser fails, the message shows as plain text. Your own messages show as typed.
+  100,000 characters, or if the parser fails, the message shows as plain text. Your own messages are formatted the same way.
   Only `~~text~~` strikes, here and in thinking, artifacts and workspace files: a single tilde is how a range is
   written (`200~300`) and stays as typed. As in the console, chat rows also strike Slack's own `~text~` when spaces or
   punctuation surround it (never in code or a URL), except Mattermost's, which are standard Markdown; Google Chat's
@@ -234,7 +238,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   Slack thread, none when null). Messages draw images and files as same-size cards; images open full screen. Files
   can't be downloaded back (no endpoint), as in the console.
 - **Run settings** (the chips): model, effort and permission preset for the session's next turn, from the
-  session's own status snapshot (models fall back to the daemon's runtime catalog). Sent over the live chat.
+  session's own status snapshot (models fall back to the daemon's runtime catalog). The model shown is the
+  conversation's own (its last report, else its session's, else the agent's), by the name its runtime gives it. Sent over the live chat.
 - **Workspace** (header button): Tasks (threads of the conversation, latest reply first; threaded tasks with
   state, age and summary; a task's thread opens its own page from its header), Files (workspace folder,
   branch and change count; rows with a kind icon, size · age and the git M / A tag; folders open with a breadcrumb
@@ -454,7 +459,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   turns read anywhere (opened here, or read on the web so a later list says `unread: false`) its notification is
   removed. Tapping one opens that conversation. They carry the agent's name and the conversation's title, never
   message text or what an agent asked to run. The app icon's badge is the member's unread chats (of the 50
-  newest) plus the approval requests waiting (iOS and the Mac set it directly; Android launchers that show a count
+  newest, without meetings, which are not announced as replied either) plus the approval requests waiting (iOS and
+  the Mac set it directly; Android launchers that show a count
   take it from the latest notification). Code: `lib/core/desktop/presence.dart` (`Presence`), with the native side
   in `ios/Runner/AppDelegate.swift` (`Notifier`), `MainActivity.kt` and `macos/Runner/Notifier.swift`. On a phone
   they come only while the app runs: with notifications allowed, the live stream is kept for 3 minutes after the app
@@ -504,7 +510,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   checked; with nothing to check the work is cancelled. WorkManager runs it (`BackgroundPoll.kt`: periodic,
   15 minutes, network required, one unique work, kept across reboots), and the check itself is Dart
   (`lib/core/push/fallback.dart`, tested in `test/fallback_poll_test.dart`): for each such account it reads My
-  chats, the pending approval requests and `/me/attention`, compares them with what it last saw (session and
+  chats (without meetings), the pending approval requests and `/me/attention`, compares them with what it
+  last saw (session and
   approval ids only, in preferences: `poll.ledger.v1.<account>`) and posts, replaces or clears the same local
   notifications as the app (same rules, tag `conv:<sessionId>`, agent name and conversation title only; tapping
   one switches to its organization). The first check of an account only remembers what is there, nothing is
