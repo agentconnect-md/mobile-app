@@ -119,7 +119,7 @@ void main() {
 
   testWidgets('a deleted transcript says so, one in the making can be checked again', (tester) async {
     api.transcript = [
-      {'startedAt': meetingStart, 'live': {'url': 'https://meet.example.test/live'}},
+      {'startedAt': meetingStart, 'live': <String, Object?>{}},
       ApiException(410),
     ];
     await tester.pumpWidget(meetingNotes());

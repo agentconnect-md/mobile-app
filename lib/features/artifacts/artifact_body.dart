@@ -350,6 +350,9 @@ class _TextBody extends StatefulWidget {
 
 class _TextBodyState extends State<_TextBody> with LoadRetrying {
   String? _text;
+
+  /// The revision [_text] is of.
+  int? _textOf;
   bool _truncated = false;
   List<List<Token>>? _lines;
   late bool _preview = widget.markdown || widget.svg;
@@ -363,21 +366,34 @@ class _TextBodyState extends State<_TextBody> with LoadRetrying {
   }
 
   @override
+  void didUpdateWidget(_TextBody old) {
+    super.didUpdateWidget(old);
+    // Another revision in place: the text stays until the new one is read, or its read is in trouble.
+    if (old.revision.summary.number == widget.revision.summary.number) return;
+    loading.start();
+    read();
+  }
+
+  @override
   Future<void> read() async {
+    final revision = widget.revision;
     try {
       final r = widget.loaded ?? await widget.files.head(widget.entry.path, max: maxArtifactTextBytes);
       final text = utf8.decode(r.bytes, allowMalformed: true);
       final lines = await highlightLines(text, FileKind.of(widget.entry.path).language);
-      if (!mounted) return;
+      if (!mounted || widget.revision != revision) return;
       loading.succeeded();
       setState(() {
         _text = text;
+        _textOf = revision.summary.number;
         _truncated = r.truncated;
         _lines = lines;
         // A cut-off SVG can't draw.
         if (widget.svg && r.truncated) _preview = false;
       });
     } catch (e) {
+      // A read that a newer revision took the place of says nothing about that one.
+      if (!mounted || widget.revision != revision) return;
       loading.failed(e, automatic: widget.files.offline ? false : null);
     }
   }
@@ -388,7 +404,9 @@ class _TextBodyState extends State<_TextBody> with LoadRetrying {
     final p = context.pal;
     final text = _text;
     final lines = _lines;
-    if (text == null || lines == null) return LoadProblemView(loading, onRetry: widget.onRetry);
+    // Another revision's text may only fill a short wait: the viewer already names, and acts on, the one asked for.
+    final trouble = _textOf != widget.revision.summary.number && (loading.problem ?? loading.waitingOn) != null;
+    if (text == null || lines == null || trouble) return LoadProblemView(loading, onRetry: widget.onRetry);
     final kind = FileKind.of(widget.entry.path);
     final canPreview = (widget.markdown || widget.svg) && !(widget.svg && (_truncated || _svgFailed));
     final preview = _preview && canPreview;

@@ -557,7 +557,7 @@ no new server route.
   "Make private" says the listed members keep access.
   A `schedule` session is a read-only line; `everyone` reads as Everyone, as the console's `shownSessionVisibility`.
 
-## Google Meeting: notes and transcript (2026-12-30; from agentconnect `artifacts.ts` and `session-meeting.ts` at 463da58, not yet run live)
+## Google Meeting: notes and transcript (2026-12-30; from agentconnect `artifacts.ts` and `session-meeting.ts` at 463da58; read live on test 2026-12-30)
 - `GET /runtime-config` → `meetingService: {enabled}`; absent on older servers, which reads as off.
 - `GET /orgs/{org}/notes?kind=meeting&limit=&cursor=` → `{notes: [{artifactId, title, agentId, integrationId: null,
   conversationId, kind: 'meeting', meetingId, latestRevision, writtenAt}], nextCursor}`, most recently written first.
@@ -569,7 +569,14 @@ no new server route.
   meeting service doesn't answer.
 - `url` is a signed link to the meeting service, good for 15 minutes and for anyone who has it: no `Authorization`
   header is sent. It answers 403 once expired and 410 once deleted, else `{meetingId, version, segments: [{startMs,
-  endMs, speaker?, text?, gap?, chat?}], participants}`; the times count from `startedAt`.
+  endMs, speaker?, text?, gap?, chat?}], participants}`; the times count from `startedAt`. A `gap` names its reason;
+  `call_lost` means the notetaker did not come back.
+- `live.url` is signed the same way. Asked with `after=<seq>` (0 at first) it answers `{startedAt, over, segments: [{seq,
+  …}], next}`: at most 500 lines in the order they were written down, which is not always the order they were said in,
+  and `next` for the following read. `over` once the notetaker has left. 403 once expired; 410 when the final transcript
+  has taken the lines' place. Both: ask the transcript route again.
+- `GET /orgs/{org}/meetings/{meetingId}/recording` has the call's `endedAt`, up to 30 minutes after which the agent may
+  still write the notes again.
 - Session rows carry `meeting: true` on a conversation opened for a meeting. `mine=true` leaves those out (#5356), so
   Home's My chats has none.
 

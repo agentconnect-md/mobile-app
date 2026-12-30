@@ -246,7 +246,8 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
       _follow = s.shown == newest;
       _show(s.shown);
     } else if (_follow && newest > _shown!) {
-      _updatedTo = newest;
+      // An agent rewrites a meeting's notes all through the call: that isn't news each time.
+      _updatedTo = a.meetingId == null ? newest : null;
       _restoredTo = null;
       _noticeDismissed = false;
       _show(newest);
@@ -622,7 +623,11 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
 
   /// A meeting's notes show with its transcript.
   Widget _withMeeting(Artifact? a, Widget notes) =>
-      MeetingNotes(meetingId: a?.meetingId, notes: notes);
+      MeetingNotes(meetingId: a?.meetingId, notes: notes, onReadNotes: _readAgain);
+
+  void _readAgain() {
+    if (_offline == null && !_lookingOffline) unawaited(_cache?.refresh(widget.artifactId));
+  }
 
   Iterable<Widget> _notices(AppLocalizations l, Artifact? a) sync* {
     if (a != null) {
@@ -694,15 +699,17 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     final future = _revision;
     final files = _files;
     if (future == null || files == null) return const Center(child: Spinner());
+    // A meeting's notes stay in place, as far as they were read, while a newer revision loads.
+    final inPlace = lookup.artifact?.meetingId != null && !offline;
     return FutureBuilder<ArtifactRevision>(
-      key: ValueKey(_shown),
+      key: ValueKey(inPlace ? null : _shown),
       future: future,
       builder: (context, snap) {
         if (snap.hasError) return LoadProblemView(_revisionRead);
         final rev = snap.data;
         if (rev == null) return const Center(child: Spinner());
         return ArtifactBody(
-          key: ValueKey('${widget.artifactId}:${rev.summary.number}'),
+          key: ValueKey(inPlace ? widget.artifactId : '${widget.artifactId}:${rev.summary.number}'),
           revision: rev,
           files: files,
           onDownload: () => downloadArtifact(context, widget.artifactId, rev.summary.number,

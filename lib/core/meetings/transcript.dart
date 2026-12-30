@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -30,8 +32,11 @@ class TranscriptLine extends TranscriptItem {
 
 /// A stretch that was not transcribed.
 class TranscriptGap extends TranscriptItem {
-  const TranscriptGap(super.at, this.until);
+  const TranscriptGap(super.at, this.until, {this.lost = false});
   final DateTime until;
+
+  /// The notetaker lost the call and did not come back: the rest of the meeting is missing.
+  final bool lost;
 }
 
 /// A transcript file's segments in time order under their days, as the console lays them out: times count in
@@ -47,8 +52,9 @@ List<TranscriptItem> transcriptTimeline(DateTime startedAt, Iterable<dynamic> se
     if (from is! num || !from.isFinite) continue;
     final end = s['endMs'];
     final at = moment(from);
-    if ((asStr(s['gap']) ?? '').isNotEmpty) {
-      items.add((i, TranscriptGap(at, moment(end is num && end.isFinite ? end : from))));
+    final gap = asStr(s['gap']) ?? '';
+    if (gap.isNotEmpty) {
+      items.add((i, TranscriptGap(at, moment(end is num && end.isFinite ? end : from), lost: gap == 'call_lost')));
       continue;
     }
     final text = asStr(s['text'])?.trim() ?? '';
@@ -76,7 +82,10 @@ enum TranscriptState {
   loading,
   ready,
 
-  /// The call is on, or ended a moment ago: the transcript is not final yet.
+  /// The call is on, or ended a moment ago: [MeetingTranscript.items] are the lines so far.
+  live,
+
+  /// Not final yet, and the server doesn't say where the lines so far are.
   growing,
 
   /// Deleted at the end of the meeting's retention period.
@@ -90,8 +99,9 @@ enum TranscriptState {
 /// The most of a transcript that is read: far more than the longest meeting makes.
 const maxTranscriptBytes = 32 * 1024 * 1024;
 
-/// Reads one meeting's finished transcript: asks the server where it is, then fetches the file with a client that
-/// sends no app credentials. A link that expired in between is asked for again, once.
+/// Reads one meeting's transcript: asks the server where it is, then fetches it with a client that sends no app
+/// credentials. During the call the lines so far are read page by page and new ones followed while [active]; the final
+/// transcript then takes their place. A link that expired in between is asked for again.
 class MeetingTranscript extends ChangeNotifier {
   MeetingTranscript({required this.client, required this.org, required this.meetingId, SignedFetch? fetch})
       : _fetch = fetch ?? SignedFetch();
@@ -100,32 +110,86 @@ class MeetingTranscript extends ChangeNotifier {
   final String meetingId;
   final SignedFetch _fetch;
 
+  static const _every = Duration(seconds: 2);
+
+  /// Between reads once the notetaker has left, until the final transcript is there.
+  static const _overEvery = Duration(seconds: 15);
+  static const _slowest = Duration(seconds: 30);
+
+  /// The most lines the service answers at once: after as many, more are there already.
+  static const _fullPage = 500;
+
+  /// This many failed reads in a row are told.
+  static const _stalledAfter = 3;
+
   TranscriptState get state => _state;
   TranscriptState _state = TranscriptState.loading;
 
   List<TranscriptItem> get items => _items;
   List<TranscriptItem> _items = const [];
 
+  /// The notetaker is in the call, as the last line read says.
+  bool get inCall => _state == TranscriptState.live && !_over;
+
+  /// The call was still on, or barely over, when this transcript was first read.
+  bool get wasLive => _wasLive;
+  bool _wasLive = false;
+
+  /// No new lines could be read for a while; it goes on trying.
+  bool get stalled => _state == TranscriptState.live && _failures >= _stalledAfter;
+
+  MeetingTranscriptLink? _live;
+  final List<Map<String, dynamic>> _segments = [];
+  final Set<int> _seen = {};
+  int _after = 0;
+  bool _over = false;
+  bool _renew = false;
+  int _failures = 0;
+
+  bool _active = false;
   bool _busy = false;
   bool _disposed = false;
+  Timer? _timer;
 
+  /// An answer to a read begun before the page went out of sight is dropped.
+  int _generation = 0;
+
+  /// Follows a growing transcript while true: the page is on screen and the app in front.
+  set active(bool on) {
+    if (on == _active || _disposed) return;
+    _active = on;
+    _generation++;
+    _timer?.cancel();
+    if (on && _live != null) unawaited(_tick(_generation));
+  }
+
+  /// Reads it from the start, or again after a failure.
   Future<void> load() async {
-    if (_busy) return;
+    if (_busy || _live != null) return;
     _busy = true;
     _set(TranscriptState.loading);
     try {
-      _set(await _read());
+      final s = await _read();
+      if (_disposed) return;
+      if (s != TranscriptState.live) return _set(s);
+      _wasLive = true;
+      if (_active) unawaited(_tick(++_generation));
     } finally {
       _busy = false;
     }
   }
 
+  /// Where the transcript is now. [TranscriptState.live] leaves the lines so far to [_tick].
   Future<TranscriptState> _read() async {
     try {
       for (var renewed = false;; renewed = true) {
         final link = await client.meetingTranscript(org, meetingId);
         final url = link.url;
-        if (url == null) return TranscriptState.growing;
+        if (url == null) {
+          if (link.live == null) return TranscriptState.growing;
+          _live = link;
+          return TranscriptState.live;
+        }
         try {
           final file = await _fetch.head(url, maxTranscriptBytes);
           if (file.truncated) return TranscriptState.failed;
@@ -149,6 +213,78 @@ class MeetingTranscript extends ChangeNotifier {
     }
   }
 
+  /// One read of a growing transcript, and when the next one is due.
+  Future<void> _tick(int gen) async {
+    bool stale() => _disposed || gen != _generation;
+    Duration next;
+    try {
+      if (_renew) {
+        final s = await _read();
+        if (stale()) {
+          // Read all the same: nothing is left to follow.
+          if (s != TranscriptState.live && s != TranscriptState.failed) _settle(s);
+          return;
+        }
+        if (s != TranscriptState.live && s != TranscriptState.failed) return _settle(s);
+        if (s == TranscriptState.failed) throw NetworkException();
+        _renew = false;
+      }
+      final link = _live!;
+      final url = link.live!;
+      final file = await _fetch.head(
+          url.replace(queryParameters: {...url.queryParameters, 'after': '$_after'}), maxTranscriptBytes);
+      final page = file.truncated ? null : MeetingLivePage.fromJson(jsonDecode(utf8.decode(file.bytes)));
+      if (page == null) throw BadResponseException();
+      if (stale()) return;
+      next = _took(link, page);
+    } catch (e) {
+      if (stale()) return;
+      final gone = e is SignedFetchException && (e.status == 403 || e.status == 410);
+      // An expired link, or lines that gave way to the final transcript: the server has the next one.
+      if (gone) _renew = true;
+      _failures++;
+      if (_failures == _stalledAfter) _set(TranscriptState.live);
+      next = gone && _failures == 1
+          ? Duration.zero
+          : Duration(seconds: math.min(_slowest.inSeconds, _every.inSeconds << math.min(_failures - 1, 5)));
+    }
+    _timer = Timer(next, () => unawaited(_tick(gen)));
+  }
+
+  Duration _took(MeetingTranscriptLink link, MeetingLivePage page) {
+    var news = _state != TranscriptState.live || _failures >= _stalledAfter || page.over != _over;
+    _failures = 0;
+    for (final s in page.segments) {
+      final seq = s['seq'];
+      // A line that comes twice stays where it was first.
+      if (seq is num && !_seen.add(seq.toInt())) continue;
+      _segments.add(s);
+      news = true;
+    }
+    final more = page.segments.length >= _fullPage && page.next > _after;
+    _after = math.max(_after, page.next);
+    _over = page.over;
+    if (news) {
+      _items = transcriptTimeline(link.startedAt, _segments);
+      // The first pages come at once: they show together.
+      if (!more || _state == TranscriptState.live) _set(TranscriptState.live);
+    }
+    if (more) return Duration.zero;
+    if (!page.over) return _every;
+    _renew = true;
+    return _overEvery;
+  }
+
+  /// The transcript no longer grows.
+  void _settle(TranscriptState s) {
+    _live = null;
+    _segments.clear();
+    _seen.clear();
+    _after = _failures = 0;
+    _over = _renew = false;
+    _set(s);
+  }
+
   void _set(TranscriptState s) {
     if (_disposed) return;
     _state = s;
@@ -158,6 +294,7 @@ class MeetingTranscript extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _timer?.cancel();
     super.dispose();
   }
 }

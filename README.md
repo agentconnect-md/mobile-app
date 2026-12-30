@@ -411,9 +411,13 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   (`GET /notes?kind=meeting`), once there are any. They are artifacts and open in the artifact viewer, which adds the
   meeting's **Transcript**: a Notes | Transcript switch, or both beside each other in a Mac column of 860 pt or more.
   The transcript names each speaker and the time of day, marks chat messages and stretches that were not
-  transcribed, and says when it is not final yet or was deleted; someone who may not read it gets the notes alone. Its
-  file comes from the meeting service through a signed link, fetched without the app's sign-in and never logged or
-  kept; an expired link is asked for again once. Meeting notes are read-only here: no Edit, Fork, Share, Rename,
+  transcribed, and says where the notetaker lost the call or that it was deleted; someone who may not read it gets the
+  notes alone. During the call the page says **Meeting in progress**, the transcript grows (read every 2 seconds; every
+  15 once the notetaker has left, until the final one takes its place; up to 30 apart while reads fail) and stays at the
+  newest line unless the reader went up. The notes are read again every 10 seconds until half an hour after the call and
+  change in place, keeping how far they were read. All of that only while the page is on screen with the app in front.
+  The transcript comes from the meeting service through signed links, fetched without the app's sign-in and never logged
+  or kept; an expired link is asked for again. Meeting notes are read-only here: no Edit, Fork, Share, Rename,
   Delete or Restore, whatever the CP's `permissions` say; More has **Open the conversation** where the account can
   view it. In Sessions, a conversation opened for a meeting is marked **Meeting**, also once
   the deployment's notetaker is turned off, as in the console. Code: `lib/core/meetings/`,
