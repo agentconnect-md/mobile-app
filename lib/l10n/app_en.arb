@@ -691,7 +691,7 @@
   "agentRuntimeMissing": "Not installed on this daemon",
   "agentChoicesFailed": "The choices for this agent's daemon couldn't be read, so only what is set now is shown.",
   "agentChoicesNone": "This agent's daemon hasn't reported what it can run, so only what is set now is shown.",
-  "agentErrRuntimeChanged": "Someone else gave this agent another runtime meanwhile, so your choices no longer fit. It shows what is set now: choose again.",
+  "agentErrRuntimeChanged": "How this agent runs was changed meanwhile, so your choices no longer fit. It shows what is set now: choose again.",
   "agentNeverAskTitle": "Let {agent} act without asking?",
   "@agentNeverAskTitle": {"placeholders": {"agent": {"type": "String"}}},
   "agentNeverAskBody": "In {mode}, it runs commands, edits files and uses its tools without asking anyone first.",

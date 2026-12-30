@@ -81,6 +81,29 @@ void main() {
       expect(selectableRuntimes(all, 'claude').map((p) => p.runtime), ['claude', 'codex-acp']);
     });
 
+    test('a choice merged with another change is made to fit again', () {
+      final onHaiku = Agent.fromJson(agentJson({'model': 'claude-haiku', 'permissionMode': 'default'}));
+      RunChoice mine(String? model, {String? effort, bool fast = false, String mode = 'default', String rt = 'claude-acp'}) =>
+          RunChoice(runtime: rt, model: model, effort: effort, fastMode: fast, permissionMode: mode);
+      // Haiku has no efforts and no Fast mode.
+      expect(mine('claude-haiku', effort: 'max', fast: true).settled(onHaiku, profiles), RunChoice.of(onHaiku));
+      expect(mine('claude-opus', effort: 'max', fast: true).settled(onHaiku, profiles).effort, 'max');
+      // Not offered any more, as after a move to another daemon.
+      expect(mine('gone').settled(onHaiku, profiles), RunChoice.of(onHaiku));
+      expect(mine('claude-haiku', mode: 'gone').settled(onHaiku, profiles), RunChoice.of(onHaiku));
+      expect(mine(null, rt: 'codex-acp', mode: 'agent').settled(onHaiku, [claude]), RunChoice.of(onHaiku));
+      expect(mine(null, rt: 'codex-acp', mode: 'agent').settled(onHaiku, profiles).runtime, 'codex-acp');
+      // Read-only model: a permission mode of the saved runtime is all that is left.
+      expect(mine('claude-opus', effort: 'max', mode: 'auto').settled(onHaiku, profiles, locked: true).changesTo(onHaiku),
+          {'permissionMode': 'auto'});
+      expect(mine(null, rt: 'codex-acp', mode: 'agent').settled(onHaiku, profiles, locked: true), RunChoice.of(onHaiku));
+      // Lists not known: nothing is dropped. Nothing chosen: nothing changes, whatever is saved.
+      expect(mine('gone', effort: 'max').settled(onHaiku, null), mine('gone', effort: 'max'));
+      final odd = Agent.fromJson(agentJson({'model': 'claude-haiku', 'reasoningEffort': 'max'}));
+      expect(RunChoice.of(odd).settled(odd, profiles), RunChoice.of(odd));
+      expect(RunChoice.of(odd).withPermission('auto').settled(odd, profiles).effort, 'max');
+    });
+
     test('only what differs is saved; a new runtime always sends its mode', () {
       final a = Agent.fromJson(agentJson({'reasoningEffort': 'low', 'permissionMode': 'auto', 'fastMode': null}));
       expect(RunChoice.of(a).changesTo(a), isEmpty);
@@ -292,6 +315,38 @@ void main() {
     await tapSave(tester);
     expect(api.agentRow['model'], 'claude-opus');
     expect(find.byType(AgentRunSheet), findsNothing);
+  });
+
+  testWidgets('a conflict that leaves an effort the new model lacks: it is dropped, not saved', (tester) async {
+    final api = await open(tester,
+        FakeAgentApi(agent: agentJson({'model': 'claude-opus', 'reasoningEffort': 'high', 'permissionMode': 'default'})));
+    await pick(tester, l.effort, 'Max');
+    api.beforeWrite = () => api.change({'model': 'claude-haiku', 'reasoningEffort': null});
+    await tapSave(tester);
+    expect(shown(tester, l.fieldModel), 'claude-haiku');
+    expect(row(l.effort), findsNothing);
+    expect(find.text(l.agentErrRuntimeChanged), findsOneWidget);
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    expect(api.agentRow['reasoningEffort'], isNull);
+  });
+
+  testWidgets('a model draft is dropped when a Decision picks the model meanwhile', (tester) async {
+    final api = await open(tester);
+    await pick(tester, l.fieldModel, 'claude-opus');
+    await tester.tap(mode('Auto'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    api.change({
+      'modelSelection': {'decisionId': 'd', 'rules': <Object>[]}
+    });
+    resume(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l.fieldModel));
+    await tester.pumpAndSettle();
+    expect(shown(tester, l.fieldModel), l.agentByDecision);
+    await tapSave(tester);
+    expect((api.patches.single! as Map).keys, unorderedEquals(['permissionMode', 'expectedLastModifiedAt']));
   });
 
   testWidgets('closed while it saves: the page under the sheet stays', (tester) async {

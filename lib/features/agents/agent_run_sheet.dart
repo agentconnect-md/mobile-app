@@ -96,16 +96,28 @@ class _AgentRunSheetState extends State<AgentRunSheet> {
     final machines = widget.editor.data?.machines;
     final source = machines == null ? null : capabilitySource(_base, machines);
     final id = source?.id ?? _base.daemonId;
+    _cloud = source?.cloud ?? false;
     try {
       final all = id == null ? const <RuntimeProfile>[] : await widget.editor.client.runtimeProfiles(widget.editor.orgId, id);
       if (!mounted) return;
       setState(() {
-        _cloud = source?.cloud ?? false;
         _profiles = [for (final p in all) _cloud ? p : p.under(_base.execution)];
         _failed = false;
       });
     } catch (_) {
       if (mounted) setState(() => _failed = true);
+    }
+    if (mounted) _settle();
+  }
+
+  /// Drops what the agent, as read again, can no longer be given.
+  void _settle() {
+    final fits = _choice.settled(_base, _failed ? null : _profiles, locked: _modelLocked);
+    if (fits == _choice) return;
+    _choose(fits);
+    if (widget.draft.choice == null) {
+      _startedOver = true;
+      setState(() => _error = AppLocalizations.of(context).agentErrRuntimeChanged);
     }
   }
 
@@ -195,8 +207,8 @@ class _AgentRunSheetState extends State<AgentRunSheet> {
     } catch (e) {
       var text = agentEditError(l, e);
       if (isAgentConflict(e) && await _readAgain() && mounted) {
-        if (_startedOver) text = l.agentErrRuntimeChanged;
         await _readProfiles();
+        if (_startedOver) text = l.agentErrRuntimeChanged;
       }
       if (mounted) setState(() => _error = text);
     } finally {

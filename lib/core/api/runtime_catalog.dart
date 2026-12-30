@@ -219,6 +219,42 @@ class RunChoice {
   RunChoice withPermission(String v) =>
       RunChoice(runtime: runtime, model: model, effort: effort, fastMode: fastMode, permissionMode: v);
 
+  /// This choice as far as it still fits [a] after the agent or its daemon changed under it: what can't be chosen any
+  /// more goes back to what is saved, and the effort follows the model it ended up with. [profiles] is what the daemon
+  /// reports (null: not known); [locked]: only the permission mode can be chosen.
+  RunChoice settled(Agent a, List<RuntimeProfile>? profiles, {bool locked = false}) {
+    final saved = RunChoice.of(a);
+    if (this == saved) return this;
+    final p = profiles?.where((x) => x.runtime == runtime).firstOrNull;
+    final sameRuntime = runtime == saved.runtime;
+    if (!sameRuntime && (locked || (p == null && (profiles?.isNotEmpty ?? false)))) return saved;
+    final modes = {for (final m in p?.permissionModes ?? const <RuntimeOption>[]) m.value};
+    final modeFits = permissionMode == saved.permissionMode || modes.isEmpty || modes.contains(permissionMode);
+    final mode = modeFits
+        ? permissionMode
+        : sameRuntime
+            ? saved.permissionMode
+            : p!.switchPermissionMode;
+    if (locked) {
+      return RunChoice(
+          runtime: saved.runtime,
+          model: saved.model,
+          effort: saved.effort,
+          fastMode: saved.fastMode,
+          permissionMode: mode);
+    }
+    final gone = model != null && p != null && p.models.isNotEmpty && !p.models.contains(model);
+    final toModel = gone ? (sameRuntime ? saved.model : null) : model;
+    final untouched = sameRuntime && toModel == saved.model && effort == saved.effort && fastMode == saved.fastMode;
+    final cap = p?.capability(toModel ?? p.preferredModel);
+    return RunChoice(
+        runtime: runtime,
+        model: toModel,
+        effort: untouched || cap == null ? effort : effortFor(cap, effort),
+        fastMode: fastMode && (cap == null || cap.fastMode == true || saved.fastMode),
+        permissionMode: mode);
+  }
+
   /// What to save on [a]: only what differs. A new runtime always sends its mode; without one the server picks it.
   Map<String, Object?> changesTo(Agent a) => {
         if (runtime != a.runtime) 'runtime': runtime,
