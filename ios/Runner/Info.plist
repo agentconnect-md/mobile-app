@@ -33,7 +33,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>AgentConnect does not record audio. Watching a computer's live video uses a video component that can, so iOS asks for this description.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Choose photos to send to an agent.</string>
+	<string>Choose photos and videos to send to an agent or upload as artifacts.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Confirm to always allow an action for an agent.</string>
 	<key>ACEnvName</key>

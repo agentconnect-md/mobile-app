@@ -135,7 +135,11 @@ class _ArtifactEditAgentSheetState extends State<ArtifactEditAgentSheet> {
               maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
           Text(
-            widget.reason == ArtifactPickReason.agentDeleted ? l.editPickAgentDeleted : l.editPickAgentUnavailable,
+            switch (widget.reason) {
+              ArtifactPickReason.noAgent => l.editPickNoAgent,
+              ArtifactPickReason.agentDeleted => l.editPickAgentDeleted,
+              ArtifactPickReason.agentUnavailable => l.editPickAgentUnavailable,
+            },
             style: TextStyle(fontSize: 14, color: p.secondary, height: 1.4),
           ),
           const SizedBox(height: 16),

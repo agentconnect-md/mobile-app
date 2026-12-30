@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/api_client.dart';
 import '../api/artifacts.dart';
+import '../api/models.dart' show FileTransferConfig;
 
 /// Whether each deployment offers artifacts (`runtime-config`'s `artifacts.enabled`), asked once per server. Every
 /// artifact entry point is gated on it; a server too old to say has none.
@@ -28,6 +29,7 @@ class ArtifactsAvailability {
         _known[base] = config.artifactsEnabled;
         _hosts[base] = config.artifactsMobileHost;
         _contentDomains[base] = config.artifactsContentDomain;
+        _transfers[base] = config.fileTransfer;
         _failures.remove(base);
         return config.artifactsEnabled;
       } catch (e) {
@@ -41,6 +43,20 @@ class ArtifactsAvailability {
   }
 
   static final Set<String> _places = {};
+  static final Map<String, FileTransferConfig?> _transfers = {};
+  static final Map<String, bool> _uploads = {};
+
+  /// The deployment's limits on one signed PUT, as the same read reported them.
+  static FileTransferConfig? transfer(String apiBase) => _transfers[apiBase];
+
+  /// Whether the server takes uploads, asked once per server; false while that isn't known.
+  static Future<bool> takesUploads(ApiClient client, String org) async {
+    final have = _uploads[client.apiBase];
+    if (have != null) return have;
+    final v = await client.takesArtifactUploads(org);
+    if (v != null) _uploads[client.apiBase] = v;
+    return v ?? false;
+  }
 
   /// Whether [apiBase] is known to list what was shared with a person (`place=shared`). An older server ignores the
   /// parameter and would answer with everything, so it counts only once a list row says which folder it is in.
@@ -73,6 +89,8 @@ class ArtifactsAvailability {
     _hosts[apiBase] = mobileHost;
     _contentDomains[apiBase] = contentDomain;
     _places.remove(apiBase);
+    _transfers.remove(apiBase);
+    _uploads.remove(apiBase);
     _failures.remove(apiBase);
     if (enabled == null) {
       _known.remove(apiBase);

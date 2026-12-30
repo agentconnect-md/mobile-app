@@ -530,7 +530,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     final info = a == null
         ? null
         : [
-            ?rev?.agentName,
+            if (rev != null && rev.uploaded) l.artifactUploadedBy(rev.agentName!) else ?rev?.agentName,
             if (a.sharing case final sharing?)
               artifactAccessLabel(l, sharing.generalAccess.tier, sharing.conversation, AppScope.read(context).current?.orgName)
             else

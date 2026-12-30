@@ -55,6 +55,11 @@ class _NoTokens implements TokenProvider {
   bool get canWrite => false;
 }
 
+/// An upload the person stopped.
+class UploadCancelled implements Exception {
+  const UploadCancelled();
+}
+
 /// The server answered, but not with JSON (typically a web page).
 class BadResponseException implements Exception {}
 
@@ -882,6 +887,48 @@ class ApiClient {
     return f;
   }
 
+  /// Starts uploading a file as a new artifact at the caller's top level (`createArtifactUpload`); repeating
+  /// [idempotencyKey] signs the same upload again. [sha256] is hex.
+  Future<ArtifactUploadGrant> createArtifactUpload(String org,
+      {required String fileName,
+      required String mediaType,
+      required int bytes,
+      required String sha256,
+      required String idempotencyKey}) async {
+    final g = ArtifactUploadGrant.fromJson(await request('POST', '/orgs/$org/artifacts/uploads', body: {
+      'fileName': fileName,
+      'mediaType': mediaType,
+      'bytes': bytes,
+      'sha256': sha256,
+      'folderId': null,
+      'idempotencyKey': idempotencyKey,
+    }));
+    if (g == null) throw BadResponseException();
+    return g;
+  }
+
+  /// Makes an uploaded file an artifact (`completeArtifactUpload`), with whether anyone with the link can open it;
+  /// repeating it answers the same.
+  Future<(Artifact, bool public)> completeArtifactUpload(String org, String artifactId) async {
+    final j = await request('POST', '/orgs/$org/artifacts/uploads/${Uri.encodeComponent(artifactId)}/complete',
+        body: const <String, Object>{});
+    final a = Artifact.fromJson(j);
+    if (a == null) throw BadResponseException();
+    return (a, artifactOpenToAnyone(asMap(asMap(j)['sharing'])['generalAccess']));
+  }
+
+  /// Whether this server takes uploads: a body that names no file is refused as invalid (400) before anything is
+  /// recorded, where a server without the route answers 404. Null when neither is known.
+  Future<bool?> takesArtifactUploads(String org) async {
+    try {
+      await request('POST', '/orgs/$org/artifacts/uploads', body: const <String, Object>{});
+    } on ApiException catch (e) {
+      if (e.status == 400) return true;
+      if (e.status == 404 || e.status == 405) return false;
+    } catch (_) {}
+    return null;
+  }
+
   /// Deletes an artifact, every revision and every link, for good. 403 `ARTIFACT_DELETE_FORBIDDEN`.
   Future<void> deleteArtifact(String org, String artifactId) =>
       request('DELETE', '/orgs/$org/artifacts/${Uri.encodeComponent(artifactId)}');
@@ -1014,16 +1061,61 @@ class ApiClient {
 
   /// PUTs [bytes] to a presigned upload URL with exactly the signed headers.
   /// The URL carries its own signature: no credentials are sent.
-  Future<void> putUpload(UploadGrant g, Uint8List bytes) async {
+  Future<void> putUpload(UploadGrant g, Uint8List bytes) =>
+      _putSigned(g.url, g.headers, bytes.length, (req) async => req.add(bytes));
+
+  /// [putUpload] for a file of [length] bytes, read as it is sent so it never sits in memory; [onProgress] gets the
+  /// bytes handed on so far. A [cancel] that completes stops it with [UploadCancelled]; a minute without progress
+  /// counts as a lost connection.
+  Future<void> putFile(String url, Map<String, String> headers, File file, int length,
+      {Future<void>? cancel, void Function(int sent)? onProgress}) async {
+    final stop = Completer<Never>();
+    void halt(Object e) {
+      if (!stop.isCompleted) stop.completeError(e);
+    }
+
+    Timer? stall;
+    void alive() {
+      stall?.cancel();
+      stall = Timer(const Duration(seconds: 60), () => halt(NetworkException()));
+    }
+
+    stop.future.ignore();
+    unawaited(cancel?.then((_) => halt(const UploadCancelled())));
+    try {
+      await _putSigned(url, headers, length, (req) async {
+        var sent = 0;
+        alive();
+        await req.addStream(file.openRead().map((chunk) {
+          alive();
+          // What is asked for the next piece has left the ones before it.
+          onProgress?.call(sent);
+          sent += chunk.length;
+          return chunk;
+        }));
+        await req.flush();
+        stall?.cancel();
+        onProgress?.call(sent);
+      }, stop: stop.future);
+    } finally {
+      stall?.cancel();
+    }
+  }
+
+  /// [stop] fails to end the request early with its error.
+  Future<void> _putSigned(
+      String url, Map<String, String> headers, int length, Future<void> Function(HttpClientRequest req) write,
+      {Future<Never>? stop}) async {
+    Future<T> unlessStopped<T>(Future<T> f) => stop == null ? f : Future.any([f, stop]);
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     try {
-      final req = await c.putUrl(Uri.parse(g.url));
-      g.headers.forEach((k, v) {
+      final req = await unlessStopped(c.putUrl(Uri.parse(url)));
+      headers.forEach((k, v) {
         if (k.toLowerCase() != 'content-length') req.headers.set(k, v, preserveHeaderCase: true);
       });
-      req.contentLength = bytes.length;
-      req.add(bytes);
-      final res = await req.close().timeout(const Duration(minutes: 5));
+      req.contentLength = length;
+      await unlessStopped(write(req));
+      final res = await unlessStopped(req.close().timeout(const Duration(minutes: 5)));
       await res.drain<void>();
       if (res.statusCode < 200 || res.statusCode >= 300) throw ApiException(res.statusCode, 'UPLOAD_FAILED');
     } on SocketException {

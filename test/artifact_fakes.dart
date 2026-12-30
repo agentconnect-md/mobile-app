@@ -41,6 +41,8 @@ class FakeArtifactApi extends ApiClient {
   Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
     paths.add(path);
     if (path == '/runtime-config') return {'artifacts': {'enabled': true, 'contentDomain': 'c.example.test'}};
+    // A server without the upload routes.
+    if (path == '/orgs/org/artifacts/uploads') throw ApiException(404);
     if (path == '/orgs/org/artifacts/$id') {
       if (status != 200) throw ApiException(status, code);
       final a = artifactJson(latest: latest, kept: kept);

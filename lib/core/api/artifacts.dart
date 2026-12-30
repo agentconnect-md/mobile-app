@@ -240,6 +240,9 @@ class ArtifactRevisionSummary {
   final String? sessionId;
   final DateTime? createdAt;
 
+  /// A file a person uploaded, whose name [agentName] then is (artifacts.md §5.3).
+  bool get uploaded => agentId == null && agentName != null;
+
   ArtifactKind get kind => artifactKind(entryMediaType, entry);
   ArtifactRender get render => artifactRender(entryMediaType, entry);
 
@@ -626,6 +629,35 @@ class ArtifactFileUrl {
     final url = Uri.tryParse(asStr(m['url']) ?? '');
     if (f == null || url == null || !url.hasScheme) return null;
     return ArtifactFileUrl(file: f, url: url, expiresAt: asDate(m['expiresAt']));
+  }
+}
+
+/// Whether a `generalAccess` lets anyone with the link in.
+bool artifactOpenToAnyone(Object? generalAccess) => generalAccess is Map && generalAccess['tier'] == 'link';
+
+/// `createArtifactUpload`'s answer: the one PUT to make, or none once the key has already finished.
+class ArtifactUploadGrant {
+  const ArtifactUploadGrant({required this.artifactId, required this.public, this.url, this.headers = const {}});
+  final String artifactId;
+  final bool public;
+
+  /// Presigned: holds a signature, never log it.
+  final String? url;
+  final Map<String, String> headers;
+
+  static ArtifactUploadGrant? fromJson(dynamic j) {
+    if (j is! Map || j['artifactId'] is! String) return null;
+    final id = j['artifactId'] as String;
+    final public = artifactOpenToAnyone(j['generalAccess']);
+    if (j['state'] == 'ready') return ArtifactUploadGrant(artifactId: id, public: public);
+    final u = j['upload'];
+    if (u is! Map || u['url'] is! String) return null;
+    final h = u['headers'];
+    return ArtifactUploadGrant(artifactId: id, public: public, url: u['url'] as String, headers: {
+      if (h is Map)
+        for (final e in h.entries)
+          if (e.key is String && e.value is String) e.key as String: e.value as String,
+    });
   }
 }
 
