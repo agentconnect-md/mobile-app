@@ -12,6 +12,7 @@ import '../../ui/icons.dart';
 import '../artifacts/artifact_open.dart';
 import '../../ui/markdown_syntax.dart';
 import '../../ui/theme.dart';
+import 'copy_selection.dart';
 
 /// Longer messages skip the Markdown parser and show as plain text (the web
 /// console's cap: parsing is superlinear on very large strings).
@@ -152,16 +153,51 @@ class _MessageMarkdownState extends State<MessageMarkdown> implements MarkdownBu
   Widget build(BuildContext context) {
     final blocks = _blocks;
     if (blocks == null) return SelectableText(widget.text, style: _body(context));
+    // Copied text keeps its shape: a blank line between blocks, a line for each list item and table row.
+    Widget block(Widget w) => CopyLines(child: w);
     return SelectionArea(
       child: blocks.length == 1
-          ? blocks.single
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: blocks,
+          ? _block(blocks.single, block)
+          : CopyLines(
+              lineBreak: '\n\n',
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [for (final b in blocks) _block(b, block)],
+              ),
             ),
     );
   }
+}
+
+/// A top-level block. A table wider than the bubble scrolls sideways.
+Widget _block(Widget w, Widget Function(Widget) copied) => switch (w) {
+      SizedBox() => w,
+      Table() => _WideTable(child: copied(w)),
+      _ => copied(w),
+    };
+
+class _WideTable extends StatefulWidget {
+  const _WideTable({required this.child});
+  final Widget child;
+  @override
+  State<_WideTable> createState() => _WideTableState();
+}
+
+class _WideTableState extends State<_WideTable> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scrollbar(
+        controller: _scroll,
+        child: SingleChildScrollView(controller: _scroll, scrollDirection: Axis.horizontal, child: widget.child),
+      );
 }
 
 /// Prepares the parsed message for the builder: a link that is not http, https
@@ -244,20 +280,20 @@ MarkdownStyleSheet _style(BuildContext context) {
   );
 }
 
-/// Table columns as wide as their content, up to [_max]: longer cells wrap, and
-/// a table wider than the bubble scrolls sideways (the builder puts a table
-/// with intrinsic column widths in a horizontal scroll view).
-class _HugColumnWidth extends IntrinsicColumnWidth {
+/// Table columns as wide as their content, up to [_max]: longer cells wrap. Not an [IntrinsicColumnWidth], which the
+/// builder would put in a scroll view of its own, where the copied text loses its cells and rows (see [_WideTable]).
+class _HugColumnWidth extends TableColumnWidth {
   const _HugColumnWidth();
   static const _max = 260.0;
+  static const _own = IntrinsicColumnWidth();
 
   @override
   double minIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) =>
-      math.min(super.minIntrinsicWidth(cells, containerWidth), _max);
+      math.min(_own.minIntrinsicWidth(cells, containerWidth), _max);
 
   @override
   double maxIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) =>
-      math.min(super.maxIntrinsicWidth(cells, containerWidth), _max);
+      math.min(_own.maxIntrinsicWidth(cells, containerWidth), _max);
 }
 
 final _boldStars = RegExp(r'\*\*([^\n]+?)\*\*');

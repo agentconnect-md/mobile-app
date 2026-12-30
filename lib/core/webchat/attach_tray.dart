@@ -132,6 +132,26 @@ class AttachTray extends ChangeNotifier {
     _notify();
   }
 
+  /// Takes over the attachments of [other], a closed box's tray, and disposes it. What was still on its way starts
+  /// again here.
+  void adopt(AttachTray other) {
+    final taken = [...other.items];
+    other.items.clear();
+    other.dispose();
+    for (final p in taken) {
+      if (room <= 0) break;
+      // A file can't go inline, nor an inline image as an upload.
+      if (p.state == PendingState.ready && (p.inline == null) != uploads) continue;
+      items.add(p);
+      if (p.id >= _ids) _ids = p.id + 1;
+      if (p.state == PendingState.preparing || p.state == PendingState.uploading) {
+        p.state = PendingState.preparing;
+        _start(p);
+      }
+    }
+    _notify();
+  }
+
   void _start(PendingAttachment p) {
     if (uploads) {
       _queue = _queue.then((_) => _upload(p)).catchError((_) {});

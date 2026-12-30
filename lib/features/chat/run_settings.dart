@@ -4,7 +4,6 @@ import '../../core/api/models.dart';
 import '../../core/api/runtime_models.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/webchat/chat_controller.dart';
-import '../../core/webchat/frames.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
@@ -114,10 +113,45 @@ class RunChips extends StatelessWidget {
   return (ids.isEmpty ? ids : [current, ...ids], current);
 }
 
+/// What a conversation may be set to and is set to: what its session reports, else what its runtime offers on the
+/// agent's daemon (a list the session reports counts even when empty). Null lists: not known.
+class RunOptions {
+  RunOptions._(this.models, this.model, this.efforts, this.effort, this.permissions, this.permission, this.fastMode,
+      this.fast);
+
+  factory RunOptions.of(ChatController? chat, RunDefaults defaults, RuntimeOffer offer) {
+    final run = chat?.run;
+    final current = defaults.modelOf(chat);
+    final (models, model) = modelChoices(run?.models, offer.models, current);
+    final known = offer.model(current);
+    return RunOptions._(
+      models,
+      model,
+      run?.efforts ?? known?.efforts,
+      run?.effort ?? defaults.effort ?? known?.defaultEffort,
+      run?.permissionModes ?? (offer.permissionModes.isEmpty ? null : offer.permissionModes),
+      run?.permissionMode ?? defaults.permissionMode ?? offer.defaultPermissionMode,
+      run?.fastModeAvailable ?? known?.fastMode ?? false,
+      run?.fastMode == true,
+    );
+  }
+
+  final List<String>? models;
+  final String? model;
+  final List<String>? efforts;
+  final String? effort;
+  final List<String>? permissions;
+  final String? permission;
+
+  /// Fast mode can be switched here, and is on.
+  final bool fastMode;
+  final bool fast;
+}
+
 /// Model / Effort / Permission for the session's next turn, from what the
-/// session reports (no invented options). Changes go over the live chat.
+/// session reports or its runtime offers (no invented options). Changes go over the live chat.
 Future<void> showRunSettings(BuildContext context,
-    {required ChatController chat, required RunDefaults defaults, List<RuntimeModel> offered = const []}) {
+    {required ChatController chat, required RunDefaults defaults, RuntimeOffer offer = RuntimeOffer.none}) {
   final app = AppScope.read(context);
   return showAppSheet<void>(
     context: context,
@@ -126,31 +160,27 @@ Future<void> showRunSettings(BuildContext context,
     showDragHandle: true,
     builder: (_) => AppScope(
       state: app,
-      child: _RunSheet(chat: chat, defaults: defaults, offered: offered),
+      child: _RunSheet(chat: chat, defaults: defaults, offer: offer),
     ),
   );
 }
 
 class _RunSheet extends StatelessWidget {
-  const _RunSheet({required this.chat, required this.defaults, required this.offered});
+  const _RunSheet({required this.chat, required this.defaults, required this.offer});
   final ChatController chat;
   final RunDefaults defaults;
-  final List<RuntimeModel> offered;
+  final RuntimeOffer offer;
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final p = context.pal;
+    final offered = offer.models;
     return ListenableBuilder(
       listenable: chat,
       builder: (context, _) {
-        final RunStatus? run = chat.run;
-        final current = defaults.modelOf(chat);
-        final effort = run?.effort ?? defaults.effort;
-        final perm = run?.permissionMode ?? defaults.permissionMode;
-        final (models, model) = modelChoices(run?.models, offered, current);
-        final efforts = run?.efforts;
-        final perms = run?.permissionModes;
+        final RunOptions(:models, :model, :efforts, :effort, permissions: perms, permission: perm) =
+            RunOptions.of(chat, defaults, offer);
         Widget radioRow(String title, String? sub, bool selected, VoidCallback onTap, {bool monoTitle = false, Color? color}) =>
             InkWell(
               onTap: onTap,

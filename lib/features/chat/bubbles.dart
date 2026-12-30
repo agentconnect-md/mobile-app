@@ -411,7 +411,8 @@ class EntryView extends StatelessWidget {
       this.redactTool,
       this.highlight = false,
       this.agentOf,
-      this.showAuthor = true});
+      this.showAuthor = true,
+      this.copyText});
   final Entry entry;
   final Agent? agent;
   final bool Function(ToolEntry)? redactTool;
@@ -422,6 +423,9 @@ class EntryView extends StatelessWidget {
 
   /// Draw the author's avatar and name: false for a message that follows another of the same agent.
   final bool showAuthor;
+
+  /// What the copy button under this message takes: all its author said in the turn it ends. Null: no button.
+  final String? copyText;
   final String? sessionId;
 
   /// The thread these messages are in: their share links name its root.
@@ -506,7 +510,8 @@ class EntryView extends StatelessWidget {
               conversationId: chat?.conversationId,
               sessionId: sessionId,
               platform: platform,
-              showAuthor: showAuthor)),
+              showAuthor: showAuthor,
+              copyText: copyText)),
       ThreadFooterEntry() => ThreadFooter(summary: e.summary, agent: agent, onOpen: e.onOpen, repliesOnly: e.repliesOnly),
       HandedEntry() => ThreadLink(icon: AppIcons.subdirectoryArrowRight, text: l.repliedToThread(e.title ?? l.untitled), onOpen: e.onOpen),
       InThreadEntry() => ThreadLink(icon: AppIcons.forumOutlined, text: l.inThread(e.excerpt ?? '…'), onOpen: e.onOpen),
@@ -639,8 +644,10 @@ class _AgentMessage extends StatelessWidget {
       this.conversationId,
       this.sessionId,
       this.platform,
-      this.showAuthor = true});
+      this.showAuthor = true,
+      this.copyText});
   final String text;
+  final String? copyText;
   final TaskResult? result;
   final Agent? agent;
 
@@ -739,11 +746,65 @@ class _AgentMessage extends StatelessWidget {
                 ),
               attachmentCards,
             ],
+            if (copyText case final all?) _CopyTurnButton(text: all),
           ]),
         ),
       ]),
     );
   }
+}
+
+/// Copies a finished answer, under its last message as in the web console on a phone.
+class _CopyTurnButton extends StatelessWidget {
+  const _CopyTurnButton({required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final size = isMacOS ? 26.0 : 44.0;
+    return IconButton(
+      tooltip: l.copyReply,
+      onPressed: () => _copy(context, text),
+      icon: Icon(AppIcons.copyRounded, size: isMacOS ? 14 : 16, color: context.pal.tertiary),
+      // The glyph lines up with the bubble's edge; the rest of the target is beside it.
+      alignment: Alignment.centerLeft,
+      padding: const EdgeInsets.only(left: 4),
+      constraints: BoxConstraints.tightFor(width: size, height: size),
+      style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: Size.square(size)),
+    );
+  }
+}
+
+Future<void> _copy(BuildContext context, String text) async {
+  await Clipboard.setData(ClipboardData(text: text));
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(AppLocalizations.of(context).copied)));
+}
+
+/// What the copy button under a message takes: the text of the answer it ends, all its author said since the person
+/// (or another agent) last spoke. Task results answer for themselves. While the newest answer is still being written
+/// ([streaming]) it has none.
+Map<AgentEntry, String> answerCopies(Iterable<Entry> entries, {bool streaming = false}) {
+  final out = Map<AgentEntry, String>.identity();
+  AgentEntry? last;
+  var said = <String>[];
+  void end() {
+    if (last case final e? when said.isNotEmpty) out[e] = said.join('\n\n');
+    last = null;
+    said = [];
+  }
+
+  for (final e in entries) {
+    if (e is UserEntry) end();
+    if (e is! AgentEntry || e.result != null) continue;
+    if (last != null && last!.agentId != e.agentId) end();
+    last = e;
+    final text = messageCopyText(e.text);
+    if (text.trim().isNotEmpty) said.add(text);
+  }
+  if (!streaming) end();
+  return out;
 }
 
 /// "> Ran 2 commands": collapsed by default; each command shows its output
@@ -989,10 +1050,7 @@ Future<void> showMessageMenu(BuildContext context,
     case 'reply':
       onReplyInThread?.call();
     case 'copy':
-      await Clipboard.setData(ClipboardData(text: text));
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l.copied)));
-      }
+      if (context.mounted) await _copy(context, text);
     case 'share':
       if (sessionId == null) return;
       final link = sessionLink(app, await currentOrgSlug(app), sessionId, seq: seq, thread: thread);

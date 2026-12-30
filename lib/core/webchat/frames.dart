@@ -240,6 +240,13 @@ class DoneFrame extends ChatFrame {
 }
 
 /// The daemon refused an op for this browser alone (`refused`), with why.
+/// The answer to `new_session`: what it did (`rotated`, `cleared`, `empty`), or why it did not.
+class NewSessionFrame extends ChatFrame {
+  const NewSessionFrame({required this.accepted, required this.reason});
+  final bool accepted;
+  final String reason;
+}
+
 class RefusedFrame extends ChatFrame {
   const RefusedFrame(this.op, this.reason);
   final String? op;
@@ -611,6 +618,9 @@ ChatFrame? decodeFrame(String raw) {
       return PromptSuggestionFrame(t == null || t.trim().isEmpty ? null : t, thread: asStr(sg['thread']));
     case 'error':
       return ErrorFrame(asStr(m['message']) ?? '');
+    case 'new_session':
+      final a = asMap(m['ack']);
+      return NewSessionFrame(accepted: a['accepted'] == true, reason: asStr(a['reason']) ?? '');
     case 'refused':
       final rf = asMap(m['refused']);
       return RefusedFrame(asStr(rf['op']), asStr(rf['reason']) ?? '');
