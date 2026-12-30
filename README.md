@@ -206,13 +206,15 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   turns out to be over, or its reply is read. With several agents each lane resumes on its own (`resume` names its `agentId`, with that lane's
   generation and last index), a `resync` resumes only the agents it names, and a lane that can't be picked up ends
   alone, its note naming the agent. A message no agent answered yet is sent again as a whole (it names every agent).
-- **Opening a conversation mid-reply**: a webchat conversation that the list shows as working connects on open and
+- **Opening a conversation mid-reply**: a webchat conversation that the list shows as working, or whose last saved
+  row is a message or a step with no answer after it, connects on open and
   asks each agent's daemon for a reply still being written (`attach`); one that answers with a turn is resumed from
   its start, so the reply streams in. Every sign that the conversation moved asks again while nothing runs here (at
   most once a second), so an old list row, or a reply started on another device, is caught up with too. What the
   replay repeats of the saved rows is left out, known by `toolCallId` and `postId` and never by its words
   (`withoutSaved` in `live_turn.dart`): each step shows once and the newest message stays last. An idle agent, an
-  older daemon or a relay without `attach` changes nothing.
+  older daemon or a relay without `attach` changes nothing. When this look itself can't connect, nothing is
+  said: "Connection lost" is for a connection that was there, or that something waits for.
 - **Fill card** (live chat and task threads): an agent with computer use asks the person to fill a website form.
   Shows the computer, the website origin and title (and a frame's origin), the agent's reason as plain text, and
   one control per field; every secret is masked (with a show toggle). Fill sends `fill_submit` with only what was

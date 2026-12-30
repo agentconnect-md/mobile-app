@@ -28,7 +28,7 @@ The REST/SSE/webchat results below were first measured with a personal API key (
 1. **Org selection.** Superseded by OAuth: the org is chosen on the consent page. See "Which organization a sign-in is bound to" below.
 2. **Approval decision body and option ids** are unverified until a real pending request appears. Need the test team to trigger one (an agent in a non-auto permission mode running a tool).
 3. **"Only mine" filter**: use `triggeredBy` filter on `/sessions` if it accepts the user id; verify next.
-4. **SSE events** (`session`, `session-activity`, `session-state`) not yet observed.
+4. **SSE events** (`session`, `session-activity`, `session-state`): each wraps its payload in a key of its own, `{daemonId, event | activity | state: {sessionId, agentId, …}}` (`http/routes/stream.ts`).
 5. **No push channel** on the server, as the task expects. Background reminders are best-effort polling.
 
 ## Verified while building the app

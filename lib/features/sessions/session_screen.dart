@@ -668,8 +668,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   }
 
   /// The saved transcript stops before an answer: a question, a step. Then a reply may be on its way however old the
-  /// list row is, and an agent that is only starting up sends no sign of it.
-  bool get _unanswered => _items.isNotEmpty && _items.last.kind != ItemKind.agent;
+  /// list row is, and an agent that is only starting up sends no sign of it. A question of the agent's connects when it
+  /// is answered.
+  bool get _unanswered =>
+      _items.isNotEmpty && const {ItemKind.user, ItemKind.reasoning, ItemKind.tool}.contains(_items.last.kind);
 
   Set<String> get _agentIds => widget.conversation.sessions.map((s) => s.agentId).toSet();
 

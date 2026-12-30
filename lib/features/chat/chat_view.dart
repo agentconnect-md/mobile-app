@@ -1215,7 +1215,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
         ? null
         : c.conn == ChatConn.connecting && c.busy
             ? l.statusConnecting
-            : c.conn == ChatConn.lost
+            : c.missesConnection || (widget.connectOnOpen && c.conn == ChatConn.lost)
                 ? l.statusLost
                 : c.waitingApproval
                     ? l.statusWaitingApproval

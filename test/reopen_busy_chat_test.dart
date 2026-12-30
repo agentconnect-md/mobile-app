@@ -451,6 +451,16 @@ void main() {
       await tester.pump(const Duration(minutes: 1));
     });
 
+    testWidgets('no connection to look with is no lost connection', (tester) async {
+      ChatController.debugSocket = (_, _) => throw const FormatException('no network');
+      api.rows = [_user(1, 'Question')];
+      await _open(tester, api, status: 'idle');
+      await tester.pump(const Duration(seconds: 5)); // Tried again meanwhile.
+      expect(find.textContaining('Connection lost'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 1));
+    });
+
     testWidgets('an answered chat from an old list row asks nothing', (tester) async {
       api.rows = [_user(1, 'Question'), _saved(2, 'Answer', 'p1')];
       await _open(tester, api, status: 'idle');

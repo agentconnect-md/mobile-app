@@ -294,6 +294,11 @@ class ChatController extends ChangeNotifier {
 
   final List<LiveItem> items = [];
   ChatConn conn = ChatConn.connecting;
+
+  /// Worth telling that the connection is gone: there was one, or something here waits for one. Not when a saved chat
+  /// was only being looked at for a running reply.
+  bool get missesConnection => conn == ChatConn.lost && (_wasReady || !idle);
+  bool _wasReady = false;
   bool busy = false;
   bool offline = false;
   bool forbidden = false;
@@ -656,6 +661,7 @@ class ChatController extends ChangeNotifier {
         _ready = true;
         _attempt = 0;
         conn = ChatConn.ready;
+        _wasReady = true;
         for (final r in _pendingRun) {
           _write(r);
         }
@@ -1854,6 +1860,7 @@ class ChatController extends ChangeNotifier {
     _ready = true;
     _socket++;
     conn = ChatConn.ready;
+    _wasReady = true;
   }
 
   /// Tests: the connection closed.
