@@ -5,6 +5,7 @@ import 'package:agentconnect/core/auth/app_state.dart';
 import 'package:agentconnect/core/auth/oauth_session.dart';
 import 'package:agentconnect/features/approvals/approval_card.dart';
 import 'package:agentconnect/features/approvals/approval_parts.dart';
+import 'package:agentconnect/features/chat/bubbles.dart' show ToolEntry, runningSteps;
 import 'package:agentconnect/l10n/app_localizations.dart';
 import 'package:agentconnect/ui/theme.dart';
 import 'package:flutter/foundation.dart';
@@ -151,6 +152,51 @@ void main() {
   phones('a short command offers nothing more', (tester) async {
     await tester.pumpWidget(_host(const ApprovalCommand('ls -la')));
     expect(find.byType(TextButton), findsNothing);
+  });
+
+  group('a request the server cut at its limit', () {
+    String sent(String s) => s.length > approvalCommandLimit ? s.substring(0, approvalCommandLimit) : s;
+    final long = '${'cp /agent/files/some/long/path ' * 12}&& rm -rf /LAST';
+
+    test('said twice, the first is whole', () {
+      final command = '${'echo one two three ' * 9}&& echo: done';
+      expect(wholeApprovalCommand(sent('$command: $command')), (text: command, cut: false));
+      final shortened = '${command.substring(0, 150)}…';
+      expect(wholeApprovalCommand(sent('$shortened: $command')).cut, isTrue);
+    });
+
+    test('takes its end from the one running step that starts with it', () {
+      expect(wholeApprovalCommand(sent(long), ['ls', long, long]), (text: long, cut: false));
+      expect(wholeApprovalCommand(sent(long), [long.replaceFirst(' ', '\n')]).cut, isFalse);
+      // Two different steps, a step that is itself shortened, or none: the end stays unknown.
+      expect(wholeApprovalCommand(sent(long), [long, '$long more']), (text: sent(long), cut: true));
+      expect(wholeApprovalCommand(sent(long), ['${long.substring(0, 300)}…']).cut, isTrue);
+      expect(wholeApprovalCommand(sent(long), ['ls']).cut, isTrue);
+      expect(wholeApprovalCommand('ls', ['ls -la']), (text: 'ls', cut: false));
+    });
+
+    test('only steps that have not finished count', () {
+      expect(
+          runningSteps(const [
+            ToolEntry(title: 'a', status: 'completed'),
+            ToolEntry(title: 'b', status: 'failed'),
+            ToolEntry(title: 'c', status: 'pending'),
+            ToolEntry(title: 'd'),
+          ]),
+          ['c', 'd']);
+    });
+
+    phones('shows the running step\'s text, or says the end is missing', (tester) async {
+      await tester.pumpWidget(_host(RunningSteps(titles: [long], child: ApprovalCommand(sent(long)))));
+      expect(find.text(long), findsOneWidget);
+      expect(find.text('Show whole command'), findsOneWidget);
+      expect(find.textContaining('Only the start'), findsNothing);
+
+      await tester.pumpWidget(_host(RunningSteps(titles: const [], child: ApprovalCommand(sent(long)))));
+      expect(find.text('Show whole command'), findsNothing);
+      expect(find.text('Show more'), findsOneWidget);
+      expect(find.textContaining('Only the start'), findsOneWidget);
+    });
   });
 
   test('a command the runtime sends twice is said once', () {

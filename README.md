@@ -20,7 +20,9 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
 - **Approvals** (shield in the header, "All" on Home): Pending · N / Decided. Cards show agent, age, a "Join"
   tag for join requests, the server's secret-masked request in a code box, the conversation link and the
   server's options as given (reject, always, once), side by side only while every label fits on one line, otherwise
-  one under another: a label is never cut. A request longer than six lines opens in full with **Show whole command**. "Always allow" asks for Face ID / passcode first.
+  one under another: a label is never cut. A request longer than six lines opens in full with **Show whole command**.
+  The server sends the first 240 characters of a request: in the conversation the card takes the rest from the running
+  step, and where it can't, it says that the end is missing. "Always allow" asks for Face ID / passcode first.
   **Waiting for you** (Pending tab, while the screen is open): what the org's assistant-mode agents wait on a
   person for, read per agent (`GET /agents/{id}/assistant/drafts`, agents this account may edit; refreshed every
   45 s and on pull). A message draft shows where it would post, the exact text, who approves and when it lapses,
@@ -29,7 +31,13 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   `…/drafts/{draftId}/decision`; the card then says what the decision did (posted, runs as a task, taken, denied,
   failed with its reason, expired, already decided, not confirmed) until **Dismiss**.
 - **Agents**: list (status dot, model · daemon, new-chat button) → detail (description, Chat with,
-  Status / Model / Runtime / Daemon, Channels, Recent sessions). Configuration stays in the desktop console.
+  Status / Model / Runtime / Daemon, Channels, Recent sessions). Members who may edit the agent (the server's
+  `canEdit`, and a sign-in with write access) can change its display name and description there; everyone else sees
+  the page as before. If someone else changed the agent meanwhile, nothing is overwritten: the edits stay in the
+  sheet, the other person's text shows under the field, and Save tries again. **More settings in the console** at the
+  bottom opens the agent's Edit dialog in the web console for the rest (sharing, secrets, tool permissions,
+  integrations and so on): a Custom Tab on Android, Safari on iPhone, the default browser on the Mac. The page reads
+  the agent again when the app comes back to the front. Agents are created and deleted in the console.
 - **Sessions**: filter by agent, integration, channel, trigger and type. Type starts with Conversations.
   Choose any combination of Conversations, Tasks and Dreams. Clear all restores the default.
   A conversation held in the console or the app is named **Chat** (platform `webchat` on the wire), as in the console.

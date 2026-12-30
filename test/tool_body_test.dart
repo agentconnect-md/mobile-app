@@ -51,7 +51,9 @@ void main() {
     expect(toolBodyParts(_body({})), isEmpty);
     expect(toolBodyParts('{"cut off'), [(ToolPart.raw, '{"cut off')]);
     expect(toolBodyParts('{"odd":1}'), [(ToolPart.raw, '{"odd":1}')]);
-    expect(toolBodyParts(_body({'content': 'text', 'rawOutput': false})), [(ToolPart.output, 'false')]);
+    expect(toolBodyParts(_body({'content': 'done'})), [(ToolPart.content, 'done')]);
+    expect(toolBodyParts(_body({'content': 'text', 'rawOutput': false})),
+        [(ToolPart.output, 'false'), (ToolPart.content, 'text')]);
   });
 
   testWidgets('an opened step shows the input and what came back', (tester) async {

@@ -19,6 +19,7 @@ import '../../core/webchat/roster_edit.dart';
 import '../../core/coordinator.dart' show roomBlock;
 import '../../l10n/app_localizations.dart';
 import '../../ui/theme.dart';
+import '../approvals/approval_parts.dart' show RunningSteps;
 import '../home/home_screen.dart' show SendButton;
 import '../sessions/task_results.dart';
 import 'attachment_views.dart';
@@ -1084,57 +1085,60 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     }
     return Column(children: [
       Expanded(
-        child: TranscriptScroll(
-          key: _list,
-          messageCount: entries.where((e) => e is UserEntry || e is AgentEntry).length,
-          openAtLatest: widget.focusSeq == null,
-          openAt: _newKey,
-          onFollowing: widget.onAtLatest,
-          // While landing on a linked message, build every row so it can be found.
-          buildAll: focusing && !_highlight && _focusKey.currentContext == null,
-          earlier: [
-            ?widget.earlier,
-            ...rowsOf(older),
-          ],
-          rows: [
-            if (widget.headerSliver != null && live.isEmpty) widget.headerSliver!,
-            ...rowsOf(entries),
-            ...widget.trailing,
-            // MCP writes the agent asked for here, waiting for the conversation's owner.
-            // Asked over REST, so it shows before the chat connects (which waits for a first send).
-            if (mcpConversation != null && !readOnly && app.canWrite && app.current != null)
-              McpApprovalStrip(
-                key: ValueKey('mcp:$mcpConversation'),
-                client: app.client,
-                orgId: app.current!.orgId,
-                agentId: widget.agentId,
-                conversationId: mcpConversation,
-                // Where tasks write under this conversation's grant, each answers its own.
-                raisedHere: widget.thread != null ||
-                        widget.header.any(
-                            (e) => e is ThreadFooterEntry || e is HandedEntry || e is InThreadEntry || e is TaskEntry)
-                    ? mcpRaisedIn(widget.header)
-                    : null,
-                turnRunning: c?.busy ?? false,
-                onDecided: _notify,
-              ),
-            if (multi && c != null)
-              for (final lane in c.lanes.where((l) => !l.done)) _LaneStatus(lane: lane, agent: agentOf(lane.agentId))
-            else if (status != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(36, 6, 0, 0),
-                child: Row(children: [
-                  SizedBox(width: 12, height: 12, child: Spinner(strokeWidth: 1.5, color: p.tertiary)),
-                  const SizedBox(width: 8),
-                  Flexible(child: Text(status, style: TextStyle(color: p.secondary, fontSize: 13))),
-                ]),
-              ),
-            if (c?.offline == true)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(l.agentOffline(widget.agentName), style: TextStyle(color: p.paused, fontSize: 13)),
-              ),
-          ],
+        child: RunningSteps(
+          titles: runningSteps(entries),
+          child: TranscriptScroll(
+            key: _list,
+            messageCount: entries.where((e) => e is UserEntry || e is AgentEntry).length,
+            openAtLatest: widget.focusSeq == null,
+            openAt: _newKey,
+            onFollowing: widget.onAtLatest,
+            // While landing on a linked message, build every row so it can be found.
+            buildAll: focusing && !_highlight && _focusKey.currentContext == null,
+            earlier: [
+              ?widget.earlier,
+              ...rowsOf(older),
+            ],
+            rows: [
+              if (widget.headerSliver != null && live.isEmpty) widget.headerSliver!,
+              ...rowsOf(entries),
+              ...widget.trailing,
+              // MCP writes the agent asked for here, waiting for the conversation's owner.
+              // Asked over REST, so it shows before the chat connects (which waits for a first send).
+              if (mcpConversation != null && !readOnly && app.canWrite && app.current != null)
+                McpApprovalStrip(
+                  key: ValueKey('mcp:$mcpConversation'),
+                  client: app.client,
+                  orgId: app.current!.orgId,
+                  agentId: widget.agentId,
+                  conversationId: mcpConversation,
+                  // Where tasks write under this conversation's grant, each answers its own.
+                  raisedHere: widget.thread != null ||
+                          widget.header.any(
+                              (e) => e is ThreadFooterEntry || e is HandedEntry || e is InThreadEntry || e is TaskEntry)
+                      ? mcpRaisedIn(widget.header)
+                      : null,
+                  turnRunning: c?.busy ?? false,
+                  onDecided: _notify,
+                ),
+              if (multi && c != null)
+                for (final lane in c.lanes.where((l) => !l.done)) _LaneStatus(lane: lane, agent: agentOf(lane.agentId))
+              else if (status != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(36, 6, 0, 0),
+                  child: Row(children: [
+                    SizedBox(width: 12, height: 12, child: Spinner(strokeWidth: 1.5, color: p.tertiary)),
+                    const SizedBox(width: 8),
+                    Flexible(child: Text(status, style: TextStyle(color: p.secondary, fontSize: 13))),
+                  ]),
+                ),
+              if (c?.offline == true)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(l.agentOffline(widget.agentName), style: TextStyle(color: p.paused, fontSize: 13)),
+                ),
+            ],
+          ),
         ),
       ),
       SafeArea(
