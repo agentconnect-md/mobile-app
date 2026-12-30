@@ -40,6 +40,7 @@ Every iOS-specific choice is behind `isIOS` from `lib/ui/platform.dart`.
 | An icon | `AppIcons.x` (`lib/ui/icons.dart`) | `Icons.x`, `CupertinoIcons.x` |
 | Bottom tabs | `AppTabBar` (`lib/ui/tab_bar.dart`) | `NavigationBar`, `CupertinoTabBar` |
 | Yes/no confirmation | `confirmDialog` (`lib/ui/adaptive.dart`) | `showDialog` + `AlertDialog` |
+| A date or a time of day | `pickDate`, `pickTime` (`lib/ui/adaptive.dart`) | `showDatePicker`, `CupertinoDatePicker` |
 | A short list of actions | `showActionMenu` | a hand-built bottom sheet of `ListTile`s |
 | Indeterminate progress | `Spinner` | `CircularProgressIndicator` |
 | Pull to refresh | `RefreshIndicator.adaptive` | `RefreshIndicator` |

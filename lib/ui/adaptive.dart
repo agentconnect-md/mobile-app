@@ -488,3 +488,57 @@ Future<T?> showAppSheet<T>({
     builder: builder,
   );
 }
+
+/// Asks for a day from [first] on, or null when cancelled. iOS: the system's wheels in a sheet, with [done] to take
+/// them. Elsewhere: the Material calendar.
+Future<DateTime?> pickDate(BuildContext context,
+    {required DateTime initial, required DateTime first, required String done}) {
+  final from = initial.isBefore(first) ? initial : first;
+  if (!isIOS) {
+    return showDatePicker(context: context, initialDate: initial, firstDate: from, lastDate: DateTime(initial.year + 5));
+  }
+  return _pickWheels(context, CupertinoDatePickerMode.date, initial, done: done, first: from);
+}
+
+/// Asks for a time of day, as [pickDate] does.
+Future<TimeOfDay?> pickTime(BuildContext context, {required TimeOfDay initial, required String done}) async {
+  if (!isIOS) return showTimePicker(context: context, initialTime: initial);
+  final at = await _pickWheels(
+      context, CupertinoDatePickerMode.time, DateTime(2000, 1, 1, initial.hour, initial.minute), done: done);
+  return at == null ? null : TimeOfDay.fromDateTime(at);
+}
+
+Future<DateTime?> _pickWheels(BuildContext context, CupertinoDatePickerMode mode, DateTime initial,
+    {required String done, DateTime? first}) {
+  var at = initial;
+  return showAppSheet<DateTime>(
+    context: context,
+    showDragHandle: true,
+    useSafeArea: true,
+    builder: (c) => SafeArea(
+      top: false,
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        SizedBox(
+          height: 216,
+          child: CupertinoTheme(
+            data: CupertinoThemeData(brightness: Theme.of(c).brightness),
+            child: CupertinoDatePicker(
+              mode: mode,
+              initialDateTime: initial,
+              minimumDate: first,
+              use24hFormat: MediaQuery.alwaysUse24HourFormatOf(c),
+              onDateTimeChanged: (v) => at = v,
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: SizedBox(
+            width: double.infinity,
+            child: FilledButton(onPressed: () => Navigator.pop(c, at), child: Text(done)),
+          ),
+        ),
+      ]),
+    ),
+  );
+}

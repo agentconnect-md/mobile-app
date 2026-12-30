@@ -106,6 +106,8 @@ final class NativeBridge: NSObject, FlutterPlugin, FlutterAppLifecycleDelegate,
         "altCallbackHost": Self.plist("ACAltCallbackHost"),
         "altUrlScheme": Self.plist("ACAltURLScheme"),
       ])
+    case "timeZone":
+      result(TimeZone.current.identifier)
     case "debugTab":
       // `open -a AgentConnect --args -acDebugTab 2`; only read by debug builds.
       result(UserDefaults.standard.object(forKey: "acDebugTab") as? String)

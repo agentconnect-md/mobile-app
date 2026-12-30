@@ -102,7 +102,7 @@ enum MeetingSwitch { audio, screen }
 /// Where a meeting is, as the meeting service reports it (`MeetingStatusItem`). Values are kept as sent: a newer
 /// service may name states and reasons this app doesn't know.
 class MeetingStatus {
-  const MeetingStatus({required this.state, this.attempt, this.step, this.reason, this.tries});
+  const MeetingStatus({required this.state, this.attempt, this.step, this.reason, this.tries, this.lostAt});
 
   /// `joining`, `in_call`, `rejoining`, `ended` or `failed`.
   final String state;
@@ -118,6 +118,9 @@ class MeetingStatus {
   /// Browsers used to get in; 2 or more when the join is being, or was, tried again.
   final int? tries;
 
+  /// When the notetaker lost a call it could not come back to.
+  final DateTime? lostAt;
+
   bool get over => state == 'ended' || state == 'failed';
 
   static MeetingStatus? fromJson(dynamic j) {
@@ -131,6 +134,7 @@ class MeetingStatus {
       step: asStr(m['step']),
       reason: asStr(m['reason']),
       tries: tries is num ? tries.toInt() : null,
+      lostAt: asDate(m['lostAt']),
     );
   }
 }
@@ -224,6 +228,27 @@ class AgentMeeting {
   }
 }
 
+/// An occurrence of the caller's own scheduled join that the meeting service doesn't have.
+class UnsentMeeting {
+  const UnsentMeeting({required this.id, required this.startsAt, required this.state, this.code, this.reason});
+  final String id;
+  final DateTime startsAt;
+
+  /// `sending`, `refused` or `missed`.
+  final String state;
+  final String? code;
+
+  /// The code of the refusal.
+  final String? reason;
+
+  static UnsentMeeting? fromJson(dynamic j) {
+    final m = asMap(j);
+    final (id, at, state) = (asStr(m['id']), asDate(m['startsAt']), asStr(m['state']));
+    if (id == null || at == null || !const {'sending', 'refused', 'missed'}.contains(state)) return null;
+    return UnsentMeeting(id: id, startsAt: at, state: state!, code: asStr(m['code']), reason: asStr(m['reason']));
+  }
+}
+
 /// An agent's recent meetings, newest first, and what a join can do now. An older server leaves out what it can't.
 class AgentMeetings {
   const AgentMeetings({
@@ -232,8 +257,12 @@ class AgentMeetings {
     this.transcribeOnly = false,
     this.screens = false,
     this.hosted = false,
+    this.unsent = const [],
   });
   final List<AgentMeeting> meetings;
+
+  /// Scheduled joins on their way, or never sent.
+  final List<UnsentMeeting> unsent;
 
   /// Every join is refused: the organization has no credits.
   final bool outOfCredits;
@@ -253,6 +282,7 @@ class AgentMeetings {
       transcribeOnly: m['transcribeOnly'] == true,
       screens: m['screens'] == true,
       hosted: m['hosted'] == true,
+      unsent: [for (final u in asList(m['unsent'])) ?UnsentMeeting.fromJson(u)],
     );
   }
 }

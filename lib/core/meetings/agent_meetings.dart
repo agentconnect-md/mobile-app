@@ -69,7 +69,16 @@ enum JoinRefusal {
 
   /// Sent, but it records what it was asked not to, or not what it was asked to.
   recordsAudio,
-  recordsNoScreens;
+  recordsNoScreens,
+
+  /// A join at a later time was not saved: its start is over, there are too many, its occurrence started during the
+  /// change, it is gone, this server has no such joins, or nobody knows.
+  past,
+  full,
+  passed,
+  gone,
+  unavailableLater,
+  unsaved;
 
   /// The notetaker is on its way all the same.
   bool get sent => this == recordsAudio || this == recordsNoScreens;
@@ -222,6 +231,7 @@ class AgentMeetingsController extends ChangeNotifier {
     final own = sent;
     if (_leaving.isNotEmpty ||
         (own != null && meetingPhase(own.status).moving) ||
+        (_read?.unsent.any((u) => u.state == 'sending') ?? false) ||
         meetings.any((m) => meetingPhase(m.status).moving || (m.sessionPending && !_overdue(m, now)))) {
       return _joinPoll;
     }
