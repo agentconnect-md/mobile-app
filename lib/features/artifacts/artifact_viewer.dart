@@ -109,6 +109,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
     final app = AppScope.read(context);
     final org = app.current?.orgId;
     if (org == null) return;
+    unawaited(app.refreshOrgRole());
     _cache = ArtifactCache.of(app.client, org, widget.sessionId)..addListener(_changed);
     final account = app.current!;
     final owner = ArtifactRevisionCache.ownerOf(apiBase: account.apiBase, orgId: account.orgId, userId: account.userId);
@@ -368,6 +369,7 @@ class _ArtifactViewerState extends State<ArtifactViewer> {
   }
 
   String _restoreErrorText(AppLocalizations l, Object error) => switch (error) {
+    ApiException(organizationViewer: true) => l.artifactOrgViewer,
     ApiException(readOnlyGrant: true) => l.readOnlyGrant,
     ApiException(status: 401 || 403) => l.artifactRestoreForbidden,
     ApiException(status: 404 || 405) => l.artifactRestoreUnavailable,

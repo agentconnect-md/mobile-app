@@ -345,6 +345,71 @@ void main() {
       expect(find.text('Copy link'), findsOneWidget);
     });
 
+    Map<String, Object?> sharedFiles(List<String> paths, {String type = 'application/octet-stream'}) => sharedJson()
+      ..['revision'] = {
+        ...(sharedJson()['revision']! as Map<String, Object?>),
+        'entry': paths.first,
+        'entryMediaType': type,
+        'manifest': {
+          'entry': paths.first,
+          'files': [
+            for (final p in paths) {'path': p, 'sha256': 'x', 'bytes': 12, 'mediaType': 'application/octet-stream'},
+          ],
+        },
+      };
+
+    /// Runs the download a tap started, whose temporary folder is made for real.
+    Future<void> download(WidgetTester tester, _ShareReadApi reader) async {
+      await tester.pump();
+      for (var i = 0; i < 100 && reader.signs == 0; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+      }
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a program is named with its type before it is saved, from the page and from More', (tester) async {
+      final reader = _ShareReadApi(sharedFiles(['bin/setup.exe']));
+      await view(tester, ShareOpener(anonymous: reader, accounts: const []));
+      await tester.tap(find.text('Download'));
+      await tester.pumpAndSettle();
+      expect(find.text('Check this download first'), findsOneWidget);
+      expect(find.textContaining('This file can run or change things on your device:'), findsOneWidget);
+      expect(find.textContaining('\u2068setup.exe\u2069 is a program (.exe)'), findsOneWidget);
+      expect(find.textContaining('a person or agent in Example Org, not from AgentConnect'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(reader.signs, 0, reason: 'nothing is fetched before the person agrees');
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Download').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Check this download first'), findsOneWidget);
+      await tester.tap(find.text('Download anyway'));
+      await download(tester, reader);
+      expect(reader.signs, greaterThan(0));
+    });
+
+    testWidgets('several files: five are named, the rest counted', (tester) async {
+      await view(tester, ShareOpener(
+          anonymous: _ShareReadApi(sharedFiles(['a.bin', for (var i = 0; i < 6; i++) 'tool$i.sh', 'readme.txt'])), accounts: const []));
+      await tester.tap(find.text('Download'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('These files can run'), findsOneWidget);
+      expect(find.textContaining('tool4.sh'), findsNothing);
+      expect(find.textContaining('2 more files'), findsOneWidget);
+    });
+
+    testWidgets('an ordinary file is saved without asking', (tester) async {
+      final reader = _ShareReadApi(sharedFiles(['report.dat']));
+      await view(tester, ShareOpener(anonymous: reader, accounts: const []));
+      await tester.tap(find.text('Download'));
+      await download(tester, reader);
+      expect(find.text('Check this download first'), findsNothing);
+      expect(reader.signs, greaterThan(0));
+    });
+
     testWidgets('an org link none of the accounts here belong to', (tester) async {
       final anon = _ShareReadApi(null, status: 401);
       final other = _ShareReadApi(null, status: 404, code: 'ARTIFACT_SHARE_MEMBERS_ONLY');
@@ -379,6 +444,7 @@ class _ShareReadApi extends ApiClient {
   final int status;
   final String? code;
   int reads = 0;
+  int signs = 0;
 
   @override
   Future<dynamic> request(String method, String path, {ApiQuery? query, Object? body}) async {
@@ -387,6 +453,7 @@ class _ShareReadApi extends ApiClient {
       if (status != 200) throw ApiException(status, code);
       return shared;
     }
+    if (path.startsWith('/artifact-shares/file')) signs++;
     throw ApiException(404);
   }
 }

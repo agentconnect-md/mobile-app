@@ -9,6 +9,10 @@ const artifactTransferForbidden = 'ARTIFACT_TRANSFER_FORBIDDEN';
 const artifactTransferTargetInvalid = 'ARTIFACT_TRANSFER_TARGET_INVALID';
 const artifactNoConversation = 'ARTIFACT_NO_CONVERSATION';
 
+/// Whoever runs the deployment keeps this one, or every one, from being public (403; artifacts.md §8.5).
+const artifactPublicBlocked = 'ARTIFACT_PUBLIC_BLOCKED';
+const artifactPublicDisabled = 'ARTIFACT_PUBLIC_DISABLED';
+
 /// The owner changed while a transfer was on its way (409); trying again is safe.
 const artifactChanged = 'ARTIFACT_CHANGED';
 

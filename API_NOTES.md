@@ -398,6 +398,15 @@ no new server route.
   `46AQM38CPM.md.agentconnect.app`) and `/.well-known/assetlinks.json` (package `md.agentconnect.app`, the signing
   certificate's SHA-256) must list those paths; they are served by the hosted deployment, outside this repository.
 
+## Closed public links and the Viewer role (2026-12-30; from agentconnect #5298 and #5289, not yet run live)
+- Anyone with the link (`PUT …/general-access`, or `POST …/shares` with `public`) answers 403 `ARTIFACT_PUBLIC_BLOCKED`
+  when the operator blocked this artifact, and 403 `ARTIFACT_PUBLIC_DISABLED` when the deployment offers no public links.
+  An open link then answers 410. Where links are off for the deployment, the stored tier stays `link`.
+- Every artifact write answers an organization Viewer 403 `viewers are read-only`, without a code. That message also
+  contains the "read-only" that tells a view-only sign-in apart, so ask `ApiException.organizationViewer` before
+  `readOnlyGrant`. `edit.action` is `none` where a Viewer could only fork; for an artifact they may edit it stays `edit`,
+  and only the role (`GET /orgs`, `role: viewer`) tells that an older revision has no Fork.
+
 ## Artifact Edit with agent and Fork (2026-12-04; from agentconnect `artifacts.ts` and `dto/index.ts`, not yet run live)
 - `getArtifact`, `listArtifacts` and `listSessionArtifacts` carry `edit: {action: edit|fork|none, reason:
   agent-deleted|agent-unavailable|null, agentId, session: {id, conversationId}|null}` for the latest revision. An

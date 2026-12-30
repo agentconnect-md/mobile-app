@@ -37,6 +37,10 @@ class ApiException implements Exception {
   /// 403 because the sign-in was granted without write access.
   bool get readOnlyGrant =>
       status == 403 && (message?.contains('read-only') ?? false);
+
+  /// 403 because the person is a Viewer in the organization, who is read-only whatever the sign-in allows
+  /// (agentconnect #5289). Its message also reads as [readOnlyGrant], so ask this first.
+  bool get organizationViewer => status == 403 && (message?.contains('viewers are read-only') ?? false);
   @override
   String toString() => 'ApiException($status)';
 }

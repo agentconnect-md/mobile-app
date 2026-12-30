@@ -121,6 +121,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
     final app = AppScope.read(context);
     final org = app.current?.orgId;
     if (org == null) return;
+    if (!more) unawaited(app.refreshOrgRole());
     final gen = more ? _generation : ++_generation;
     setState(() {
       if (more) {

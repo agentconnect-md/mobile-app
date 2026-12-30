@@ -162,6 +162,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
   String _refusal(AppLocalizations l, Object e) {
     if (e is NetworkException) return l.errNetwork;
     if (e is! ApiException) return l.shareFailed;
+    if (e.organizationViewer) return l.artifactOrgViewer;
     if (e.readOnlyGrant) return l.readOnlyGrant;
     switch (e.code) {
       case artifactShareForbidden || artifactTransferForbidden:
@@ -182,6 +183,10 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
         return l.sharePanelErrChanged;
       case artifactNoConversation:
         return l.sharePanelErrNoConversation;
+      case artifactPublicBlocked:
+        return l.sharePanelErrPublicBlocked;
+      case artifactPublicDisabled:
+        return l.sharePanelErrPublicDisabled;
     }
     return e.status == 404 ? l.sharePanelErrGone : l.shareFailed;
   }
@@ -559,7 +564,7 @@ class _ArtifactSharePanelState extends State<ArtifactSharePanel> {
               ),
             ])
           else
-            Text(!_app.canWrite ? l.readOnlyGrant : l.sharePanelReadOnly,
+            Text(!_app.canWrite ? l.readOnlyGrant : (_app.orgViewer ? l.artifactOrgViewer : l.sharePanelReadOnly),
                 style: TextStyle(fontSize: 13, color: p.secondary, height: 1.4)),
           const SizedBox(height: 24),
           _heading(l.sharePanelPeople),
