@@ -20,6 +20,7 @@ import 'computers.dart';
 import 'mcp_operations.dart';
 import 'models.dart';
 import 'pull_request.dart';
+import 'runtime_catalog.dart';
 import 'runtime_models.dart';
 import 'schedules.dart';
 import 'workspace.dart';
@@ -754,6 +755,10 @@ class ApiClient {
     return CommitResult.fromJson(await request('POST', '/orgs/$org/agents/$agentId/workspace/gitcommit',
         query: {'sessionId': sessionId}, body: {'message': message}));
   }
+
+  /// The runtimes a daemon reports, with each model's efforts (only the read of one daemon carries those).
+  Future<List<RuntimeProfile>> runtimeProfiles(String org, String daemonId) async =>
+      RuntimeProfile.listFromJson(asMap(await request('GET', '/orgs/$org/daemons/$daemonId'))['runtimeProfiles']);
 
   /// What a runtime on a daemon offers (from the daemon's runtime profiles).
   Future<RuntimeOffer> runtimeOffer(String org, String daemonId, String? runtime) async {

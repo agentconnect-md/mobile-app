@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/icons.dart';
 import '../../ui/theme.dart';
+import 'choice_sheet.dart';
 import '../../ui/adaptive.dart';
 
 /// The frame of an agent's editing sheets: title and close button, the fields, and Save pinned below them with why
@@ -34,22 +35,7 @@ class EditSheet extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
-            child: Row(children: [
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-                ),
-              ),
-              IconButton(
-                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-                onPressed: () => Navigator.pop(context),
-                icon: Icon(AppIcons.close),
-              ),
-            ]),
-          ),
+          SheetTitle(title),
           Flexible(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),

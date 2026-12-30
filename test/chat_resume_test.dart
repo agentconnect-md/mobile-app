@@ -255,7 +255,7 @@ void main() {
       c.dispose();
     });
 
-    for (final reason in ['stream_gap', 'stream_stale', 'stream_cursor_invalid']) {
+    for (final reason in ['stream_cursor_invalid', 'unsupported']) {
       test('a refused resume ($reason) ends the turn with a note', () {
         final sent = <Map<String, dynamic>>[];
         final c = _chat(sent);
@@ -412,7 +412,7 @@ void main() {
       c.dispose();
     });
 
-    test('"not now" verdicts and an error leave the turn running; a gap ends it', () {
+    test('"not now" verdicts and an error leave the turn running; a gap is asked about', () {
       final sent = <Map<String, dynamic>>[];
       final c = _chat(sent);
       final t = _startTurn(c, sent, 'go');
@@ -428,6 +428,13 @@ void main() {
       c.debugFrame(resync);
       expect(sent.last['generation'], 4);
       c.debugFrame(_resumed(t, accepted: false, reason: 'stream_gap'));
+      expect((c.busy, c.note), (true, null));
+      expect(sent.last['type'], 'attach');
+      // A daemon that can't say more: the reply is given up.
+      c.debugFrame(jsonEncode({
+        'type': 'attached',
+        'ack': {'accepted': false, 'agentId': _agent, 'reason': 'unsupported'},
+      }));
       expect(c.busy, isFalse);
       expect(c.note!.kind, ComposerNoteKind.turnLost);
       c.dispose();
@@ -503,7 +510,7 @@ void main() {
     ));
     final turn = _startTurn(c, sent, 'go');
     _reconnect(c, sent);
-    c.debugFrame(_resumed(turn, accepted: false, reason: 'stream_gap'));
+    c.debugFrame(_resumed(turn, accepted: false, reason: 'stream_cursor_invalid'));
     await t.pump();
     expect(
         find.text('The reply could not be resumed after reconnecting. Atlas may still be working. '

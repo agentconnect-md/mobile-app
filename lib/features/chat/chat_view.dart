@@ -95,6 +95,7 @@ class ChatView extends StatefulWidget {
     this.onRoster,
     this.byAuthor = false,
     this.attachOnOpen = false,
+    this.activity = 0,
     this.handle,
     this.draftController,
     this.draftKey,
@@ -136,6 +137,10 @@ class ChatView extends StatefulWidget {
   /// A reply may be being written right now: connect on open and pick it up (`attach`), instead of waiting
   /// for a first send.
   final bool attachOnOpen;
+
+  /// Goes up whenever the server says this conversation moved: a reply started elsewhere is then looked for (`attach`)
+  /// while nothing runs here.
+  final int activity;
 
   /// Lets the screen around the chat post a standalone turn (a pull request's Auto-fix) and know when it can.
   final ChatHandle? handle;
@@ -675,6 +680,12 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     }
     _syncQuestions();
     _settle();
+    if (old.activity != widget.activity && widget.attachOnOpen) {
+      // Connecting and asking both notify, which can't happen during a build.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _ensure().probe();
+      });
+    }
   }
 
   // Independent of the ordinary live tail: dropping a settled turn must
@@ -737,6 +748,15 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
         : storedBesideCoordinatorTurn(widget.header, mark, c.items);
   }
 
+  /// The stored rows and the live items to draw, a turn picked up mid-reply without what is saved of it.
+  ({List<Entry> stored, List<LiveItem> live}) get _shown {
+    final c = _chat;
+    if (c == null) return (stored: widget.header, live: const []);
+    return c.pickedUp
+        ? withoutSaved(widget.older, _storedShown, c.items)
+        : (stored: _storedShown, live: c.items);
+  }
+
   /// Lets the live copy of finished turns go once the stored transcript
   /// holds them. The rows swap in place: nothing is listed twice or moves.
   void _settle() {
@@ -747,8 +767,10 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final stored = widget.coordinatorActions == null
         ? liveTurnStored(tail, c.items, waited: _waited)
         : coordinatorTurnStored(tail, c.items, waited: _waited);
-    if (!stored) return;
-    c.dropSettled();
+    // A turn picked up mid-reply may have been saved before its replay came: nothing of it is left to show.
+    final replayed = c.pickedUp && !hasTurnContent(_shown.live);
+    if (!stored && !replayed) return;
+    c.dropSettled(whole: replayed || !_waited);
     _quiet?.cancel();
     _liveMark = null;
     _waited = false;
@@ -837,7 +859,8 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
       _reads ??= AppScope.read(context).reads;
       _reads?.showConversation(this, conversation);
     }
-    if (_wasBusy && !c.busy) widget.onTurnDone?.call();
+    if ((_wasBusy && !c.busy) || _turnsOver != c.turnsOver) widget.onTurnDone?.call();
+    _turnsOver = c.turnsOver;
     widget.handle?._changed();
     _wasBusy = c.busy;
     if (c.items.isEmpty) _liveMark = null;
@@ -867,6 +890,9 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     }
     _sentCount = sent;
   }
+
+  /// The [ChatController.turnsOver] seen so far.
+  int _turnsOver = 0;
 
   /// Messages sent live so far, to tell a send from other chat activity.
   int _sentCount = 0;
@@ -1235,14 +1261,15 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final c = _chat;
     final multi = _multi;
     final byAuthor = multi || widget.byAuthor;
-    final live = c == null ? const <Entry>[] : entriesFromLive(c.items, app.current?.userName, byAgent: byAuthor);
+    final shown = _shown;
+    final live = c == null ? const <Entry>[] : entriesFromLive(shown.live, app.current?.userName, byAgent: byAuthor);
     final (older, groupTools) = _transcriptGroups();
-    final entries = groupTools([..._storedShown, ...live]);
+    final entries = groupTools([...shown.stored, ...live]);
     final status = c == null
         ? null
         : c.conn == ChatConn.connecting && c.busy
             ? l.statusConnecting
-            : c.conn == ChatConn.lost
+            : c.missesConnection || (widget.connectOnOpen && c.conn == ChatConn.lost)
                 ? l.statusLost
                 : c.waitingApproval
                     ? l.statusWaitingApproval
@@ -1273,8 +1300,8 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final liveItems = actions == null || c == null
         ? const <LiveItem>[]
         : byAuthor
-            ? groupLiveByAgent(c.items)
-            : c.items;
+            ? groupLiveByAgent(shown.live)
+            : shown.live;
     final liveSources = {for (final (index, item) in liveItems.indexed) live[index]: item};
     final project = actions?.projector(_taskCalls?.evidence ?? const {}, liveSources: liveSources);
     final copies = answerCopies(older.followedBy(entries), streaming: c != null && (c.busy || c.streaming));

@@ -27,6 +27,12 @@ void main() {
         'session-state', '{"sessionId":"s1","agentId":"a","state":"idle","ts":1}'));
     expect(e?.sessionId, 's1');
     expect(e?.state, 'idle');
+    // As the server writes them (agentconnect `http/routes/stream.ts`): each kind in its own key.
+    for (final (kind, key) in [('session', 'event'), ('session-activity', 'activity'), ('session-state', 'state')]) {
+      final e = decodeLiveEvent(
+          SseEvent(kind, '{"daemonId":"d","$key":{"sessionId":"s1","agentId":"a","state":"working"}}'));
+      expect((e?.kind, e?.sessionId, e?.state), (kind, 's1', 'working'));
+    }
     expect(decodeLiveEvent(const SseEvent('ping', '{}')), isNull);
     expect(decodeLiveEvent(const SseEvent('session', 'not json'))?.kind, 'session');
   });
