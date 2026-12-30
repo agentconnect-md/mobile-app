@@ -55,6 +55,7 @@ class ChatView extends StatefulWidget {
     required this.agentName,
     this.sessionId,
     this.conversationId,
+    this.taskConversationId,
     this.header = const [],
     this.older = const [],
     this.earlier,
@@ -181,6 +182,9 @@ class ChatView extends StatefulWidget {
 
   /// For a webchat session: the conversation to resume (see [ChatController]).
   final String? conversationId;
+
+  /// For a task's own thread: the coordinator's conversation, where the task's questions wait.
+  final String? taskConversationId;
   final List<Entry> header;
 
   /// Entries from pages older than the one the view opened on, oldest first.
@@ -414,6 +418,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
 
   late final _questions = SavedQuestions(
     sessionId: () => widget.sessionId,
+    taskConversation: () => widget.taskConversationId,
     readSession: (id) async {
       final app = AppScope.read(context);
       return (await app.client.session(app.current!.orgId, id)).$1;

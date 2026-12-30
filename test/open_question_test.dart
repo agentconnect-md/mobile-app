@@ -287,6 +287,15 @@ void main() {
       expect(find.text('Submit answers'), findsNothing);
     });
 
+    testWidgets("in a task's thread whose details can't be read", (tester) async {
+      final api = _Api()..detail = null;
+      await _openThread(tester, api);
+      await _answer(tester);
+      await _confirm(tester);
+      expect(api.answers, [['c', _staging]]);
+      expect(find.text('Submit answers'), findsNothing);
+    });
+
     testWidgets("in a task's thread after a reply in the app started the turn", (tester) async {
       final api = _Api()..askedIn = 'continuation';
       await _openThread(tester, api);

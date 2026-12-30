@@ -39,6 +39,7 @@ enum QuestionStanding {
 class SavedQuestions {
   SavedQuestions({
     required this.sessionId,
+    required this.taskConversation,
     required this.readSession,
     required this.chat,
     required this.openChat,
@@ -50,6 +51,9 @@ class SavedQuestions {
 
   /// The session of a row that doesn't name its own.
   final String? Function() sessionId;
+
+  /// For a task's thread: its coordinator's conversation, as the screen knows it.
+  final String? Function() taskConversation;
   final Future<SessionRow> Function(String sessionId) readSession;
 
   /// The view's chat, if it has one, and the same opened when it doesn't.
@@ -232,11 +236,13 @@ class SavedQuestions {
   List<List<ChatController Function()>> _ways(String id, LiveItem item) {
     if (_live.contains(id)) return [[openChat]];
     final session = _sessions[_source[id]];
-    final conversation = session != null && session.isWebchat ? session.channelId ?? '' : '';
+    final told = session != null && session.isWebchat && session.subsession ? session.channelId : null;
+    final conversation = told ?? taskConversation() ?? '';
     final own = chat();
-    if (conversation.isEmpty || conversation == own?.conversationId || !session!.subsession) return [[openChat]];
+    if (conversation.isEmpty || conversation == own?.conversationId) return [[openChat]];
+    final task = _source[id] ?? sessionId() ?? '';
     ChatController coordinator() =>
-        _conversations.putIfAbsent(conversation, () => conversationChat(conversation, session.sessionId, item.agentId));
+        _conversations.putIfAbsent(conversation, () => conversationChat(conversation, task, item.agentId));
     return own == null ? [[coordinator], [openChat]] : [[coordinator, openChat]];
   }
 

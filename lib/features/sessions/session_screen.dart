@@ -545,7 +545,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   }
 
   void _openTask(AgentTask t, Agent? agent) =>
-      openTaskThread(context, t, agent: agent, agentId: _session.agentId, agentName: _session.agentName);
+      openTaskThread(context, t,
+          agent: agent,
+          agentId: _session.agentId,
+          agentName: _session.agentName,
+          conversationId: _session.webchatConversationId);
 
   /// Transcript entries with each task card under the message that started it;
   /// tasks whose message isn't loaded go at the end.
