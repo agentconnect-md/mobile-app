@@ -109,10 +109,11 @@ ChatView _view({
   String? draft,
   String? first,
   List<String> roster = const [],
+  Key? key,
   Agent? agent,
 }) =>
     ChatView(
-      key: ValueKey((sessionId, conversationId, thread, first, draft, roster.length)),
+      key: key ?? ValueKey((sessionId, conversationId, thread, first, draft, roster.length)),
       agent: agent ?? _agent(),
       agentId: 'a',
       agentName: 'Alpha',
@@ -239,6 +240,38 @@ void main() {
       await _open(tester, app, fresh(['b', 'a']));
       expect(_box(tester), 'for both');
       await _close(tester);
+    });
+
+    testWidgets('changing who a new chat is with loses neither draft nor files', (tester) async {
+      final app = _App();
+      const open = ValueKey('open chat');
+      final store = DraftStore.instance;
+      final owner = DraftStore.ownerOf(app.current!);
+      ChatView fresh(List<String> roster, [Key? key]) =>
+          _view(sessionId: null, conversationId: null, roster: roster, key: key);
+      await _open(tester, app, fresh(['a']));
+      await tester.enterText(find.byType(TextField), 'for Alpha');
+      await _close(tester);
+      final files = AttachTray(client: app.client, orgId: 'o', agentId: 'a', uploads: true)
+        ..add([('notes.txt', Uint8List.fromList([65]), 'text/plain')]);
+      store.stash(owner, 'n:a', files);
+      await _open(tester, app, fresh(['a', 'b'], open));
+      await tester.enterText(find.byType(TextField), 'for both');
+      await _open(tester, app, fresh(['a'], open));
+      expect(_box(tester), 'for both', reason: 'the open text stays in front of the person');
+      await tester.enterText(find.byType(TextField), 'for both, longer');
+      await _close(tester);
+      expect(store.read(owner, 'n:a'), 'for Alpha');
+      expect(store.read(owner, 'n:a,b'), 'for both, longer');
+      expect(store.unstash(owner, 'n:a'), same(files));
+      files.dispose();
+
+      // Nothing waits for the new set: the draft goes along.
+      await _open(tester, app, fresh(['a', 'b'], open));
+      await _open(tester, app, fresh(['a', 'b', 'c'], open));
+      await _close(tester);
+      expect(store.read(owner, 'n:a,b'), isNull);
+      expect(store.read(owner, 'n:a,b,c'), 'for both, longer');
     });
 
     testWidgets('a chat started from Home leaves what was typed for a new one', (tester) async {
