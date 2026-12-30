@@ -20,6 +20,7 @@ import 'computers.dart';
 import 'mcp_operations.dart';
 import 'models.dart';
 import 'pull_request.dart';
+import 'runtime_models.dart';
 import 'schedules.dart';
 import 'workspace.dart';
 
@@ -698,15 +699,12 @@ class ApiClient {
   }
 
   /// Models a runtime on a daemon advertises (from the daemon's runtime profiles).
-  Future<List<String>> runtimeModels(String org, String daemonId, String? runtime) async {
+  Future<List<RuntimeModel>> runtimeModels(String org, String daemonId, String? runtime) async {
     final j = asMap(await request('GET', '/orgs/$org/daemons/$daemonId'));
     for (final p in asList(j['runtimeProfiles'])) {
       final m = asMap(p);
       if (runtime == null || asStr(m['runtime']) == runtime || asStr(m['aliasOf']) == runtime) {
-        return asList(m['models'])
-            .map((x) => x is String ? x : asStr(asMap(x)['id']) ?? asStr(asMap(x)['name']) ?? '')
-            .where((s) => s.isNotEmpty)
-            .toList();
+        return RuntimeModel.listFromProfile(m);
       }
     }
     return const [];

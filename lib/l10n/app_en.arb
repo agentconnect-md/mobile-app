@@ -132,6 +132,12 @@
     }
   },
   "showFull": "Show full",
+  "toolInput": "Input",
+  "toolOutput": "Output",
+  "toolContent": "Content",
+  "toolDetails": "Details",
+  "showWholeCommand": "Show whole command",
+  "showLessCommand": "Show less",
   "loadingShort": "Loading…",
   "loadRestFailed": "Couldn't load the rest",
   "openIn": "Open in {source}",

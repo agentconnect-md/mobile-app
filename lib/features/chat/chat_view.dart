@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/api/models.dart';
+import '../../core/api/runtime_models.dart';
 import '../../core/auth/app_state.dart';
 import '../../core/webchat/legacy_task_calls.dart';
 import '../../core/read_state.dart';
@@ -419,6 +420,7 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     _text.addListener(_onDraftChanged);
     widget.rosterEdit?.addListener(_onRosterEdit);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadModels();
       if (!mounted || widget.readOnly) return;
       if (widget.connectOnOpen || widget.attachOnOpen) _ensure();
       _initAttach();
@@ -459,6 +461,8 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(ChatView old) {
     super.didUpdateWidget(old);
+    final was = old.runDefaults?.agent ?? old.agent;
+    if (was?.daemonId != _runAgent?.daemonId || was?.runtime != _runAgent?.runtime) _loadModels();
     if (old.coordinatorActions?.sessionId != widget.coordinatorActions?.sessionId ||
         old.coordinatorActions?.agentId != widget.coordinatorActions?.agentId) {
       _taskCalls?.dispose();
@@ -676,22 +680,23 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
   /// Messages sent live so far, to tell a send from other chat activity.
   int _sentCount = 0;
 
-  List<String>? _fallbackModels;
+  Agent? get _runAgent => widget.runDefaults?.agent ?? widget.agent;
+
+  /// What the agent's runtime offers: the names and the choice of models.
+  List<RuntimeModel> _offered() => AppScope.read(context).orgData?.modelsOf(_runAgent) ?? const [];
+
+  Future<void> _loadModels() async {
+    if (widget.runDefaults == null && widget.model == null) return;
+    await AppScope.read(context).orgData?.loadModels(_runAgent);
+    if (mounted) setState(() {});
+  }
 
   Future<void> _openRun() async {
     final chat = _ensure();
     final d = widget.runDefaults!;
-    final a = d.agent;
-    if (_fallbackModels == null && a?.daemonId != null) {
-      final app = AppScope.read(context);
-      try {
-        _fallbackModels = await app.client.runtimeModels(app.current!.orgId, a!.daemonId!, a.runtime);
-      } catch (_) {
-        _fallbackModels = const [];
-      }
-    }
+    await _loadModels();
     if (!mounted) return;
-    await showRunSettings(context, chat: chat, defaults: d, fallbackModels: _fallbackModels ?? const []);
+    await showRunSettings(context, chat: chat, defaults: d, offered: _offered());
   }
 
   List<SkillRow>? _skills;
@@ -744,12 +749,12 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
     final runtime = d != null && widget.footnote == null && c?.conn != ChatConn.readOnly && app.canWrite && !_multi;
     if (!runtime) return out;
     final run = c?.run;
-    final model = run?.model ?? d.model;
     final effort = run?.effort ?? d.effort;
     final perm = run?.permissionMode ?? d.permissionMode;
-    final models = run?.models ?? (_fallbackModels?.isEmpty ?? true ? null : _fallbackModels);
+    final offered = _offered();
+    final (models, model) = modelChoices(run?.models, offered, d.modelOf(c));
     if (models != null && models.isNotEmpty) {
-      out.add(ControlCommand(ControlName.model, [for (final m in models) ControlChoice(m, m, current: m == model)]));
+      out.add(ControlCommand(ControlName.model, [for (final m in models) ControlChoice(m, modelName(m, offered), current: m == model)]));
     }
     final efforts = run?.efforts;
     if (efforts != null && efforts.isNotEmpty) {
@@ -1245,11 +1250,17 @@ class _ChatViewState extends State<ChatView> with WidgetsBindingObserver {
                             : widget.runDefaults != null && widget.footnote == null
                             ? Align(
                                 alignment: Alignment.centerLeft,
-                                child: RunChips(chat: c, defaults: widget.runDefaults!, onOpen: _openRun),
+                                child: RunChips(
+                                    chat: c, defaults: widget.runDefaults!, models: _offered(), onOpen: _openRun),
                               )
                             : Padding(
                                 padding: const EdgeInsets.only(left: 4),
-                                child: Text(widget.footnote ?? widget.model ?? '',
+                                child: Text(
+                                    widget.footnote ??
+                                        switch (c?.run?.model ?? widget.model) {
+                                          final model? => modelName(model, _offered()),
+                                          null => '',
+                                        },
                                     maxLines: 1, overflow: TextOverflow.ellipsis, style: mono(context, size: 12)),
                               ),
                       ),

@@ -19,7 +19,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   sidebar instead.
 - **Approvals** (shield in the header, "All" on Home): Pending · N / Decided. Cards show agent, age, a "Join"
   tag for join requests, the server's secret-masked request in a code box, the conversation link and the
-  server's options as given (reject, always, once). "Always allow" asks for Face ID / passcode first.
+  server's options as given (reject, always, once), side by side only while every label fits on one line, otherwise
+  one under another: a label is never cut. A request longer than six lines opens in full with **Show whole command**. "Always allow" asks for Face ID / passcode first.
   **Waiting for you** (Pending tab, while the screen is open): what the org's assistant-mode agents wait on a
   person for, read per agent (`GET /agents/{id}/assistant/drafts`, agents this account may edit; refreshed every
   45 s and on pull). A message draft shows where it would post, the exact text, who approves and when it lapses,
@@ -61,7 +62,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   deleting stay in the desktop console. The next run is worked out on the phone (`lib/core/cron.dart`, same rules
   as the daemon's cron library, zones from the `timezone` package); the daemon decides when it really fires.
 - **Conversation**: header (agent · place · running/idle, link to the original platform, workspace button with
-  the running-task count), transcript with "Ran N commands" groups, task cards under the message that started
+  the running-task count), transcript with "Ran N commands" groups (an opened
+  step shows its input, output and content; a person's own message is Markdown like a reply), task cards under the message that started
   them ("N replies" opens the task's own thread, whose box replies to that task only), approvals waiting in it,
   and the message box with run chips (model · effort, permission). The live chat opens on the first send
   (continuing via the session's webchat token; 403/409 → read-only note).
@@ -220,7 +222,8 @@ project "AgentConnect App Design"): gray/white surfaces, magenta brand, Geist / 
   Slack thread, none when null). Messages draw images and files as same-size cards; images open full screen. Files
   can't be downloaded back (no endpoint), as in the console.
 - **Run settings** (the chips): model, effort and permission preset for the session's next turn, from the
-  session's own status snapshot (models fall back to the daemon's runtime catalog). Sent over the live chat.
+  session's own status snapshot (models fall back to the daemon's runtime catalog). The model shown is the
+  conversation's own (its last report, else its session's, else the agent's), by the name its runtime gives it. Sent over the live chat.
 - **Workspace** (header button): Tasks (threads of the conversation, latest reply first; threaded tasks with
   state, age and summary; a task's thread opens its own page from its header), Files (workspace folder,
   branch and change count; rows with a kind icon, size · age and the git M / A tag; folders open with a breadcrumb

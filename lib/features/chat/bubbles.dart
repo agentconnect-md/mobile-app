@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -27,9 +26,11 @@ import 'attachment_views.dart';
 import 'capability_card.dart';
 import 'elicit_card.dart';
 import '../sessions/transcript.dart';
+import '../approvals/approval_parts.dart';
 import 'fill_card.dart';
 import 'message_markdown.dart';
 import 'new_divider.dart';
+import 'tool_body.dart';
 import '../../ui/icons.dart';
 import '../../ui/adaptive.dart';
 import '../../ui/platform.dart';
@@ -467,7 +468,8 @@ class EntryView extends StatelessWidget {
     final e = entry;
     return switch (e) {
       UserEntry() => _message(context, e.text, e.onReplyInThread,
-          _UserBubble(text: e.text, name: e.name, images: e.images, files: e.files, steered: e.steered)),
+          _UserBubble(
+              text: e.text, name: e.name, platform: platform, images: e.images, files: e.files, steered: e.steered)),
       AgentEntry() => _message(context, e.text, e.onReplyInThread,
           _AgentMessage(
               text: e.text,
@@ -521,9 +523,10 @@ class EntryView extends StatelessWidget {
 
 class _UserBubble extends StatelessWidget {
   const _UserBubble(
-      {required this.text, this.name, this.images = const [], this.files = const [], this.steered});
+      {required this.text, this.name, this.platform, this.images = const [], this.files = const [], this.steered});
   final String text;
   final String? name;
+  final String? platform;
   final bool? steered;
   final List<ImageAttachment> images;
   final List<MarkedFile> files;
@@ -548,7 +551,7 @@ class _UserBubble extends StatelessWidget {
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: p.border),
               ),
-              child: SelectableText(text, style: TextStyle(fontSize: 15, color: p.ink, height: 1.4)),
+              child: MessageMarkdown(text, platform: platform),
             ),
           ),
         ConstrainedBox(
@@ -760,17 +763,9 @@ class _ToolRowState extends State<_ToolRow> {
   bool _failed = false;
   String? _full;
 
-  static String pretty(String? b) {
-    if (b == null || b.isEmpty) return '';
-    try {
-      final m = asMap(jsonDecode(b));
-      final out = m['rawOutput'] ?? m['output'] ?? m['result'];
-      if (out is String) return out;
-      final raw = out ?? m['rawInput'];
-      if (raw != null) return const JsonEncoder.withIndent('  ').convert(raw);
-    } catch (_) {}
-    return b;
-  }
+  /// A long body the app already has shows its start until asked.
+  bool _whole = false;
+  static const _preview = 1200;
 
   Future<void> _showFull() async {
     final id = widget.tool.toolCallId;
@@ -790,7 +785,7 @@ class _ToolRowState extends State<_ToolRow> {
         buf.write(c.data);
         off = c.nextOffset;
       }
-      if (mounted) setState(() => _full = pretty(buf.toString()));
+      if (mounted) setState(() => _full = buf.toString());
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     } finally {
@@ -803,7 +798,9 @@ class _ToolRowState extends State<_ToolRow> {
     final l = AppLocalizations.of(context);
     final p = context.pal;
     final t = widget.tool;
-    final preview = widget.redacted ? '' : _full ?? pretty(t.body);
+    final parts = widget.redacted ? const <(ToolPart, String)>[] : toolBodyParts(_full ?? t.body);
+    final cut = !_whole && _full == null && parts.any((e) => e.$2.length > _preview);
+    final canLoad = t.truncated && _full == null && t.toolCallId != null && widget.sessionId != null;
     final title = widget.redacted ? 'sendMessage' : t.title;
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
@@ -816,23 +813,35 @@ class _ToolRowState extends State<_ToolRow> {
                 maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: p.ink)),
           ),
         ]),
-        if (preview.isNotEmpty) ...[
-          const SizedBox(height: 6),
+        for (final (part, text) in parts) ...[
+          Padding(
+            padding: const EdgeInsets.only(left: 24, top: 6, bottom: 4),
+            child: Text(
+                switch (part) {
+                  ToolPart.input => l.toolInput,
+                  ToolPart.output => l.toolOutput,
+                  ToolPart.content => l.toolContent,
+                  ToolPart.raw => l.toolDetails,
+                },
+                style: mono(context, size: 11, color: p.secondary)),
+          ),
           Container(
             width: double.infinity,
             margin: const EdgeInsets.only(left: 24),
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             decoration: BoxDecoration(color: p.sunken, borderRadius: BorderRadius.circular(6)),
             child: SelectableText(
-              _full == null && preview.length > 1200 ? '${preview.substring(0, 1200)}…' : preview,
+              cut && text.length > _preview ? '${text.substring(0, _preview)}…' : text,
               style: mono(context, size: 12, color: p.ink),
             ),
           ),
         ],
-        if (!widget.redacted && t.truncated && _full == null && widget.sessionId != null)
+        if (cut || (!widget.redacted && canLoad))
           Padding(
             padding: const EdgeInsets.only(left: 16),
-            child: TextButton(onPressed: _loading ? null : _showFull, child: Text(_loading ? l.loadingShort : l.showFull)),
+            child: TextButton(
+                onPressed: _loading ? null : () => canLoad ? _showFull() : setState(() => _whole = true),
+                child: Text(_loading ? l.loadingShort : l.showFull)),
           ),
         if (_failed)
           Padding(
@@ -870,12 +879,7 @@ class _LivePermission extends StatelessWidget {
           ]),
           if ((item.detail ?? '').isNotEmpty) ...[
             const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(color: p.sunken, borderRadius: BorderRadius.circular(6)),
-              child: Text(item.detail!, maxLines: 6, overflow: TextOverflow.ellipsis, style: mono(context, size: 13, color: p.ink)),
-            ),
+            ApprovalCommand(item.detail!),
           ],
           const SizedBox(height: 10),
           if (item.answered)
@@ -887,14 +891,9 @@ class _LivePermission extends StatelessWidget {
                   style: TextStyle(color: item.allowed == true ? p.online : p.secondary)),
             ])
           else
-            Row(children: [
-              Expanded(
-                  child: OutlinedButton(
-                      onPressed: chat == null ? null : () => chat!.answerPermission(item, false), child: Text(l.deny))),
-              const SizedBox(width: 6),
-              Expanded(
-                  child: FilledButton(
-                      onPressed: chat == null ? null : () => chat!.answerPermission(item, true), child: Text(l.approve))),
+            ApprovalChoices([
+              ApprovalChoice(l.deny, chat == null ? null : () => chat!.answerPermission(item, false)),
+              ApprovalChoice(l.approve, chat == null ? null : () => chat!.answerPermission(item, true), primary: true),
             ]),
         ]),
       ),

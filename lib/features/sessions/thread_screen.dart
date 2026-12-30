@@ -192,7 +192,13 @@ class _ThreadScreenState extends State<ThreadScreen> {
         _error = null;
       });
       if (!silent) _seekFocus();
-      if (_slack) await _loadSlackDetails(app, generation);
+      if (_slack) {
+        await _loadSlackDetails(app, generation);
+      } else if (_taskSession case final task?) {
+        // The task runs on its own session, whose model need not be the agent's.
+        final row = _replyDetail?.sessionId == task && silent ? null : await _sessionDetail(app, task);
+        if (row != null && mounted && generation == _loadGeneration) setState(() => _replyDetail = row);
+      }
     } catch (e) {
       if (!mounted || generation != _loadGeneration) return;
       final denied = _slack && e is ApiException && (e.status == 403 || e.status == 404);
@@ -348,7 +354,9 @@ class _ThreadScreenState extends State<ThreadScreen> {
               : taskSession == null ? l.replyInThreadNote : null,
           runDefaults: taskSession == null
               ? null
-              : RunDefaults(model: replyAgent?.model, agent: replyAgent),
+              : RunDefaults(
+                  model: (_replyDetail?.sessionId == taskSession ? _replyDetail?.model : null) ?? replyAgent?.model,
+                  agent: replyAgent),
           header: entriesFromTranscript(_slack
               ? [
                   ..._items.where((i) => i.postId == widget.rootId),

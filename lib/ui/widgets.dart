@@ -38,11 +38,13 @@ class AppCard extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
-          child: IntrinsicHeight(
-            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (leftBar != null) Container(width: 3, color: leftBar),
-              Expanded(child: Padding(padding: padding, child: child)),
-            ]),
+          // The bar is a border, not a stretched row: that would need the content's intrinsic height, which content
+          // that measures itself (an approval's answers) can't give.
+          child: Container(
+            width: double.infinity,
+            decoration: leftBar == null ? null : BoxDecoration(border: Border(left: BorderSide(color: leftBar!, width: 3))),
+            padding: padding,
+            child: child,
           ),
         ),
       ),
