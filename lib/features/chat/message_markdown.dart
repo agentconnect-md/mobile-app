@@ -74,9 +74,8 @@ class _MessageMarkdownState extends State<MessageMarkdown> implements MarkdownBu
     final text = widget.text;
     if (text.length > maxMarkdownChars) return;
     try {
-      final (syntax, source) = chatMarkdown(text, platform: widget.platform);
-      final doc = md.Document(extensionSet: syntax, encodeHtml: false);
-      final nodes = _clean(doc.parseLines(const LineSplitter().convert(source)), root: true);
+      final doc = md.Document(extensionSet: chatMarkdown(platform: widget.platform), encodeHtml: false);
+      final nodes = _clean(doc.parseLines(const LineSplitter().convert(text)), root: true);
       final blocks = MarkdownBuilder(
         delegate: this,
         selectable: false,
@@ -280,8 +279,8 @@ TextSpan reasoningSpan(String text, {required TextStyle code, String? platform})
   if (plain.length > maxMarkdownChars) return TextSpan(text: plain);
   final List<md.Node> nodes;
   try {
-    final (syntax, source) = chatMarkdown(plain, platform: platform, emoji: true);
-    nodes = md.Document(extensionSet: syntax, encodeHtml: false).parseLines(const LineSplitter().convert(source));
+    nodes = md.Document(extensionSet: chatMarkdown(platform: platform, emoji: true), encodeHtml: false)
+        .parseLines(const LineSplitter().convert(plain));
   } catch (_) {
     return TextSpan(text: plain);
   }

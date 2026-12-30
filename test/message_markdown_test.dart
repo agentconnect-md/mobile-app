@@ -11,6 +11,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:markdown/markdown.dart' as md;
 
 /// Chat messages render Markdown the way the web console's transcript does.
 void main() {
@@ -285,16 +286,21 @@ void main() {
     expect(opened.single.toString(), 'https://example.test/a-~v~.html');
   });
 
-  test("Slack strikethrough is doubled, other tildes aren't (the console's cases)", () {
-    const doubled = {
-      '~gone~': '~~gone~~',
-      'done: ~old plan~, new plan': 'done: ~~old plan~~, new plan',
-      '已完成：~旧方案~，新方案': '已完成：~~旧方案~~，新方案',
-      '*~both~* _~both~_': '*~~both~~* _~~both~~_',
-      '[docs](https://example.test/a) ~gone~': '[docs](https://example.test/a) ~~gone~~',
-      '~run `a~b` twice~': '~~run `a~b` twice~~',
+  test("Slack's ~text~: which tildes strike (the console's cases)", () {
+    String html(String text) => md.markdownToHtml(text, extensionSet: chatMarkdown(platform: 'slack')).trim();
+    const strikes = {
+      '~gone~': '<del>gone</del>',
+      'done: ~old plan~, new plan': 'done: <del>old plan</del>, new plan',
+      '已完成：~旧方案~，新方案': '已完成：<del>旧方案</del>，新方案',
+      '*~both~* _~both~_': '<em><del>both</del></em> <em><del>both</del></em>',
+      '~[docs](https://example.test/a)~': '<del><a href="https://example.test/a">docs</a></del>',
+      '[docs](https://example.test/a) ~gone~': '<a href="https://example.test/a">docs</a> <del>gone</del>',
+      '~run `a~b` twice~': '<del>run <code>a~b</code> twice</del>',
+      '~a~ and ~b~': '<del>a</del> and <del>b</del>',
+      '~a ~~b~~ c': '~a <del>b</del> c',
+      '~~a ~b~~': '<del>a ~b</del>',
     };
-    doubled.forEach((input, output) => expect(doubleSlackTildes(input), output));
+    strikes.forEach((input, output) => expect(html(input), '<p>$output</p>', reason: input));
     for (final same in [
       ranges,
       '电压 200~300，频率 5~6',
@@ -302,17 +308,29 @@ void main() {
       '5%~-3%; 1%~-2%',
       '5℃~-3℃; 1℃~-2℃',
       'about ~100, at most ~200',
-      '~~gone~~',
+      'cd ~/a, ls ~/b',
+      '~one\ntwo~',
+      '~~~',
+    ]) {
+      expect(html(same), same == '~~~' ? '<pre><code></code></pre>' : '<p>$same</p>');
+    }
+    // Code and link targets, however they are written.
+    for (final text in [
       '`~code~`',
-      'cd ~/a && ls ~/b',
+      '`` ~value~ ``',
+      '``a ` ~value~``',
+      '    ~indented~',
+      '```sh\n~still streaming~',
+      '~~~sh\necho ~ada~ <@U012ABC>\n~~~',
       'https://example.test/~ada/~',
       'https://example.test/a-~v~.html',
       '[docs](https://example.test/a-~v~.html)',
-      '~~~sh\necho ~ada~ <@U012ABC>\n~~~',
-      '~one\ntwo~',
-      '\u00007\u0000 ~',
+      '[docs](https://example.test/a(b)-~v~.html)',
+      '[docs](</a ~v~ b>)',
     ]) {
-      expect(doubleSlackTildes(same), same);
+      expect(html(text), isNot(contains('<del>')), reason: text);
+      expect(html(text), isNot(contains('~~')), reason: text);
     }
+    expect(html('[docs](https://example.test/a(b)-~v~.html)'), contains('href="https://example.test/a(b)-~v~.html"'));
   });
 }
