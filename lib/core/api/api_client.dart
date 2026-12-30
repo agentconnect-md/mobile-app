@@ -782,6 +782,14 @@ class ApiClient {
       SessionAccess.fromJson(
           await request('PUT', '/orgs/$org/sessions/$sessionId/visibility', body: {'visibility': visibility}));
 
+  /// Renames a session (at most 200 characters after trimming); an empty [title] clears the rename. Answers the title
+  /// shown now and whether it is a person's. 403 for who may not send in it, 404 when it is gone or not visible.
+  Future<({String? title, bool manual})> setSessionTitle(String org, String sessionId, String title) async {
+    final m = asMap(await request('PUT', '/orgs/$org/sessions/${Uri.encodeComponent(sessionId)}/title',
+        body: {'title': title}));
+    return (title: asStr(m['title']), manual: m['manual'] == true);
+  }
+
   Future<(SessionRow, String?)> session(String org, String sessionId) async {
     final m = asMap(await request('GET', '/orgs/$org/sessions/$sessionId'));
     return (SessionRow.fromJson(m), asStr(m['visibility']));
