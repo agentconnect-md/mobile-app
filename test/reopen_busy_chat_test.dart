@@ -442,9 +442,25 @@ void main() {
       await tester.pump(const Duration(minutes: 1));
     });
 
+    testWidgets('opened from an old list row while the agent is only starting up', (tester) async {
+      d.stream = [];
+      api.rows = [_user(1, 'Question'), _saved(2, 'Answer', 'p1'), _user(3, 'Next question')];
+      await _open(tester, api, status: 'idle');
+      expect(find.byTooltip('Stop'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 1));
+    });
+
+    testWidgets('an answered chat from an old list row asks nothing', (tester) async {
+      api.rows = [_user(1, 'Question'), _saved(2, 'Answer', 'p1')];
+      await _open(tester, api, status: 'idle');
+      expect(d.frames, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('opened from an old list row finds the running reply when the agent moves', (tester) async {
       d.stream = [_says('Working on it', 'p9')];
-      api.rows = [_user(1, 'Question')];
+      api.rows = [_user(1, 'Question'), _saved(2, 'Answer', 'p1')];
       final app = await _open(tester, api, status: 'idle');
       expect(find.byTooltip('Stop'), findsNothing);
       app.live.send(const LiveEvent('session-activity', sessionId: 's'));

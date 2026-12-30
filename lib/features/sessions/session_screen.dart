@@ -667,6 +667,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     return at != null && DateTime.now().difference(at) < const Duration(minutes: 2);
   }
 
+  /// The saved transcript stops before an answer: a question, a step. Then a reply may be on its way however old the
+  /// list row is, and an agent that is only starting up sends no sign of it.
+  bool get _unanswered => _items.isNotEmpty && _items.last.kind != ItemKind.agent;
+
   Set<String> get _agentIds => widget.conversation.sessions.map((s) => s.agentId).toSet();
 
   Future<bool> _load({bool silent = false}) async {
@@ -928,7 +932,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           byAuthor: _agentIds.length > 1,
           onRoster: conv.sessions.length > 1 ? _openParticipants : null,
           // A webchat conversation opened while an agent may still be writing picks the reply up live.
-          attachOnOpen: s.isWebchat && (_activity > 0 || conv.sessions.any(_mayBeWriting)),
+          attachOnOpen: s.isWebchat && (_activity > 0 || _unanswered || conv.sessions.any(_mayBeWriting)),
           activity: _activity,
           usage: s.usage,
           model: s.model ?? agent?.model,
